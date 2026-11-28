@@ -1795,7 +1795,7 @@ svg { display: block; }
 .ddt-map.is-active { border-color: var(--amber); box-shadow: 0 0 0 2px rgba(255,211,106,.2); }
 .ddt-hint { margin: 10px 0 0; font-size: 10px; color: var(--muted); line-height: 1.5; }
 .ddt-bot-row { display: flex; gap: 8px; align-items: center; }
-.ddt-bot-row img { width: 52px; height: 60px; object-fit: contain; }
+.ddt-bot-row img.ddt-bot-char { width: 44px; height: 70px; object-fit: contain; object-position: center bottom; }
 .ddt-bot-row b { display: block; font-size: 13px; }
 .ddt-bot-row small { display: block; font-size: 9px; color: var(--muted); }
 .ddt-weapon-list { margin-top: 14px; }

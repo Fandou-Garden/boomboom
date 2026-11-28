@@ -467,9 +467,8 @@
   z-index: 10050 !important;
 }
 
-/* 黑白家电四态外观面板：本轮范围只保留默认 television，先关闭显示；
-   面板代码（含 data-action="appearance"）保留在 server-mode.js 里，后续要开只改这一行 */
-.ddt-appearance-panel { display: none !important; }
+/* 黑白家电四态外观面板：已启用，样式见文件末尾 .ddt-appearance-panel 规则。
+   若要临时关闭显示，只需在这里加回 .ddt-appearance-panel { display: none !important; } */
 
 /* 房间舞台尺寸：同样放在末尾，确保不被基础样式表的 .ddt-room 覆盖
    （基础样式是 width:min(1100px,96vw) / max-height:94vh / overflow:auto） */
