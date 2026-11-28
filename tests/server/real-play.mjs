@@ -191,7 +191,7 @@ async function main() {
       return sel && sel.classList.contains('is-active');
     }, { timeout: 10000 }).catch(() => {});
     await sleep(250);
-    const weaponId = (await get(server.base, '/api/server/room')).room.weapons.find((w) => w.weaponId === 'brick')?.id
+    const weaponId = (await get(server.base, '/api/server/room')).room.weapons.find((w) => w.weaponId === 'sbrick-1')?.id
       || (await get(server.base, '/api/server/room')).room.weapons[0].id;
     await page.waitForSelector(`[data-action="weapon"][data-weapon="${weaponId}"]`, { timeout: 10000 });
     await page.click(`[data-action="weapon"][data-weapon="${weaponId}"]`);

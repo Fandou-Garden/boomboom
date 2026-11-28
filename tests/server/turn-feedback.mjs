@@ -151,8 +151,8 @@ async function main() {
     await page.evaluate(() => {
       const api = window.__GUNNY_TEST__;
       api.audioReset();
-      api.audioPlay('fire', 'brick');
-      api.audioPlay('explosion', 'brick');
+      api.audioPlay('fire', 'sbrick-1');
+      api.audioPlay('explosion', 'sbrick-1');
     });
     await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
     await sleep(350);

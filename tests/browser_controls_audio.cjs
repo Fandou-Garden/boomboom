@@ -9,14 +9,14 @@ const URL = process.env.GAME_URL || 'http://127.0.0.1:8000/?test=1';
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'brick' } = {}) {
+async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'sbrick-1' } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1, hasTouch, isMobile: hasTouch });
   const logs = [];
   page.on('console', (message) => {
     if (message.type() !== 'error' || message.text().includes('ERR_FAILED')) return;
-    // /api/state 404 is the expected static-host probe that selects WASM.
-    if ((message.location()?.url || '').includes('/api/state')) return;
+    // /api/state 与 /api/server/config 的 404 是静态站探测后端的正常结果。
+    if ((message.location()?.url || '').includes('/api/')) return;
     logs.push(message.text());
   });
   page.on('pageerror', (error) => logs.push(`PAGEERROR: ${error.message}`));
@@ -110,7 +110,8 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const { page, logs } = await open(browser);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
       const idle = await snapshot(page);
-      assert.ok([0, 8, 9, 10].includes(idle.poses[0].frame), `idle player must use STAND, got ${idle.poses[0].frame}`);
+      // 人物已换成原版训练场女性图集，待机帧为 26 / 34 / 35（纯直立呼吸）。
+      assert.ok([26, 34, 35].includes(idle.poses[0].frame), `idle player must use STAND, got ${idle.poses[0].frame}`);
       assert.equal(idle.poses[0].weaponVisible, false, 'idle player weapon must stay on the back');
       assert.equal(idle.poses[1].weaponVisible, false, 'idle enemy weapon must stay on the back');
       const p = await center(page, '#skillExtra2');
@@ -129,26 +130,29 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(charging.charging, true, 'first Space after mouse skill selection must charge');
       assert.equal(charging.selectedSkill, 'extra2');
       assert.equal(charging.poses[0].weaponVisible, true, 'charging must raise the weapon');
-      assert.ok([19, 20, 21].includes(charging.poses[0].frame), `charging must use SHOWGUN, got ${charging.poses[0].frame}`);
+      // SOURCE PrepareShootAction：司马砸缸普通弹 ActionType=0 → 投掷，
+      // 蓄力播 SHOWTHROWS；新人物图集里该序列是 [33, 34, 34]。
+      assert.ok([33, 34, 34].includes(charging.poses[0].frame), `charging must use SHOWTHROWS, got ${charging.poses[0].frame}`);
       await sleep(260);
       await page.keyboard.up('Space');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().stats.playerShots >= 3, { timeout: 3000 });
       await page.waitForFunction(() => {
         const pose = window.__GUNNY_TEST__.snapshot().poses?.[0];
-        // SOURCE: PrepareShootAction — 默认武器水果篮 BallList ActionType=0
-        // → 开火播 SHOWTHROWS [28,29,30]（投掷），不再是统一 SHOT。
-        return pose?.weaponVisible && [28, 29, 30].includes(pose.frame);
+        // SOURCE: PrepareShootAction — 司马砸缸 BallList ActionType=0
+        // → 开火播 throws 脱手帧 [34, 35]（投掷），不再是统一 SHOT。
+        return pose?.weaponVisible && [34, 35].includes(pose.frame);
       }, { timeout: 1200 });
       const fired = await snapshot(page);
       assert.equal(fired.phase, 'flight');
       assert.equal(fired.stats.playerShots, 3, 'extra2 must launch three shells');
       assert.equal(fired.selectedSkill, null, 'skill is spent only after the volley starts');
       assert.equal(fired.poses[0].weaponVisible, true, 'firing must keep the weapon raised');
-      assert.ok([28, 29, 30].includes(fired.poses[0].frame), `firing must use SHOWTHROWS for a throw-type weapon, got ${fired.poses[0].frame}`);
+      assert.ok([34, 35].includes(fired.poses[0].frame), `firing must use throw release frames, got ${fired.poses[0].frame}`);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
       const fire = await audioEvents(page, 'fire');
       assert.equal(fire.length, 3, 'each sequential extra2 shell must emit its launch sound');
-      assert.ok(fire.every((event) => event.sample === '114'), 'fruit launches must use Ball 401 ShootSound 114');
+      // 极·司马砸缸 普通弹 ShootSound = 116（原版 BallList ShootSound 列）。
+      assert.ok(fire.every((event) => event.sample === '116'), 'sbrick launches must use ShootSound 116');
       assert.equal((await audioEvents(page, 'pow')).length, 0);
       assert.equal(logs.length, 0, `A console: ${logs.join(' | ')}`);
       out.focusSkillSpace = { selected: 'extra2', shells: fired.stats.playerShots, fireEvents: fire.length, fireSample: fire[0].sample };
@@ -235,10 +239,11 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.ok(s.stats.playerHits >= 1, `POW at solved angle must hit: ${JSON.stringify({ volley: s.playerVolley, last: s.lastImpact, actors: s.actors.map((a) => ({ x: a.x, y: a.y, hp: a.hp })) })}`);
       const fire = await audioEvents(page, 'fire');
       const pow = await audioEvents(page, 'pow');
-      // SOURCE: BallList 411 Amount=3 —— 水果篮大招是三连发，每发一次发射音。
-      assert.equal(fire.length, 3, 'fruit POW volley (Amount=3) must emit one launch sound per shell');
+      // SOURCE: bombconfig Special 弹 391 —— 司马砸缸大招 Amount=1（单发），
+      // 所以一次大招只有一次发射音，且用的是 Special ShootSound 113。
+      assert.equal(fire.length, 1, 'sbrick POW volley (Amount=1) must emit one launch sound');
       assert.equal(pow.length, 1, 'POW activation must emit item sound once');
-      assert.equal(fire[0].sample, '114');
+      assert.equal(fire[0].sample, '113');
       assert.equal(pow[0].sample, '039');
       assert.ok(fire[0].peak > 0 && pow[0].peak > 0, 'source samples must produce audio');
       assert.equal(logs.length, 0, `B console: ${logs.join(' | ')}`);
@@ -287,16 +292,18 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const { page, logs } = await open(browser);
       await page.evaluate(() => window.__GUNNY_TEST__.audioEnable());
       await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
+      // 只剩八把原版形态：黑白家电走 110/100，司马砸缸走 116/107
+      // （bombconfig.xml Common 弹 → BallList ShootSound / BombSound）。
       const expected = {
         fire: {
-          axe: '033', bow: '021', gun: '031', goldgun: '031', fire: '025',
-          cannon: '023', wind: '029', thunder: '035', brick: '116', fruit: '114',
-          scalpel: '111', toilet: '115', appliance: '110',
+          'stelevision-1': '110', 'stelevision-2': '110',
+          'stelevision-3': '110', 'stelevision-4': '110',
+          'sbrick-1': '116', 'sbrick-2': '116', 'sbrick-3': '116', 'sbrick-4': '116',
         },
         explosion: {
-          axe: '095', bow: '094', gun: '087', goldgun: '087', fire: '087',
-          cannon: '087', wind: '089', thunder: '091', brick: '107', fruit: '102',
-          scalpel: '103', toilet: '106', appliance: '100',
+          'stelevision-1': '100', 'stelevision-2': '100',
+          'stelevision-3': '100', 'stelevision-4': '100',
+          'sbrick-1': '107', 'sbrick-2': '107', 'sbrick-3': '107', 'sbrick-4': '107',
         },
       };
       const matrix = {};
@@ -351,8 +358,9 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const booms = await audioEvents(page, 'explosion');
       const hits = await audioEvents(page, 'hit');
       assert.equal(launches.length, 1, 'normal shot must play launch once');
-      assert.equal(launches[0].sample, '114');
-      assert.ok(booms.length >= 1 && booms[0].sample === '102', 'ground contact must play fruit BombSound 102');
+      // 极·司马砸缸 普通弹：ShootSound 116 / BombSound 107。
+      assert.equal(launches[0].sample, '116');
+      assert.ok(booms.length >= 1 && booms[0].sample === '107', 'ground contact must play sbrick BombSound 107');
       // The original Flash build has no standalone hit SoundID, so HP loss adds
       // no chime; the explosion sample already played above is the feedback.
       assert.equal(hits.length, 0, 'HP loss must not synthesize a hit chime');
@@ -494,7 +502,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(s.stats.playerShots, 3, 'one touch hold must launch three scatter shells');
       const fireSounds = await audioEvents(page, 'fire');
       assert.equal(fireSounds.length, 1, 'scatter must play launch once, not once per shell');
-      assert.equal(fireSounds[0].sample, '114');
+      assert.equal(fireSounds[0].sample, '116');
       assert.equal(logs.length, 0, `H console: ${logs.join(' | ')}`);
       out.touch = { skill: 'scatter', shells: s.stats.playerShots, fireEvents: fireSounds.length };
       await page.close();
@@ -522,7 +530,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.ok(s.playerVolley.impacts.every((impact) => impact.damage === 0));
       const booms = await audioEvents(page, 'explosion');
       const hits = await audioEvents(page, 'hit');
-      assert.ok(booms.length >= 1 && booms[0].sample === '102', 'terrain contact must play fruit BombSound 102');
+      assert.ok(booms.length >= 1 && booms[0].sample === '107', 'terrain contact must play sbrick BombSound 107');
       assert.equal(hits.length, 0, 'no HP loss means no hit sound');
       assert.equal(logs.length, 0, `H2 console: ${logs.join(' | ')}`);
       out.grazeOnly = { impact: s.lastImpact.type, damage: s.lastImpact.damage, explosion: booms[0].sample, hitEvents: hits.length };

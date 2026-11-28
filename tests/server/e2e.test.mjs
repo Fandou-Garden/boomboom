@@ -99,7 +99,7 @@ async function solveHit(state, mapId) {
     slope: state.actors[0].slope ?? 0, alive: true,
   };
   const target = { x: state.actors[1].x, y: state.actors[1].y, alive: true };
-  const weapon = WEAPON_DEFS[state.weapon] || WEAPON_DEFS.brick;
+  const weapon = WEAPON_DEFS[state.weapon] || WEAPON_DEFS['sbrick-1'];
   return solveShotForWeapon(shooter, target, state.wind ?? 0, terrain, weapon, 14, 2000);
 }
 
@@ -117,7 +117,7 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
 
   let room = (await api.get('/api/server/room')).body.room;
   assert.equal(room.maps.length, 12, '应有约 10 张以上已检出地图');
-  assert.equal(room.weapons.length, 2, '运行时只保留司马砸缸与极·黑白家电两把武器');
+  assert.equal(room.weapons.length, 8, '运行时恰好八种原版武器形态');
   assert.equal(room.wallet.coins, 0);
   // 002 迁移后物品目录按原版分类：6 强化石 + 20 四圣兽合成石 + 4 幸运符 + 1 神恩符。
   const kinds = room.wallet.items.reduce((m, i) => { m[i.kind] = (m[i.kind] || 0) + 1; return m; }, {});
@@ -138,14 +138,35 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   const badMap = await api.post('/api/server/room/map', { mapId: '99999' });
   assert.equal(badMap.status, 400, '未检出的地图必须拒绝');
 
+  const EIGHT = [
+    'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+    'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
+  ];
+  assert.deepEqual(room.weapons.map((w) => w.weaponId), EIGHT, '八项顺序与目录一致');
+  // 每种形态的 TemplateID / 普通弹 / 大招弹必须是原版配置，不能退化成同一把武器。
+  const expected = {
+    'stelevision-1': [7023, '321', '331'], 'stelevision-2': [70231, '322', '332'],
+    'stelevision-3': [70232, '323', '333'], 'stelevision-4': [70233, '324', '334'],
+    'sbrick-1': [7019, '381', '391'], 'sbrick-2': [70191, '382', '392'],
+    'sbrick-3': [70192, '383', '393'], 'sbrick-4': [70193, '384', '394'],
+  };
+  for (const w of room.weapons) {
+    const [tid, normal, special] = expected[w.weaponId];
+    assert.equal(w.templateId, tid, `${w.weaponId} TemplateID`);
+    assert.equal(w.normalBallId, normal, `${w.weaponId} Common`);
+    assert.equal(w.specialBallId, special, `${w.weaponId} Special`);
+  }
   const other = room.weapons.find((w) => w.weaponId !== room.equipped.weaponId);
   room = (await api.post('/api/server/room/weapon', { weaponInstanceId: other.id })).body.room;
   assert.equal(room.equipped.weaponId, other.weaponId, '房间内可切换装备武器');
-  const brick = room.weapons.find((w) => w.weaponId === 'brick');
-  room = (await api.post('/api/server/room/weapon', { weaponInstanceId: brick.id })).body.room;
-  assert.equal(room.equipped.weaponId, 'brick', '两把武器都能装备');
-  assert.ok(room.weapons.every((w) => ['brick', 'appliance'].includes(w.weaponId)),
-    '房间只出现保留的两把武器');
+  const first = room.weapons.find((w) => w.weaponId === 'sbrick-1');
+  room = (await api.post('/api/server/room/weapon', { weaponInstanceId: first.id })).body.room;
+  assert.equal(room.equipped.weaponId, 'sbrick-1', '八种武器都能装备');
+  assert.ok(room.weapons.every((w) => EIGHT.includes(w.weaponId)), '房间只出现八种武器');
+  // 形态即武器：不再支持「同一把武器切换外观」。
+  const appearance = await api.post('/api/server/room/weapon/appearance',
+    { weaponInstanceId: first.id, appearance: 'v2' });
+  assert.equal(appearance.status, 410, '外观切换已合并为独立武器');
 
   // --- 3. 开始战斗：属性冻结 ---
   const started = await api.post('/api/server/room/start', {});

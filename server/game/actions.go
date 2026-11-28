@@ -342,25 +342,22 @@ func (m *Match) resolveImpactLocked(p *Projectile) {
 		for _, a := range m.Actors {
 			m.refreshSupportLocked(a)
 		}
-		damage, distance := BlastDamage(target, float64(ix), float64(iy), attacker, radius)
-		// SOURCE: SimpleBomb.MakeDamage —— 弹的 Power 系数在发射时已并入
-		// DamageScale（普通弹 1.0，大招弹 1.5/1.3/0.6/0.5，carry 弹 0）。
-		damage = int(float64(damage) * p.DamageScale)
-		if damage < 0 {
-			damage = 0
+		_, distance := BlastDamage(target, float64(ix), float64(iy), attacker, radius)
+		// SIMPLE_DAMAGE_V1（与 dist/js/engine/damage.js 同一规则）：
+		// 单个有效命中固定 D=340；大招换成 Special 弹，其 BallList Power=1.5
+		// 在发射时已并入 DamageScale，所以固定为 round(340×1.5)=510。
+		// 不再计算攻击 / 防御 / 护甲 / 幸运 / 距离衰减，也不再有暴击；
+		// 增伤技能的百分比在发射时按「相加」并入 DamageScale（1 + Σ bonus）。
+		damage := 0
+		if distance < radius && target.Alive {
+			damage = int(math.Round(float64(SimpleHitDamage) * p.DamageScale))
 		}
 		// SOURCE: SimpleBomb.BombImp -> Living.MakeCriticalDamage(p2, damage).
 		// damage and critical are passed SEPARATELY to Living.TakeDamage, so
 		// the victim loses their sum and the client draws two numbers. A
 		// dedicated RNG keeps crit rolls out of the wind / AI streams.
+		// 暴击已退出运行链路（SIMPLE_DAMAGE_V1）：固定伤害、无暴击。
 		critical := 0
-		if damage > 0 && target.Alive {
-			roll := 99
-			if m.CritRNG != nil {
-				roll = m.CritRNG.Intn(100)
-			}
-			critical = SourceCriticalDamage(CriticalLucky, CriticalReduce, damage, roll)
-		}
 		total := damage + critical
 		impact.Damage = damage
 		impact.Critical = critical

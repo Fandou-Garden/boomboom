@@ -214,14 +214,15 @@ func TestDamageBuffsStackAndSpend(t *testing.T) {
 	}
 }
 
+// 房间只允许在八把原版形态里选；第一发之后武器冻结，当前回合不能再换。
 func TestWeaponLocksAfterFirstShot(t *testing.T) {
 	tr := testTerrain(t)
 	m := NewMatch(tr, 7, false)
-	if err := m.Command(Command{Type: "select_weapon", Weapon: "wind"}); err != nil {
+	if err := m.Command(Command{Type: "select_weapon", Weapon: "sbrick-1"}); err != nil {
 		t.Fatalf("select weapon: %v", err)
 	}
-	if m.PlayerWeapon != "wind" {
-		t.Fatalf("weapon = %s, want wind", m.PlayerWeapon)
+	if m.PlayerWeapon != "sbrick-1" {
+		t.Fatalf("weapon = %s, want sbrick-1", m.PlayerWeapon)
 	}
 	if !m.fireLocked(0, m.playerWeapon().StartAngle, ForceMax) {
 		t.Fatal("fire rejected")
@@ -229,31 +230,76 @@ func TestWeaponLocksAfterFirstShot(t *testing.T) {
 	// Selection is ignored while the shell is in flight; verify the lock once
 	// control returns to the player.
 	m.Phase = "player"
-	if err := m.Command(Command{Type: "select_weapon", Weapon: "fire"}); err == nil {
+	if err := m.Command(Command{Type: "select_weapon", Weapon: "sbrick-2"}); err == nil {
 		t.Fatal("weapon changed after the first shot")
 	}
-	if m.PlayerWeapon != "wind" {
+	if m.PlayerWeapon != "sbrick-1" {
 		t.Fatalf("weapon changed to %s after lock", m.PlayerWeapon)
 	}
 }
 
-func TestClassicWeaponProfiles(t *testing.T) {
-	checks := []struct {
-		id       string
-		pic      string
-		ball     string
-		min, max float64
-	}{
-		{"fire", "bombpack", "161", 20, 50},
-		{"cannon", "bomb", "101", 55, 70},
-		{"fruit", "fruit", "401", 20, 50},
-		{"appliance", "television", "321", 50, 70},
-		{"wind", "dart", "121", 15, 50},
+// 目录外的旧武器键（wind/fire/…）必须被直接拒绝，不能落成默认武器。
+func TestRetiredWeaponKeysAreRejected(t *testing.T) {
+	m := NewMatch(testTerrain(t), 7, false)
+	before := m.PlayerWeapon
+	for _, key := range []string{"wind", "fire", "cannon", "fruit", "appliance", "bow", "television", "brick"} {
+		if err := m.Command(Command{Type: "select_weapon", Weapon: key}); err == nil {
+			t.Fatalf("retired weapon %s accepted", key)
+		}
+		if m.PlayerWeapon != before {
+			t.Fatalf("retired weapon %s changed weapon to %s", key, m.PlayerWeapon)
+		}
 	}
-	for _, c := range checks {
-		def := WeaponDefs[c.id]
-		if def.Pic != c.pic || def.BallID != c.ball || def.AngleMin != c.min || def.AngleMax != c.max {
+}
+
+// 八种原版形态：TemplateID / Pic / Common / Special / 角度必须与
+// bombconfig.xml + BallList.xml 的实测值一致。Pic 大小写是原版真实文件名，
+// 不允许改写成 television / brick 这类低品质家族。
+func TestClassicWeaponProfiles(t *testing.T) {
+	type want struct {
+		id                string
+		templateID        int
+		pic               string
+		ball, specialBall string
+		min, max          float64
+	}
+	checks := []want{
+		{"stelevision-1", 7023, "Stelevision", "321", "331", 50, 70},
+		{"stelevision-2", 70231, "Stelevision2", "322", "332", 50, 70},
+		{"stelevision-3", 70232, "Stelevision3", "323", "333", 50, 70},
+		{"stelevision-4", 70233, "Stelevision4", "324", "334", 50, 70},
+		{"sbrick-1", 7019, "Sbrick", "381", "391", 20, 65},
+		{"sbrick-2", 70191, "Sbrick2", "382", "392", 20, 65},
+		{"sbrick-3", 70192, "Sbrick3", "383", "393", 20, 65},
+		{"sbrick-4", 70193, "Sbrick4", "384", "394", 20, 65},
+	}
+	if len(WeaponOrder) != len(checks) {
+		t.Fatalf("WeaponOrder = %v, want %d entries", WeaponOrder, len(checks))
+	}
+	for i, c := range checks {
+		if WeaponOrder[i] != c.id {
+			t.Fatalf("WeaponOrder[%d] = %s, want %s", i, WeaponOrder[i], c.id)
+		}
+		def, ok := WeaponDefs[c.id]
+		if !ok {
+			t.Fatalf("%s missing from WeaponDefs", c.id)
+		}
+		if def.TemplateID != c.templateID || def.Pic != c.pic ||
+			def.BallID != c.ball || def.SpecialBallID != c.specialBall ||
+			def.AngleMin != c.min || def.AngleMax != c.max {
 			t.Fatalf("%s = %+v", c.id, def)
+		}
+		// 普通弹只有一枚，大招仍是一枚（这两个家族都不是三连发）。
+		if b := BallFor(def.BallID); b.Amount != 1 || b.Radii != 55 {
+			t.Fatalf("%s common ball = %+v", c.id, b)
+		}
+		if b := BallFor(def.SpecialBallID); b.Amount != 1 || b.Radii != 65 {
+			t.Fatalf("%s special ball = %+v", c.id, b)
+		}
+	}
+	for _, retired := range []string{"fire", "cannon", "fruit", "wind", "appliance", "bow"} {
+		if _, ok := WeaponDefs[retired]; ok {
+			t.Fatalf("retired weapon %s still in WeaponDefs", retired)
 		}
 	}
 }
@@ -298,63 +344,58 @@ func TestSourceCriticalDamageMatchesSource(t *testing.T) {
 	}
 }
 
-// critRNGWithFirstRoll returns a deterministic stream whose first Intn(100)
-// equals want, so the impact test can force or suppress a critical hit.
-func critRNGWithFirstRoll(want int) *rand.Rand {
-	for seed := int64(0); seed < 10000; seed++ {
-		if r := rand.New(rand.NewSource(seed)); r.Intn(100) == want {
-			return rand.New(rand.NewSource(seed))
-		}
-	}
-	return rand.New(rand.NewSource(0))
-}
-
-// SOURCE: SimpleBomb.BombImp passes damage and critical separately to
-// Living.TakeDamage: the victim loses damage + critical.
-func TestCriticalDamageIsAppliedOnImpact(t *testing.T) {
+// SIMPLE_DAMAGE_V1：命中伤害只从服务端单一入口结算，普通固定 340、大招固定
+// 1.5 倍 = 510；不再按距离衰减，也不再掷暴击（critical 恒为 0）。
+func TestFixedDamageIsAppliedOnImpact(t *testing.T) {
 	tr := testTerrain(t)
-	makeImpact := func(forceCrit bool) (*Match, int, int) {
+	makeImpact := func(pow bool) (*Match, int, int) {
 		m := NewMatch(tr, 7, false)
-		if forceCrit {
-			m.CritRNG = critRNGWithFirstRoll(0)
-		} else {
-			m.CritRNG = critRNGWithFirstRoll(99)
-		}
 		target := m.Actors[1]
 		hpBefore := target.HP
+		def := m.playerWeapon()
+		// 发射时并入的系数：普通弹 Power 1.0，Special 弹 Power 1.5。
+		ballPower := BallFor(def.BallID).Power
+		if pow {
+			ballPower = BallFor(def.SpecialBallID).Power
+		}
 		p := &Projectile{
 			Owner: 0, X: target.X, Y: target.Y - 38,
-			Impact: "actor", Alive: false, DamageScale: 1,
-			Weapon: m.playerWeapon().ID, CraterArt: "401", Shells: 1,
+			Impact: "actor", Alive: false, DamageScale: ballPower, Pow: pow,
+			Weapon: def.ID, CraterArt: def.CraterArt, Shells: 1,
 		}
 		m.resolveImpactLocked(p)
 		if m.LastImpact == nil {
 			t.Fatal("missing impact")
 		}
-		return m, hpBefore, m.LastImpact.Damage + m.LastImpact.Critical
+		return m, hpBefore, m.LastImpact.Damage
 	}
 
-	mCrit, hpCrit, lossCrit := makeImpact(true)
-	if mCrit.LastImpact.Critical <= 0 {
-		t.Fatalf("forced crit: damage=%d critical=%d", mCrit.LastImpact.Damage, mCrit.LastImpact.Critical)
+	m, hp, dmg := makeImpact(false)
+	if dmg != SimpleHitDamage {
+		t.Fatalf("normal damage = %d, want %d", dmg, SimpleHitDamage)
 	}
-	if mCrit.Actors[1].HP != hpCrit-lossCrit {
-		t.Fatalf("crit hp %d -> %d, want loss %d", hpCrit, mCrit.Actors[1].HP, lossCrit)
+	if m.LastImpact.Critical != 0 {
+		t.Fatalf("normal critical = %d, want 0", m.LastImpact.Critical)
 	}
-	if mCrit.Stats.PlayerDamageDealt != lossCrit {
-		t.Fatalf("crit stats damage = %d, want %d", mCrit.Stats.PlayerDamageDealt, lossCrit)
+	if m.Actors[1].HP != hp-dmg {
+		t.Fatalf("normal hp %d -> %d, want loss %d", hp, m.Actors[1].HP, dmg)
+	}
+	if m.Stats.PlayerDamageDealt != dmg {
+		t.Fatalf("normal stats damage = %d, want %d", m.Stats.PlayerDamageDealt, dmg)
 	}
 
-	mPlain, hpPlain, lossPlain := makeImpact(false)
-	if mPlain.LastImpact.Critical != 0 {
-		t.Fatalf("suppressed crit = %d, want 0", mPlain.LastImpact.Critical)
+	mp, hpp, dmgPow := makeImpact(true)
+	if dmgPow != PowHitDamage {
+		t.Fatalf("pow damage = %d, want %d", dmgPow, PowHitDamage)
 	}
-	if lossCrit <= lossPlain || lossCrit-lossPlain != mCrit.LastImpact.Critical {
-		t.Fatalf("crit total %d should be plain total %d + critical %d",
-			lossCrit, lossPlain, mCrit.LastImpact.Critical)
+	if dmgPow != SimpleHitDamage*3/2 {
+		t.Fatalf("pow damage %d is not 1.5x normal %d", dmgPow, SimpleHitDamage)
 	}
-	if mPlain.Actors[1].HP != hpPlain-lossPlain {
-		t.Fatalf("plain hp %d -> %d, want loss %d", hpPlain, mPlain.Actors[1].HP, lossPlain)
+	if mp.LastImpact.Critical != 0 {
+		t.Fatalf("pow critical = %d, want 0", mp.LastImpact.Critical)
+	}
+	if mp.Actors[1].HP != hpp-dmgPow {
+		t.Fatalf("pow hp %d -> %d, want loss %d", hpp, mp.Actors[1].HP, dmgPow)
 	}
 }
 
@@ -568,80 +609,78 @@ func TestCarryAvailableAgainOnNewPlayerTurn(t *testing.T) {
 	}
 }
 
-// SOURCE: BallList.xml + bombconfig.xml —— POW 使用 bombconfig Special 弹的
-// Amount/Power/Radii/Crater：水果篮大招弹 411（三连发榴莲、Power 0.5、半径
-// 65、弹坑 411），风神普通弹 121 用原版弹坑。雷霆 151 / 烈火 171 / 马桶 371
-// 同为三连发。
+// SOURCE: bombconfig.xml <Item TemplateID Common=/Special=> + BallList.xml。
+// 每把形态的普通弹固定 Radii 55 / Power 1.0，大招必须换成 bombconfig 的
+// Special 弹：Radii 65 / Power 1.5 且用该弹自己的 Crater；SpecialII 只记录
+// 不接 R 键（原版 Player.cs: m_spBallId = ball.Special）。
 func TestPowVolleyUsesSpecialBall(t *testing.T) {
-	if b := BallFor("411"); b.Amount != 3 || b.Power != 0.5 || b.Radii != 65 || b.Crater != "411" {
-		t.Fatalf("ball 411 = %+v", b)
-	}
-	if b := BallFor("171"); b.Amount != 3 || b.Power != 0.6 || b.Radii != 45 {
-		t.Fatalf("ball 171 = %+v", b)
-	}
-	if b := BallFor("151"); b.Amount != 3 || b.Power != 0.6 {
-		t.Fatalf("ball 151 = %+v", b)
-	}
-	if b := BallFor("371"); b.Amount != 3 || b.Power != 0.5 {
-		t.Fatalf("ball 371 = %+v", b)
-	}
-	if w := WeaponFor("fruit"); w.SpecialBallID != "411" || w.SpecialActionType != 0 || w.ActionType != 0 {
-		t.Fatalf("fruit def = %+v", w)
-	}
-	if w := WeaponFor("bow"); w.ActionType != 1 || w.SpecialActionType != 1 {
-		t.Fatalf("bow def = %+v", w)
+	for _, id := range WeaponOrder {
+		def := WeaponFor(id)
+		common := BallFor(def.BallID)
+		special := BallFor(def.SpecialBallID)
+
+		m := NewMatch(testTerrain(t), 7, false)
+		m.PlayerWeapon = id
+		if !m.fireLocked(0, def.StartAngle, 1200) {
+			t.Fatalf("%s fire rejected", id)
+		}
+		if m.VolleyTotal != common.Amount {
+			t.Fatalf("%s volley = %d, want %d", id, m.VolleyTotal, common.Amount)
+		}
+		if m.Shot.Pow {
+			t.Fatalf("%s normal shell flagged pow", id)
+		}
+		if m.Shot.CraterArt != common.Crater || m.Shot.BlastRadius != common.Radii {
+			t.Fatalf("%s normal shell art=%s radius=%v", id, m.Shot.CraterArt, m.Shot.BlastRadius)
+		}
+		if math.Abs(m.Shot.DamageScale-1.0) > 1e-9 {
+			t.Fatalf("%s normal damageScale = %v", id, m.Shot.DamageScale)
+		}
+
+		mp := NewMatch(testTerrain(t), 7, false)
+		mp.PlayerWeapon = id
+		mp.Energy = EnergyMax
+		mp.PowSelected = true
+		if !mp.fireLocked(0, def.StartAngle, 1200) {
+			t.Fatalf("%s pow fire rejected", id)
+		}
+		if !mp.Shot.Pow {
+			t.Fatalf("%s pow shell not flagged pow", id)
+		}
+		if mp.VolleyTotal != special.Amount {
+			t.Fatalf("%s pow volley = %d, want %d", id, mp.VolleyTotal, special.Amount)
+		}
+		if mp.Shot.CraterArt != special.Crater || mp.Shot.BlastRadius != special.Radii {
+			t.Fatalf("%s pow shell art=%s radius=%v, want %s/%v",
+				id, mp.Shot.CraterArt, mp.Shot.BlastRadius, special.Crater, special.Radii)
+		}
+		if math.Abs(mp.Shot.DamageScale-special.Power) > 1e-9 {
+			t.Fatalf("%s pow damageScale = %v, want %v", id, mp.Shot.DamageScale, special.Power)
+		}
 	}
 
-	// 水果篮 POW：一击三发 sequential，弹体带 411 坑 / 65 半径 / 0.5 伤害系数。
-	m := NewMatch(testTerrain(t), 7, false)
-	m.PlayerWeapon = "fruit"
-	m.Energy = EnergyMax
-	m.PowSelected = true
-	if !m.fireLocked(0, 45, 1200) {
-		t.Fatal("pow fire rejected")
+	// 家族级断言：黑白家电 321-324 / 331-334 与坑洞 321/331；
+	// 司马砸缸 381-384 / 391-394 与坑洞 381/391。
+	for _, c := range []struct{ common, special, crater string }{
+		{"321", "331", "321"}, {"322", "332", "321"}, {"323", "333", "321"}, {"324", "334", "321"},
+	} {
+		if BallFor(c.common).Crater != c.crater || BallFor(c.special).Crater != "331" {
+			t.Fatalf("stelevision ball pair %v crater mismatch", c)
+		}
 	}
-	if m.VolleyTotal != 3 || len(m.QueuedShots) != 2 || m.Shot == nil {
-		t.Fatalf("fruit pow volley = total %d queued %d", m.VolleyTotal, len(m.QueuedShots))
+	for _, c := range []struct{ common, special string }{
+		{"381", "391"}, {"382", "392"}, {"383", "393"}, {"384", "394"},
+	} {
+		if BallFor(c.common).Crater != "381" || BallFor(c.special).Crater != "391" {
+			t.Fatalf("sbrick ball pair %v crater mismatch", c)
+		}
 	}
-	if m.Shot.CraterArt != "411" || m.Shot.BlastRadius != 65 {
-		t.Fatalf("fruit pow shell art=%s radius=%v", m.Shot.CraterArt, m.Shot.BlastRadius)
+	// Special 与 SpecialII 必须区分：SpecialII 不参与大招。
+	if w := WeaponFor("sbrick-1"); w.SpecialBallID != "391" {
+		t.Fatalf("sbrick-1 special = %s, want 391 (951 是 SpecialII)", w.SpecialBallID)
 	}
-	if math.Abs(m.Shot.DamageScale-0.5) > 1e-9 {
-		t.Fatalf("fruit pow damageScale = %v, want 0.5", m.Shot.DamageScale)
-	}
-	if !m.Shot.Pow {
-		t.Fatal("shell must be flagged pow")
-	}
-
-	// 风神普通弹 121：原版弹坑 + 标准半径。
-	m2 := NewMatch(testTerrain(t), 7, false)
-	m2.PlayerWeapon = "wind"
-	if !m2.fireLocked(0, 40, 1200) {
-		t.Fatal("wind fire rejected")
-	}
-	if m2.Shot.CraterArt != "121" || m2.Shot.BlastRadius != 55 {
-		t.Fatalf("wind shell art=%s radius=%v", m2.Shot.CraterArt, m2.Shot.BlastRadius)
-	}
-	if math.Abs(m2.Shot.DamageScale-1.0) > 1e-9 {
-		t.Fatalf("wind damageScale = %v", m2.Shot.DamageScale)
-	}
-
-	// 轰天大招 111：单发、Power 1.3、半径 65。
-	m3 := NewMatch(testTerrain(t), 7, false)
-	m3.PlayerWeapon = "cannon"
-	m3.Energy = EnergyMax
-	m3.PowSelected = true
-	if !m3.fireLocked(0, 65, 1200) {
-		t.Fatal("cannon pow fire rejected")
-	}
-	if m3.VolleyTotal != 1 {
-		t.Fatalf("cannon pow volley = %d", m3.VolleyTotal)
-	}
-	if m3.Shot.CraterArt != "401" || m3.Shot.BlastRadius != 65 {
-		t.Fatalf("cannon pow shell art=%s radius=%v", m3.Shot.CraterArt, m3.Shot.BlastRadius)
-	}
-	if math.Abs(m3.Shot.DamageScale-1.3) > 1e-9 {
-		t.Fatalf("cannon pow damageScale = %v", m3.Shot.DamageScale)
+	if w := WeaponFor("stelevision-1"); w.SpecialBallID != "331" {
+		t.Fatalf("stelevision-1 special = %s, want 331 (881 是 SpecialII)", w.SpecialBallID)
 	}
 }
 

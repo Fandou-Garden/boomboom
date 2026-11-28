@@ -9,11 +9,15 @@ import (
 
 // Regression for "角色飘进地形" (actors sinking into / floating off the
 // terrain). Simulates real matches (player walks + fires, AI answers) on EVERY
-// shipped map and asserts at every tick that each grounded actor's feet sit
-// exactly on the surface top of its column:
-//   - never below the column surface (embedded / sunk into terrain),
-//   - never more than the refresh tolerance above it (airborne while grounded),
-//   - never with solid terrain in the body column right above the feet.
+// shipped map and asserts at every tick that each grounded actor's feet sit on
+// the ground of its column:
+//   - never with solid terrain in the square right above the feet,
+//   - never without terrain below the feet.
+//
+// 判据与 tests/engine/embed.test.mjs 保持一致：不再用「脚点上方一段窗口里
+// 的第一个实心像素」判下陷。炮弹挖出的地壳可以悬在头顶（角色站在炸开的
+// 洞穴 / 悬垂下面），那是合法地形，不是下陷。角色若真的陷进地里，脚点
+// 上一格 (x, y-1) 必然是实心的。
 func TestActorsNeverEmbedInTerrainAllMaps(t *testing.T) {
 	root := filepath.Join("..", "..")
 	mapIDs := []string{"1156", "1001", "1002", "1003", "1008", "1014", "1035", "1038", "1157", "1190", "1192", "1049"}
@@ -53,21 +57,11 @@ func TestActorsNeverEmbedInTerrainAllMaps(t *testing.T) {
 						continue
 					}
 					x, y := int(a.X), int(a.Y)
-					// Surface of the column *near the feet*: an overhang high
-					// above the actor is legitimate (standing under a floating
-					// island), so probe a local window, not the whole column.
-					gyNear, ok := tr.FindGroundY(x, y-20, tr.Height-1)
-					if !ok {
-						fail("actor %d at x=%d y=%d has no terrain below (free fall while grounded)", a.Index, x, y)
-					}
-					if gyNear < y {
-						// Column surface starts above the feet = sunk in.
-						fail("actor %d SUNK: x=%d y=%d but local surface gy=%d (delta %d)",
-							a.Index, x, y, gyNear, gyNear-y)
-					}
 					if tr.IsSolid(x, y-1) {
-						fail("actor %d body inside terrain: x=%d y=%d solid above feet",
-							a.Index, x, y)
+						fail("actor %d body inside terrain: x=%d y=%d solid above feet", a.Index, x, y)
+					}
+					if _, ok := tr.FindGroundY(x, y, tr.Height-1); !ok {
+						fail("actor %d at x=%d y=%d has no terrain below (free fall while grounded)", a.Index, x, y)
 					}
 				}
 				if m.Phase == "gameover" {

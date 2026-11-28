@@ -305,15 +305,16 @@ test('SIMPLE_LOCAL_V1：金币不足 / 材料不足 / 合成石拒绝 / +12 上�
 
   const capped = await prepared({}, {
     coins: 5000, items: { strength1: 5 },
+    // 007 起运行时只有八项，强化夹具直接改写其中一件（同 id REPLACE）。
     extraWeapons: [{
-      id: 'wi_at_max', weaponId: 'hq_max#test', label: 'VIP-Pháo（+12）',
+      id: 'wi_local-player_sbrick-2', weaponId: 'sbrick-2', label: '极·司马砸缸（形态Ⅱ）',
       level: 12, attack: 220, attackPrecise: 220, baseAttack: 100,
-      templateId: 7010, baseWeaponId: 'brick', templateLevel: 3,
+      templateId: 70191, baseWeaponId: 'sbrick-2', templateLevel: 3,
     }],
   });
   try {
     const forge = (await capped.a.get('/api/server/forge')).body.forge;
-    const w = weaponOf(forge, 'wi_at_max');
+    const w = weaponOf(forge, 'wi_local-player_sbrick-2');
     assert.equal(w.level, 12);
     assert.equal(w.attack, 220, '+12 = 100 × 2.20');
     assert.equal(w.baseAttack, 100);
@@ -322,7 +323,7 @@ test('SIMPLE_LOCAL_V1：金币不足 / 材料不足 / 合成石拒绝 / +12 上�
     assert.match(w.reason, /已达 \+12 上限/);
     assert.equal(w.cost.coins, 0, '满级不再预览扣费');
     const r = await capped.a.post('/api/server/forge/strengthen', {
-      weaponInstanceId: 'wi_at_max', requestId: 'max-1',
+      weaponInstanceId: 'wi_local-player_sbrick-2', requestId: 'max-1',
     });
     assert.equal(r.status, 409);
     assert.equal(r.body.code, 'max-level');
@@ -416,13 +417,13 @@ test('SIMPLE_LOCAL_V1：重复提交不重复扣费 / requestId 绑定 / 并发�
     const precise = await prepared({}, {
       coins: 5000, items: { strength1: 2 },
       extraWeapons: [{
-        id: 'wi_precise', weaponId: 'precise#test', label: '精度样本',
+        id: 'wi_local-player_sbrick-3', weaponId: 'sbrick-3', label: '极·司马砸缸（形态Ⅲ）',
         level: 1, attack: 105, attackPrecise: 104.5, baseAttack: 95,
-        variant: 'candidate', baseWeaponId: 'brick',
+        variant: 'form3', baseWeaponId: 'sbrick-3', templateId: 70192,
       }],
     });
     try {
-      const eq = await precise.a.post('/api/server/room/weapon', { weaponInstanceId: 'wi_precise' });
+      const eq = await precise.a.post('/api/server/room/weapon', { weaponInstanceId: 'wi_local-player_sbrick-3' });
       assert.equal(eq.status, 200);
       const started = await precise.a.post('/api/server/room/start', {});
       assert.equal(started.status, 200);
@@ -433,7 +434,7 @@ test('SIMPLE_LOCAL_V1：重复提交不重复扣费 / requestId 绑定 / 并发�
         'SELECT weapon_attack_precise, weapon_attack, weapon_id FROM battles WHERE id = ?',
       ).get(started.body.battleId));
       assert.equal(Number(battle.weapon_attack_precise), 104.5);
-      assert.equal(battle.weapon_id, 'brick', '弹道仍复用基础武器，强化不改弹道/风力/爆炸/角度');
+      assert.equal(battle.weapon_id, 'sbrick-3', '战斗冻结所选形态，强化不改弹道/风力/爆炸/角度');
     } finally { await finish(precise); }
   } finally { await finish(concurrent); }
 });
@@ -583,31 +584,30 @@ test('奖励池与武器领取：正常池无固定卡位 / 旧盘不重抽 / �
     ).get('board_weapon_test'));
     assert.equal(boardDbAfter.cards_json, boardDbBefore.cards_json, '重启后旧盘内容不重抽');
 
-    // 房间可装备、铁匠铺可强化、下一局使用该实例属性。
+    // 007 起：翻牌得到的历史武器实例仍然入库（资产不丢），但不在八项运行时
+    // 目录里 —— 不能装备、不出现在铁匠铺，也不会进入战斗快照。
     const equipped = await a2.post('/api/server/room/weapon', { weaponInstanceId: reward.weaponInstanceId });
-    assert.equal(equipped.status, 200);
-    assert.equal(equipped.body.room.equipped.id, reward.weaponInstanceId);
+    assert.equal(equipped.status, 400, '已下线武器不能装备');
+    assert.equal(equipped.body.code, 'weapon-retired');
     const forge = (await a2.get('/api/server/forge')).body.forge;
-    const w = weaponOf(forge, reward.weaponInstanceId);
-    assert.ok(w, '铁匠铺应能选择翻牌得到的武器');
-    assert.equal(w.templateLevel, 3);
-    assert.equal(w.baseAttack, reward.attack);
-    const strengthened = await a2.post('/api/server/forge/strengthen', {
-      weaponInstanceId: reward.weaponInstanceId, requestId: 'candidate-forge-1',
-    });
-    assert.equal(strengthened.status, 200, JSON.stringify(strengthened.body));
-    assert.equal(strengthened.body.weapon.attackPreciseAfter, attackAt(reward.attack, 1),
-      '翻牌武器强化同样按未强化基础值 ×1.10');
+    assert.equal(weaponOf(forge, reward.weaponInstanceId), undefined, '铁匠铺只列八项');
+    assert.equal(forge.weapons.length, 8);
+    const kept = readDb(ctx.dbPath, (db) => db.prepare(
+      'SELECT weapon_id, base_weapon_id FROM weapon_instances WHERE id = ?',
+    ).get(reward.weaponInstanceId));
+    assert.ok(kept, '翻牌武器实例仍保留在库中，可作迁移来源');
+    assert.equal(kept.base_weapon_id, 'sbrick-1', '弹道归属回退到 sbrick-1');
+    const roomNow = (await a2.get('/api/server/room')).body.room;
+    assert.equal(roomNow.equipped.weaponId, 'sbrick-1', '房间仍装备八项内的武器');
     const started = await a2.post('/api/server/room/start', {});
     assert.equal(started.status, 200);
     const state = (await a2.get('/api/state')).body;
-    assert.equal(state.actors[0].baseDamage, 396, '下一局基础伤害 = 360 × 1.10 = 396（倍率来自武器强化）');
+    assert.equal(state.actors[0].baseDamage, 360, '未强化时基础伤害仍为 360');
     assert.equal(state.actors[0].attack, 100, '四维攻击保持原版 100');
     const battle = readDb(ctx.dbPath, (db) => db.prepare(
-      'SELECT weapon_id, weapon_attack_precise, variant FROM battles WHERE id = ?',
+      'SELECT weapon_id, weapon_attack_precise FROM battles WHERE id = ?',
     ).get(started.body.battleId));
-    assert.equal(Number(battle.weapon_attack_precise), attackAt(reward.attack, 1));
-    assert.equal(battle.weapon_id, reward.baseWeaponId, '复用经典武器弹道表现');
-    assert.equal(battle.variant, 'candidate');
+    assert.equal(Number(battle.weapon_attack_precise), 100);
+    assert.equal(battle.weapon_id, 'sbrick-1', '战斗使用八项中的武器');
   } finally { await finish(ctx); }
 });

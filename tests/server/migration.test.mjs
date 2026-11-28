@@ -213,17 +213,23 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     assert.equal(forgeRes.status, 200);
     const forge = (await forgeRes.json()).forge;
     assert.equal(forge.ruleSource, RULE);
-    const fruitView = forge.weapons.find((w) => w.id === 'wi_local-player_fruit');
-    assert.equal(fruitView.level, 3, '强化等级保留');
-    assert.equal(fruitView.baseAttack, 100, '反推未强化基础伤害 = 175 - 25×3');
-    assert.equal(fruitView.attackPrecise, 130, '新公式 = 100 × (1 + 0.10×3)');
-    assert.equal(fruitView.attack, 130);
-    assert.equal(fruitView.ruleVersion, RULE);
-    assert.equal(fruitView.cost.coins, 400, '下次强化按目标等级 +4 计费');
+    // 007 起：运行时目录只有八种原版形态。旧武器实例仍保留在库里（下方快照
+    // 断言等级 / 强化数值不变），但不再出现在铁匠铺 / 房间 API 中。
+    assert.equal(forge.weapons.length, 8, '铁匠铺只返回八个运行时武器');
+    assert.equal(forge.weapons.some((w) => w.id === 'wi_local-player_fruit'), false,
+      '已下线武器不出现在运行时目录');
+    assert.deepEqual(forge.weapons.map((w) => w.weaponId).sort(), [
+      'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
+      'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+    ]);
+    const catalogView = forge.weapons.find((w) => w.weaponId === 'sbrick-1');
+    assert.equal(catalogView.level, 0, '八把武器初始等级为 0');
+    assert.equal(catalogView.baseAttack, 100);
+    assert.equal(catalogView.cost.coins, 100, '+0→+1 计费 100 金币');
     // 玄武石是合成石，迁移后仍然不能替代强化石。
     const noStone = await fetch(`${srv.base}/api/server/forge/strengthen`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ weaponInstanceId: fruitView.id, requestId: 'migration-no-stone' }),
+      body: JSON.stringify({ weaponInstanceId: catalogView.id, requestId: 'migration-no-stone' }),
     });
     assert.equal(noStone.status, 409);
     assert.equal((await noStone.json()).code, 'not-enough-materials');
@@ -263,7 +269,9 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
 
     const fruit = byId(after.weaponPrecise, 'wi_local-player_fruit');
     assert.equal(fruit.level, 3, '强化等级保留');
-    assert.equal(byId(after.weapons, 'wi_local-player_fruit').equipped, 1, '装备状态保留');
+    // 004/006 阶段实例原样保留；007 把「装备中」交回八项目录（见 4b）。
+    assert.equal(byId(after.weapons, 'wi_local-player_fruit').equipped, 0,
+      '旧实例保留，但不再处于装备状态');
     assert.equal(fruit.attack, 130, '旧 +25/级 加成不再保留，也不与新倍率叠加');
     assert.equal(fruit.base_attack, 100);
     assert.equal(fruit.attack_precise, 130);
@@ -297,20 +305,28 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
 
     // --- 4b) 006：运行时只保留两把武器，旧存档的已下线武器迁移为司马砸缸 ---
     const migrated = byId(after.weaponIds, 'wi_local-player_fruit');
-    assert.equal(migrated.base_weapon_id, 'brick', '已下线武器的弹道/表现回退到司马砸缸');
+    assert.equal(migrated.base_weapon_id, 'sbrick-1', '已下线武器的弹道回退到 sbrick-1');
     assert.equal(migrated.label, '司马砸缸');
-    assert.match(migrated.weapon_id, /^brick#migrated#/, '迁移后的 weapon_id 唯一，避免与既有实例冲突');
+    assert.match(migrated.weapon_id, /^brick#migrated#/, '旧实例保留，不改写历史 id');
     for (const id of ['wi_local-player_fire', 'wi_local-player_overmax', 'wi_local-player_unknown']) {
       const row = byId(after.weaponIds, id);
-      assert.equal(row.base_weapon_id, 'brick', `${id} 迁移到司马砸缸`);
+      assert.equal(row.base_weapon_id, 'sbrick-1', `${id} 弹道回退到 sbrick-1`);
       assert.equal(row.label, '司马砸缸');
     }
-    // 两把保留武器同时存在，房间/背包只会看到它们。
-    const brickRow = byId(after.weaponIds, 'wi_local-player_brick');
-    const applianceRow = byId(after.weaponIds, 'wi_local-player_appliance');
-    assert.equal(brickRow.weapon_id, 'brick');
-    assert.equal(applianceRow.weapon_id, 'appliance');
-    assert.equal(byId(after.weapons, 'wi_local-player_fruit').equipped, 1, '旧存档的装备状态保留');
+    // 八项运行时武器全部就位；旧实例保留在库中但不再装备。
+    const EIGHT_IDS = [
+      'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+      'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
+    ];
+    for (const key of EIGHT_IDS) {
+      const row = byId(after.weaponIds, `wi_local-player_${key}`);
+      assert.ok(row, `${key} 实例已创建`);
+      assert.equal(row.weapon_id, key);
+    }
+    assert.equal(byId(after.weapons, 'wi_local-player_fruit').equipped, 0,
+      '旧武器不再处于装备状态，但实例与数值保留');
+    assert.equal(byId(after.weapons, 'wi_local-player_sbrick-1').equipped, 1,
+      '旧存档自动回退装备 sbrick-1');
 
     // --- 5) 领取记录、强化记录、奖励盘原结果与配置版本 ---
     assert.deepEqual(after.picks, before.picks, '领取记录不得变化');
@@ -318,7 +334,7 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     assert.deepEqual(after.boards, before.boards, '旧奖励盘 cards_json 不得重新抽取或改写');
     assert.deepEqual(after.boardMeta, [{ id: 'board_legacy', pool_version: 'legacy-v1', rules_version: 'legacy-v1' }],
       '旧盘保留 legacy-v1 配置版本');
-    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
 
     // --- 6) 重复启动：迁移不重复执行，不二次加成、不重复发物品、不重复写备份 ---
     const port2 = await freePort();
@@ -326,7 +342,10 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     const roomRes = await fetch(`${srv.base}/api/server/room`);
     assert.equal(roomRes.status, 200, '重启后服务可用');
     const room = (await roomRes.json()).room;
-    assert.equal(room.equipped.attackPrecise, 130, '重启后新公式结果保留，不再叠加旧加成');
+    assert.equal(room.equipped.weaponId, 'sbrick-1', '重启后仍装备回退武器');
+    assert.equal(room.weapons.length, 8, '重启后运行时目录仍是八项');
+    assert.equal(byId(after.weaponPrecise, 'wi_local-player_fruit').attack_precise, 130,
+      '旧实例的强化结果原样保留在库中');
     await stopServer(srv);
     const again = snapshot(work, tmpDir, 'again');
     for (const key of ['coins', 'inventory', 'xuanwuKinds', 'picks', 'forges', 'boards',

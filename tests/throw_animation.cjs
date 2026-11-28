@@ -156,7 +156,7 @@ async function fireUp(page) {
     `stand=${F?.stand} showthrows=${F?.showthrows} throws=${F?.throws} showgun=${F?.showgun}`);
 
   // ---------------------------------------------------------------- 极·黑白家电
-  const picked = await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('appliance'));
+  const picked = await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('stelevision-1'));
   check('可选中极·黑白家电', picked === true, `selectWeapon=${picked}`);
   await sleep(500);
 

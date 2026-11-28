@@ -24,6 +24,12 @@ export class ApiError extends Error {
 
 export type Broadcaster = (type: string, data: unknown) => void;
 
+/**
+ * 旧存档 / 非法武器键的兜底武器：极·司马砸缸（普通形态）。
+ * 运行时目录只有 8 项，见 dist/js/engine/constants.js 的 WEAPON_DEFS。
+ */
+const DEFAULT_WEAPON_ID = 'sbrick-1';
+
 interface RewardCard {
   kind: 'coin' | 'item' | 'weapon';
   amount: number;
@@ -74,20 +80,28 @@ export class GameStore {
         '神武石', 'unmatched',
         '已核对上游 Gunny @ 057c71a（与 dist/js/engine/constants.js 的 SOURCE_COMMIT 一致）的 GameAdmin/Backup/XMLReader/XMLImport/TemplateAlllist.xml：zlib 解压后 7642 个 <Item> 条目中无「神武」、无「Thần Vũ」物品。该版本原版存在的是 Đá Huyền Vũ 1..5（玄武石），TemplateID 11005/11006/11007/11008/11031，Quality 1..5。未编造 TemplateID，未用玄武石冒充神武石；普通强化石链路单独实现。',
         t);
+      // 八种原版形态各自是一把独立武器（TemplateID / Pic / Common / Special 全不同）。
+      // 强化等级与角色等级都不改变形态，形态只由 weapon_id 决定。
       for (const weaponId of WEAPON_ORDER) {
+        const def = WEAPON_DEFS[weaponId] || {};
         run(this.db,
           `INSERT OR IGNORE INTO weapon_instances
            (id, player_id, weapon_id, label, level, attack, attack_precise, base_attack,
-            version, equipped, created_at, updated_at, rule_version)
-           VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 0, ?, ?, ?)`,
+            version, equipped, created_at, updated_at, rule_version,
+            template_id, base_weapon_id, variant, template_level, appearance)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 3, 'normal')`,
           `wi_${config.playerId}_${weaponId}`, config.playerId, weaponId, weaponLabel(weaponId),
-          BASE_ATTACK, BASE_ATTACK, BASE_ATTACK, t, t, config.forge.ruleSource);
+          BASE_ATTACK, BASE_ATTACK, BASE_ATTACK, t, t, config.forge.ruleSource,
+          def.templateId ?? null, weaponId, `form${def.form ?? 1}`);
       }
-      const equipped = one(this.db, 'SELECT id FROM weapon_instances WHERE player_id = ? AND equipped = 1', config.playerId);
-      if (!equipped) {
-        // 2026-11-29：运行时只保留司马砸缸与极·黑白家电，默认装备司马砸缸。
-        const preferred = WEAPON_ORDER.includes('brick') ? 'brick' : WEAPON_ORDER[0];
-        run(this.db, 'UPDATE weapon_instances SET equipped = 1 WHERE player_id = ? AND weapon_id = ?', config.playerId, preferred);
+      // 旧存档兼容：已装备的武器若不在八项目录内，安全回退到 sbrick-1（不删资产）。
+      const equippedRows = all(this.db,
+        'SELECT id, weapon_id FROM weapon_instances WHERE player_id = ? AND equipped = 1', config.playerId) as any[];
+      const keep = equippedRows.find((r) => WEAPON_ORDER.includes(String(r.weapon_id)));
+      if (!keep) {
+        run(this.db, 'UPDATE weapon_instances SET equipped = 0 WHERE player_id = ?', config.playerId);
+        run(this.db, 'UPDATE weapon_instances SET equipped = 1 WHERE player_id = ? AND weapon_id = ?',
+          config.playerId, DEFAULT_WEAPON_ID);
       }
       const equippedRow = one<{ id: string }>(this.db,
         'SELECT id FROM weapon_instances WHERE player_id = ? AND equipped = 1', config.playerId);
@@ -118,12 +132,18 @@ export class GameStore {
     };
   }
 
+  /** 运行时武器目录：只返回八项，顺序固定为黑白家电 1→4、司马砸缸 1→4。 */
   private weaponRows(): any[] {
-    return all(this.db,
+    const rows = all(this.db,
       `SELECT id, weapon_id, label, level, attack, attack_precise, base_attack,
               version, equipped, template_id, base_weapon_id, variant,
               rule_version, template_level, appearance
-       FROM weapon_instances WHERE player_id = ? ORDER BY weapon_id`, config.playerId);
+       FROM weapon_instances WHERE player_id = ?`, config.playerId) as any[];
+    // 旧存档里其它武器实例保留在库中（可迁移），但不进入运行时目录 / API / UI。
+    const order = new Map(WEAPON_ORDER.map((id, i) => [id, i]));
+    return rows
+      .filter((r) => order.has(String(r.weapon_id)))
+      .sort((a, b) => Number(order.get(String(a.weapon_id))) - Number(order.get(String(b.weapon_id))));
   }
 
   /**
@@ -132,11 +152,11 @@ export class GameStore {
    * 旧存档里已下线的武器（006 迁移前）一律回退到司马砸缸。
    */
   private ballisticsId(row: any): string {
-    const base = String(row?.base_weapon_id || '');
-    if (base === 'brick' || base === 'appliance') return base;
     const id = String(row?.weapon_id || '');
-    if (id === 'brick' || id === 'appliance') return id;
-    return 'brick';
+    if (WEAPON_ORDER.includes(id)) return id;
+    const base = String(row?.base_weapon_id || '');
+    if (WEAPON_ORDER.includes(base)) return base;
+    return DEFAULT_WEAPON_ID;
   }
 
   private equippedWeapon(): any {
@@ -219,20 +239,30 @@ export class GameStore {
       status: rr.status,
       activeBattleId: rr.active_battle_id ?? null,
       maps: MAPS.map((m) => ({ ...m, thumb: `assets/map-${m.id}-thumb.jpg` })),
-      weapons: this.weaponRows().map((w: any) => ({
-        id: w.id, weaponId: w.weapon_id, label: w.label,
-        level: Number(w.level), attack: Number(w.attack),
-        attackPrecise: Number(w.attack_precise ?? w.attack),
-        baseAttack: this.baseAttackOf(w),
-        version: Number(w.version), equipped: Number(w.equipped) === 1,
-        variant: w.variant || 'normal', templateId: w.template_id ?? null,
-        baseWeaponId: w.base_weapon_id ?? null,
-        ruleVersion: w.rule_version || config.forge.ruleSource,
-        templateLevel: Number(w.template_level ?? 2),
-        appearance: w.appearance || 'normal',
-        angleMin: WEAPON_DEFS[this.ballisticsId(w)]?.angleMin ?? null,
-        angleMax: WEAPON_DEFS[this.ballisticsId(w)]?.angleMax ?? null,
-      })),
+      weapons: this.weaponRows().map((w: any) => {
+        const def = WEAPON_DEFS[this.ballisticsId(w)] || {};
+        return {
+          id: w.id, weaponId: w.weapon_id, label: w.label,
+          level: Number(w.level), attack: Number(w.attack),
+          attackPrecise: Number(w.attack_precise ?? w.attack),
+          baseAttack: this.baseAttackOf(w),
+          version: Number(w.version), equipped: Number(w.equipped) === 1,
+          variant: w.variant || 'normal', templateId: w.template_id ?? def.templateId ?? null,
+          baseWeaponId: w.base_weapon_id ?? null,
+          ruleVersion: w.rule_version || config.forge.ruleSource,
+          templateLevel: Number(w.template_level ?? 3),
+          appearance: w.appearance || 'normal',
+          // 八种形态的稳定身份：家族、形态序号、原版 Pic、普通/大招炮弹。
+          family: def.family ?? null,
+          form: def.form ?? null,
+          pic: def.pic ?? null,
+          icon: def.icon ?? null,
+          normalBallId: def.ballId ?? null,
+          specialBallId: def.specialBallId ?? null,
+          angleMin: def.angleMin ?? null,
+          angleMax: def.angleMax ?? null,
+        };
+      }),
       equipped: {
         id: equipped.id, weaponId: equipped.weapon_id, label: equipped.label,
         level: Number(equipped.level), attack: Number(equipped.attack),
@@ -360,8 +390,13 @@ export class GameStore {
   equipWeapon(idRaw: unknown): any {
     const id = String(idRaw ?? '');
     const row = one(this.db,
-      'SELECT id FROM weapon_instances WHERE id = ? AND player_id = ?', id, config.playerId);
+      'SELECT id, weapon_id FROM weapon_instances WHERE id = ? AND player_id = ?', id, config.playerId);
     if (!row) throw new ApiError(404, 'weapon-not-owned', '武器不属于当前玩家');
+    // 运行时只有八项：旧武器 / 翻牌高阶武器的实例保留在库里，但不允许装备。
+    if (!WEAPON_ORDER.includes(String((row as any).weapon_id))) {
+      throw new ApiError(400, 'weapon-retired',
+        '该武器已退出运行时目录，请在房间选择八种原版武器之一');
+    }
     const room = this.room();
     if (room.status === 'battle') throw new ApiError(409, 'battle-active', '战斗中不能更换武器，本局属性已冻结');
     transaction(this.db, () => {
@@ -373,24 +408,13 @@ export class GameStore {
     return this.room();
   }
 
-  /** 黑白家电四态外观：只改渲染外观，不动等级/攻击/弹道/坑洞。 */
-  setWeaponAppearance(idRaw: unknown, appearanceRaw: unknown): any {
-    const id = String(idRaw ?? '');
-    const appearance = String(appearanceRaw ?? 'normal');
-    if (!['normal', 'v2', 'v3', 'v4'].includes(appearance)) {
-      throw new ApiError(400, 'bad-appearance', `未知外观：${appearance}`);
-    }
-    const row = one(this.db,
-      'SELECT id, weapon_id FROM weapon_instances WHERE id = ? AND player_id = ?', id, config.playerId);
-    if (!row) throw new ApiError(404, 'weapon-not-owned', '武器不属于当前玩家');
-    if ((row as any).weapon_id !== 'appliance') {
-      throw new ApiError(400, 'not-appliance', '只有黑白家电支持多外观');
-    }
-    transaction(this.db, () => {
-      run(this.db, 'UPDATE weapon_instances SET appearance = ?, updated_at = ? WHERE id = ?', appearance, nowMs(), id);
-    });
-    this.emit('room', this.room());
-    return this.room();
+  /**
+   * 2026-11-29：四个「外观」已经是四把独立武器（各自的 TemplateID 与炮弹），
+   * 不再存在「同一把武器切换外观」的概念 —— 选择形态就是选择武器。
+   */
+  setWeaponAppearance(_idRaw: unknown, _appearanceRaw: unknown): any {
+    throw new ApiError(410, 'appearance-merged-into-weapons',
+      '四种形态已是独立武器，请在房间直接选择对应武器，不再支持切换外观');
   }
 
   // ---------------------------------------------------------------- 战斗生命周期
@@ -642,7 +666,7 @@ export class GameStore {
           weaponInstanceId: prior.weapon_instance_id,
           attack: Number(inst?.attack ?? ext.attack),
           attackPrecise: Number(inst?.attack_precise ?? ext.attack),
-          baseAttack: this.baseAttackOf(inst), baseWeaponId: ext.baseWeaponId,
+          baseAttack: this.baseAttackOf(inst), baseWeaponId: DEFAULT_WEAPON_ID,
           variant: 'candidate', deduplicated: true,
         };
       }
@@ -658,7 +682,7 @@ export class GameStore {
          VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'candidate', ?, 3)`,
         instanceId, config.playerId, `${ext.key}#${seq}`, label,
         ext.attack, ext.attack, ext.attack, t, t,
-        ext.templateId, ext.baseWeaponId, config.forge.ruleSource);
+        ext.templateId, DEFAULT_WEAPON_ID, config.forge.ruleSource);
       // 防重第二层：UNIQUE(request_id) + UNIQUE(battle_id, card_index)
       run(this.db,
         `INSERT INTO weapon_grants
@@ -672,7 +696,7 @@ export class GameStore {
         nameSource: ext.nameSource, weaponNameStatus, icon, templateId: ext.templateId,
         weaponInstanceId: instanceId, attack: ext.attack,
         attackPrecise: ext.attack, baseAttack: ext.attack,
-        baseWeaponId: ext.baseWeaponId, variant: 'candidate', deduplicated: false,
+        baseWeaponId: DEFAULT_WEAPON_ID, variant: 'candidate', deduplicated: false,
       };
     }
     const itemKey = String(card.itemKey || '');

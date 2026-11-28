@@ -41,7 +41,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
   await sleep(1500);
 
-  console.log('selectWeapon =', await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('appliance')));
+  console.log('selectWeapon =', await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('stelevision-1')));
   await sleep(600);
 
   const snap = async () => page.evaluate(() => {

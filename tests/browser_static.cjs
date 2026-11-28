@@ -87,11 +87,13 @@ function serve() {
 
     const idle = await page.evaluate(() => window.__GUNNY_TEST__.snapshot());
     assert.equal(idle.phase, 'player');
-    assert.ok([0, 8, 9, 10].includes(idle.poses[0].frame), 'static idle must use calm STAND frames');
+    // 人物已换成原版训练场女性图集，待机帧为 26 / 34 / 35（纯直立呼吸）。
+    assert.ok([26, 34, 35].includes(idle.poses[0].frame), 'static idle must use calm STAND frames');
     assert.equal(idle.poses[0].weaponVisible, false, 'static idle weapon must stay on the back');
 
-    await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('fire'));
-    await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'fire', { timeout: 5000 });
+    // 运行时只有八把原版形态，离线引擎与线上同一份目录。
+    await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('sbrick-1'));
+    await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'sbrick-1', { timeout: 5000 });
 
     const fps = await page.evaluate(async () => {
       let frames = 0;
@@ -119,7 +121,7 @@ function serve() {
       }
       return null;
     });
-    assert.ok(terrainPlan, 'fire weapon must find a terrain impact plan on Atlantis');
+    assert.ok(terrainPlan, 'sbrick-1 must find a terrain impact plan on Atlantis');
     assert.equal(await page.evaluate((plan) => window.__GUNNY_TEST__.firePlayer(plan.angle, plan.force), terrainPlan), true);
     await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().stats.playerShots >= 1, { timeout: 10000 });
     await page.waitForFunction(() => ['resolve', 'over'].includes(window.__GUNNY_TEST__.snapshot().phase), { timeout: 20000 });

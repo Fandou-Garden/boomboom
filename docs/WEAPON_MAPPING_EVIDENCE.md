@@ -1,5 +1,10 @@
 # 高阶品质武器（「极武器」）映射证据
 
+> **已被 `docs/EIGHT_WEAPON_FORMS.md` 取代（运行时只保留八把原版形态）。**
+> 本文保留为历史证据：记录「9 张极武器候选卡」的推测式映射为何无法证实、
+> 以及当时采用的 `NAME_PENDING_VERIFY` 处理。八形态的最终映射、SWF 符号对照、
+> 资源导出与运行时规则都以 `docs/EIGHT_WEAPON_FORMS.md` 为准。
+
 > 核对日期：2026-11-28 · 上游 `phucdz2kk4/Gunny @ 057c71a`（与 `dist/js/engine/constants.js` 的 `SOURCE_COMMIT` 一致）
 > 旧版对照：`dk-khoado/Gunny-3.0`
 > **结论：中文「极·」品质映射未证实，全部标记 `NAME_PENDING_VERIFY`（中文品质名称待核对）。**

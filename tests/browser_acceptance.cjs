@@ -49,10 +49,17 @@ async function open(browser, width, height) {
     if (message.type() !== 'error' && message.type() !== 'warning') return;
     // A static host has no Go backend: index.html probes /api/state and the
     // expected 404 is what selects the WASM engine (docs/VALIDATION.md).
-    if ((message.location()?.url || '').includes('/api/state')) return;
+    // /api/state 与 /api/server/config 的 404 是静态站探测后端的正常结果。
+    if ((message.location()?.url || '').includes('/api/')) return;
     logs.push(`${message.type()}: ${message.text()}`);
   });
   page.on('pageerror', (error) => logs.push(`PAGEERROR: ${error.message}`));
+  // 记录 404 的真实 URL：资源缺失必须能被定位，而不是只剩一句 "Failed to load resource"。
+  page.on('response', (response) => {
+    // /api/* 的 404 是静态站探测后端的正常结果（见 open() 顶部注释），
+    // 只有真实资源 404 才计入噪声。
+    if (response.status() === 404 && !response.url().includes('/api/')) logs.push(`404: ${response.url()}`);
+  });
   await page.goto(`${URL}&fresh=${Date.now()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
   await sleep(1200);
@@ -181,10 +188,10 @@ async function findReachableAngle(page, preferredMin = 15, preferredMax = 16) {
 
 async function runViewport(browser, width, height) {
   const { page, logs } = await open(browser, width, height);
-  // The classic arsenal exposes different angle envelopes. Use 风神 here so
-  // the low-angle reachability checks exercise its 15°–50° range.
-  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('wind'));
-  await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'wind');
+  // 运行时只有八种原版形态；用 极·司马砸缸（普通形态）的低角度包线
+  // （20°–65°）来跑低角度可达性检查。
+  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('sbrick-1'));
+  await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'sbrick-1');
   await sleep(180);
   const initial = await state(page);
   const { snapshot: s0, rects: r0 } = initial;
@@ -195,15 +202,23 @@ async function runViewport(browser, width, height) {
   assert.equal(s0.actors[0].x, 240, 'spawn must not move');
   assert.equal(s0.actors[1].x, 1640, 'spawn must not move');
   assert.ok(s0.actors[1].x - s0.actors[0].x > 1300);
-  assert.equal(s0.weapons.length, 13, 'classic arsenal must expose all 13 base weapons');
-  const scalpel = s0.weapons.find((weapon) => weapon.id === 'scalpel');
-  assert.equal(scalpel?.label, '手术刀', 'scalpel must be present in the weapon list');
-  assert.equal(scalpel?.ballId, '341', 'scalpel must use Ball 341');
-  assert.equal(scalpel?.projectile, 'scalpel');
+  assert.equal(s0.weapons.length, 8, '运行时恰好八种原版武器形态');
+  const tv = s0.weapons.find((weapon) => weapon.id === 'stelevision-1');
+  assert.equal(tv?.label, '极·黑白家电（普通形态）');
+  assert.equal(tv?.ballId, '321', '普通形态使用 Common 321');
+  assert.equal(tv?.specialBallId, '331', '普通形态大招使用 Special 331');
+  assert.equal(tv?.pic, 'Stelevision', '原版 Pic 大小写必须保留');
+  const next = s0.weapons.find((weapon) => weapon.id === 'stelevision-2');
+  assert.equal(next?.pic, 'Stelevision2');
+  assert.equal(next?.ballId, '322');
+  assert.equal(s0.weapons.filter((w) => w.family === 'sbrick').length, 4);
+  assert.equal(s0.weapons.filter((w) => w.family === 'stelevision').length, 4);
   assert.equal(Math.round(s0.metrics.horizontal), 70);
   assert.equal(s0.phase, 'player');
-  assert.equal(s0.showCountdown, false, 'practice countdown must default off');
-  assert.equal(initial.ui.countdownHidden, true);
+  // 60 秒出手倒计时是产品默认开启的（feat(battle): 60秒出手倒计时）。
+  assert.equal(s0.showCountdown, true, 'turn countdown defaults on');
+  assert.equal(initial.ui.countdownHidden, false, 'countdown chip must be visible on the player turn');
+  assert.match(String(initial.ui.countdownText || ''), /^\d+s$|超时/, 'countdown must render seconds');
   assertAimFraming(s0, r0, width, height, `${width}x${height} initial`);
 
   const layoutChecks = await page.evaluate(() => {
@@ -288,14 +303,16 @@ async function runViewport(browser, width, height) {
     const event = [...audioEvents].reverse().find((item) => item.name === name && item.peak > 0.00001);
     assert.ok(event, `${name} must produce a non-zero audio waveform`);
   }
-  assert.ok(afterCalibration.snapshot.audio.samples.includes('029'), 'original wind fire sample 029 must decode');
-  assert.ok(afterCalibration.snapshot.audio.samples.includes('089'), 'original wind explosion sample 089 must decode');
+  // 极·司马砸缸 普通弹：ShootSound 116 / BombSound 107；大招 ShootSound 113 /
+  // BombSound 105；POW 出手仍复用道具音 039。
+  assert.ok(afterCalibration.snapshot.audio.samples.includes('113'), 'sbrick pow fire sample 113 must decode');
+  assert.ok(afterCalibration.snapshot.audio.samples.includes('105'), 'sbrick pow bomb sample 105 must decode');
   assert.ok(afterCalibration.snapshot.audio.samples.includes('039'), 'original item/pow sample 039 must decode');
   const fireEvent = [...audioEvents].reverse().find((event) => event.name === 'fire');
   const boomEvent = [...audioEvents].reverse().find((event) => event.name === 'explosion');
   const powEvent = [...audioEvents].reverse().find((event) => event.name === 'pow');
-  assert.equal(fireEvent.sample, '029', 'wind fire must play Ball 121 ShootSound 029');
-  assert.equal(boomEvent.sample, '089', 'wind explosion must play Ball 121 BombSound 089');
+  assert.equal(fireEvent.sample, '113', 'sbrick POW fire must play Special ShootSound 113');
+  assert.equal(boomEvent.sample, '105', 'sbrick POW explosion must play Special BombSound 105');
   assert.equal(powEvent.sample, '039', 'POW must reuse original item sound 039');
   const volleyAngle = afterCalibration.snapshot.playerVolley.angle;
   const volleyFrom = { ...afterCalibration.snapshot.playerVolley.from };
@@ -352,16 +369,22 @@ async function runViewport(browser, width, height) {
   const recentered = await state(page);
   assert.equal(recentered.snapshot.manualPan, false, 'return-to-battle should clear the camera offset');
 
-  // Optional countdown defaults off; turning it on only displays time.
+  // 60 秒倒计时默认开启：切换关闭只影响读数显示，不会自动开火；再切回开启。
   await page.click('#timerToggle');
-  await sleep(1000);
+  await sleep(300);
+  const countedOff = await state(page);
+  assert.equal(countedOff.snapshot.showCountdown, false);
+  assert.equal(countedOff.ui.countdownHidden, true);
+  assert.equal(countedOff.snapshot.stats.playerShots, back.snapshot.stats.playerShots, 'countdown must not auto-fire');
+  await page.click('#timerToggle');
+  await sleep(300);
   const counted = await state(page);
   assert.equal(counted.snapshot.showCountdown, true);
   assert.equal(counted.ui.countdownHidden, false);
-  assert.ok(counted.snapshot.countdown < 30);
-  assert.equal(counted.snapshot.stats.playerShots, back.snapshot.stats.playerShots, 'countdown must not auto-fire');
-  await page.click('#timerToggle');
-  await sleep(100);
+  assert.ok(
+    Number.isFinite(counted.snapshot.countdown) && counted.snapshot.countdown <= 60.5,
+    `countdown value should be within the 60s turn budget, got ${counted.snapshot.countdown}`,
+  );
 
   // Start the deliverable charge/flight pass from pristine terrain. The AI's
   // random crater can otherwise wall off the player and make every angle
@@ -371,21 +394,21 @@ async function runViewport(browser, width, height) {
     const s = window.__GUNNY_TEST__.snapshot();
     return s.phase === 'player' && s.stats.playerShots === 0;
   }, { timeout: 5000 });
-  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('wind'));
-  await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'wind');
+  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('sbrick-1'));
+  await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().weapon === 'sbrick-1');
   await sleep(180);
 
   // Deterministic mild tailwind for the screenshot turn (same live physics).
   await page.evaluate(() => window.__GUNNY_TEST__.setWind(0.8, 8));
   const shotsBeforeLowAngle = (await state(page)).snapshot.stats.playerShots;
-  await page.evaluate(() => window.__GUNNY_TEST__.setAngle(15));
+  await page.evaluate(() => window.__GUNNY_TEST__.setAngle(20));
   await sleep(360);
   const lowAngle = await state(page);
-  // Evaluate the lower edge of 风神's 15°–50° envelope. Earlier craters can
+  // Evaluate the lower edge of 极·司马砸缸 的 20°–65° 包线。Earlier craters can
   // make this particular angle unreachable, so only require an honest
   // evaluation here; findReachableAngle below must still find a real solution.
-  assert.equal(lowAngle.snapshot.recommendation?.angle, 15, 'recommendation must evaluate the requested low angle');
-  assert.equal(lowAngle.snapshot.angle, 15, 'the game must not auto-adjust the angle');
+  assert.equal(lowAngle.snapshot.recommendation?.angle, 20, 'recommendation must evaluate the requested low angle');
+  assert.equal(lowAngle.snapshot.angle, 20, 'the game must not auto-adjust the angle');
   assert.equal(lowAngle.snapshot.charging, false);
   assert.equal(lowAngle.snapshot.stats.playerShots, shotsBeforeLowAngle, 'aim evaluation must never auto-fire');
   const shotAngle = await findReachableAngle(page);
@@ -494,7 +517,8 @@ async function runViewport(browser, width, height) {
   assert.ok(['resolve', 'enemy_move', 'enemy_think', 'enemy_aim', 'player', 'over'].includes(landed.snapshot.phase));
   assert.ok(['player', 'both'].includes(landed.snapshot.effectiveCameraMode), 'landing must leave the follow camera');
   assertAimFraming(landed.snapshot, landed.rects, width, height, `${width}x${height} landing`);
-  assert.equal(logs.filter((line) => !line.includes('favicon')).length, 0, `${width}x${height}: console must be clean`);
+  const noisy = logs.filter((line) => !line.includes('favicon'));
+  assert.equal(noisy.length, 0, `${width}x${height}: console must be clean :: ${noisy.join(' | ')}`);
   await page.close();
   return {
     width, height,
@@ -513,7 +537,7 @@ async function runScatter(browser) {
   const { page, logs } = await open(browser, 844, 390);
   const plan = await page.evaluate(() => {
     const api = window.__GUNNY_TEST__;
-    api.selectWeapon('wind');
+    api.selectWeapon('sbrick-1');
     api.setWind(0.8, 8);
     api.selectSkill('scatter');
     const choices = [];
