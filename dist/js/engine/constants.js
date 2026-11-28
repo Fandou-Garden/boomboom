@@ -284,6 +284,20 @@ for (const id of Object.keys(WEAPON_DEFS)) {
   w.actionType = ballFor(w.ballId).actionType;
   w.specialActionType = ballFor(w.specialBallId).actionType;
   w.holdStyle = w.actionType === 0 ? 'throw' : 'gun';
+  // 原版美术路径，全部由 scripts/extract_weapon_assets.py 从 boom_img 导出：
+  //   icon  = arm/<Pic>/1/icon.png         房间/背包武器图标
+  //   hold* = arm/<Pic>/1/<dir>/game.png   13×3 的 114×95 持武贴图集（与角色帧对齐）
+  //   show  = arm/<Pic>/1/0/show.png       展示图
+  w.icon = `assets/weapon-${id}.png`;
+  w.hold = [`assets/arm/${id}-hold-0.png`, `assets/arm/${id}-hold-1.png`];
+  w.show = `assets/arm/${id}-show.png`;
+  // 飞行炮弹是 BallID 对应的 bullet<ID>，不是武器图标；大招用自己的 Special 弹。
+  w.projectileArt = `assets/balls/bullet-${w.ballId}.png`;
+  w.specialProjectileArt = `assets/balls/bullet-${w.specialBallId}.png`;
+  w.bombPartical = ballFor(w.ballId).bombPartical;
+  w.specialBombPartical = ballFor(w.specialBallId).bombPartical;
+  w.explosionArt = `assets/balls/boom-${w.bombPartical}`;
+  w.specialExplosionArt = `assets/balls/boom-${w.specialBombPartical}`;
 }
 
 export function weaponFor(id) {
