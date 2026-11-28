@@ -3,6 +3,9 @@ tests/screenshots/
 *.zip
 .DS_Store
 
+# 本地 Agent 工作目录（会话记忆、临时产物），不进仓库
+.workbuddy/
+
 .run/
 server-node/build/
 

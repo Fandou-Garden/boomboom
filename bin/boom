@@ -1,0 +1,147 @@
+#!/bin/sh
+# boom — 快速编译校验 + 重启弹弹堂 Node 服务端 + 打开前端开始游戏。
+# 用法: boom [stop|status|logs|go]
+#   无参数   = 编译校验 -> 停旧服务 -> 起 Node 服务 -> 打开浏览器
+#   stop     = 只停服务
+#   status   = 查看运行状态
+#   logs     = 查看服务日志
+#   go       = 跳过编译校验，直接重启并打开（最快）
+set -eu
+
+# 解析软链真实路径，保证无论通过 ~/.local/bin/boom 还是直接运行都能定位到项目根目录
+SELF="$0"
+while [ -L "$SELF" ]; do
+  SELF=$(readlink "$SELF")
+  case "$SELF" in
+    /*) ;;
+    *) SELF="$(dirname "$0")/$SELF" ;;
+  esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+PORT="${DDT_PORT:-8100}"
+URL="http://127.0.0.1:${PORT}/?mode=server"
+LOG_FILE="$ROOT/.run/boom-${PORT}.log"
+PID_FILE="$ROOT/.run/boom-${PORT}.pid"
+mkdir -p "$ROOT/.run"
+
+# 1) 编译校验：服务端 TS 类型检查 + 前端 JS 语法检查（前端是纯静态，无编译产物）
+check() {
+  echo "== 编译校验：服务端类型检查 =="
+  if ! (cd "$ROOT" && ./node_modules/.bin/tsc --noEmit -p server-node/tsconfig.json); then
+    echo "服务端类型检查失败，中止启动" >&2
+    exit 1
+  fi
+  echo "== 编译校验：前端 JS 语法检查 =="
+  fail=0
+  for f in "$ROOT"/dist/js/*.js "$ROOT"/dist/js/engine/*.js; do
+    [ -f "$f" ] || continue
+    node --check "$f" || fail=1
+  done
+  if [ "$fail" -ne 0 ]; then
+    echo "前端 JS 语法检查失败，中止启动" >&2
+    exit 1
+  fi
+  echo "前端语法 OK"
+  echo "编译校验通过"
+}
+
+pid_of() {
+  [ -f "$PID_FILE" ] || return 1
+  pid=$(cat "$PID_FILE" 2>/dev/null || true)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && printf '%s\n' "$pid"
+}
+
+listener_pid() {
+  lsof -nP -tiTCP:"${PORT}" -sTCP:LISTEN 2>/dev/null | head -n 1
+}
+
+healthy() {
+  curl -fsS --max-time 1 "${URL}" >/dev/null 2>&1
+}
+
+stop_server() {
+  if [ -f "$PID_FILE" ] && pid=$(cat "$PID_FILE" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then
+    echo "停止服务 PID ${pid}…"
+    kill "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+    kill -0 "$pid" 2>/dev/null && echo "进程未退出，请手动 kill -9 $pid" >&2
+  fi
+  rm -f "$PID_FILE"
+  # 兜底：端口上还有残留监听进程也一并停掉
+  if p=$(listener_pid); then
+    echo "端口 ${PORT} 仍有监听进程 PID ${p}，停止它…"
+    kill "$p" 2>/dev/null || true
+    sleep 0.3
+  fi
+}
+
+start_server() {
+  : > "$LOG_FILE"
+  echo "启动 Node 服务端（端口 ${PORT}）…"
+  (
+    cd "$ROOT"
+    nohup npx tsx server-node/src/index.ts >"$LOG_FILE" 2>&1 < /dev/null &
+    echo $! > "$PID_FILE"
+  )
+  # 等端口真正监听（不依赖 curl，避免 set -e 干扰）
+  i=0
+  while [ "$i" -lt 150 ]; do
+    if [ -n "$(listener_pid 2>/dev/null)" ]; then
+      sleep 0.3
+      echo "服务已就绪"
+      return 0
+    fi
+    # tsx 已退出则说明启动失败
+    spid=$(cat "$PID_FILE" 2>/dev/null || true)
+    if [ -n "$spid" ] && ! kill -0 "$spid" 2>/dev/null; then
+      echo "服务启动失败，日志：" >&2
+      tail -n 40 "$LOG_FILE" >&2
+      exit 1
+    fi
+    sleep 0.1
+    i=$((i+1))
+  done
+  echo "等待超时，日志：" >&2
+  tail -n 40 "$LOG_FILE" >&2
+  exit 1
+}
+
+open_url() {
+  echo "前端：${URL}"
+  if [ "${DDT_NO_OPEN:-0}" != "1" ] && command -v open >/dev/null 2>&1; then
+    open "$URL" >/dev/null 2>&1 || true
+  fi
+}
+
+case "${1:-start}" in
+  stop|down) stop_server; echo "已停止。";;
+  status)
+    if p=$(pid_of); then
+      echo "boom 服务运行中：PID ${p}，${URL}"
+      echo "日志：$LOG_FILE"
+    elif p=$(listener_pid); then
+      echo "端口 ${PORT} 有进程在运行（PID ${p}，非 boom 管理）：${URL}"
+    else
+      echo "未运行（端口 ${PORT}）。"
+    fi
+    ;;
+  logs|log) tail -n 100 -f "$LOG_FILE" 2>/dev/null || echo "无日志文件：$LOG_FILE";;
+  go) stop_server; start_server; open_url;;
+  -h|--help|help)
+    cat <<'TXT'
+用法: boom [stop|status|logs|go]
+
+  boom       编译校验 -> 重启 Node 服务 -> 打开前端开始游戏
+  boom go    跳过编译校验，直接重启并打开（最快）
+  boom stop  停止服务
+  boom status 查看运行状态
+  boom logs  实时查看日志
+
+环境变量:
+  DDT_PORT=8100   端口
+  DDT_NO_OPEN=1   不自动打开浏览器
+TXT
+    ;;
+  *) check; stop_server; start_server; open_url;;
+esac
