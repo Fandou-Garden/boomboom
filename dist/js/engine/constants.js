@@ -236,10 +236,16 @@ export const WEAPON_DEFS = {
 // SOURCE: PrepareShootAction.doPrepareToShootAction() — ball.actionType 0 uses
 // GameCharacter.SHOWTHROWS (throw), 1 uses SHOWGUN (aim the gun). POW uses the
 // Special ball's own action type.
+//
+// holdStyle 决定战斗中武器挂在人物的哪个位置：
+//   'throw' —— ActionType 0。武器挂在人物后肩上方（GameCharacter.weaponX/Y），
+//              准备时播 SHOWTHROWS(28,29,30)，出手时播 THROWS(31..35)。
+//   'gun'   —— ActionType 1。武器举在人物身前并随准星旋转，沿用原版 SHOWGUN。
 for (const id of Object.keys(WEAPON_DEFS)) {
   const w = WEAPON_DEFS[id];
   w.actionType = ballFor(w.ballId).actionType;
   w.specialActionType = ballFor(w.specialBallId).actionType;
+  w.holdStyle = w.actionType === 0 ? 'throw' : 'gun';
 }
 
 export function weaponFor(id) {

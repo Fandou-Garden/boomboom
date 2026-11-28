@@ -460,10 +460,13 @@ export class RemoteMatch {
       const actor = this.actors[i];
       const anim = this.actorAnim[i];
       if (!actor || !anim) continue;
+      // 动画计时耗尽后必须归零，否则 fireTimer/hurtTimer 会卡在最后一个
+      // 正值，导致 renderer 判定「仍在发射/受击」，人物永久停在发射或受击
+      // 姿态、武器永久显示，无法恢复待机。
       const fireLeft = FIRE_ANIM_SECONDS - (nowMs - anim.fireAt) / 1000;
-      if (fireLeft > 0) actor.fireTimer = fireLeft;
+      actor.fireTimer = fireLeft > 0 ? fireLeft : 0;
       const hurtLeft = HURT_ANIM_SECONDS - (nowMs - anim.hurtAt) / 1000;
-      if (hurtLeft > 0) actor.hurtTimer = hurtLeft;
+      actor.hurtTimer = hurtLeft > 0 ? hurtLeft : 0;
     }
   }
 

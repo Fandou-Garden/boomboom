@@ -2,24 +2,28 @@
 import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=33';
 import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=33';
 import { projectPoint } from './camera.js?v=33';
+import { WEAPON_DEFS } from './engine/constants.js?v=33';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
-const ACTOR_FRAMES = {
-  // Frames 6 and 7 in the sheet throw the head back / flip the face (they are
-  // reaction poses, not idle). Looping them made the character's head jerk
-  // upward several times a second. Idle now only cycles the calm, forward-
-  // facing prone frames so the head stays steady.
-  stand: [0, 8, 9, 10],
-  walk: [1, 2, 3, 4, 5],
-  show: [19, 20, 21],
-  shot: [22, 23, 26, 27, 27],
-  hit: [12, 24, 25, 38, 11],
-  // SOURCE: GameCharacter.as — 开火准备动作按 BallList @ActionType 二选一：
-  //   SHOWGUN    = PlayerAction("showgun",    [[19, 20, 21, 21, 21]]) 举枪
-  //   SHOWTHROWS = PlayerAction("showthrows", [[28, 29, 30, 30, 30]]) 投掷
-  showgun: [19, 20, 21, 21, 21],
-  showthrows: [28, 29, 30, 30, 30],
+export const ACTOR_FRAMES = {
+  // 人物改用 Gunny 原版「训练场默认女性」图集
+  // (Tank.Flash/flash/ui/vietnam/img/trainer/character/female.png, 1482x285)。
+  // 该图集 3 行 x 11 帧（第 11/12 列空），帧序为：
+  //   row0 (0..10)   蹲伏低姿态（训练场俯身，战斗不用）
+  //   row1 col0..2 (13..15) 低伏持枪  col3..5 (16..18) 倒地受击  col6..10 (19..23) 站立序列
+  //   row2 col0..9 (26..35) 站立序列：待机/行走/举臂投掷   col10 (36) 死亡灵魂（战斗由 Canvas 单独画灵魂，不用）
+  // 平铺索引 = row*13 + col。
+  // 待机只用纯站立/呼吸帧（26、34、35 均为直立待机姿态）。
+  // 帧 28 是投掷蓄力前倾，混入待机会让静止人物周期性前倾，故剔除。
+  stand: [26, 34, 35],
+  walk: [27, 28, 29],
+  show: [30, 31],
+  shot: [31, 32, 31],
+  hit: [16, 17, 18, 16],
+  showgun: [30, 31, 31],
+  showthrows: [33, 34, 34],
+  throws: [34, 35],
 };
 const FIRE_ANIM_SECONDS = 0.28;
 const HURT_ANIM_SECONDS = 0.5;
@@ -287,21 +291,97 @@ export class Renderer {
     return {
       frame: this._frameForActor(game, actor),
       weaponVisible: this._weaponVisible(game, actor),
+      holdStyle: this._holdStyle(game, actor),
+      weapon: this._weaponPose(game, actor),
     };
+  }
+
+  // 持握武器的几何（人物局部坐标，x 向人物正面为正，y 向上为负）。
+  // 投掷类武器：准备阶段挂在人物后肩上方（x 为负、y 在头部高度），
+  // 出手时从后肩甩到脱手位置（炮口），之后脱离人物交给炮弹实体。
+  _weaponPose(game, actor) {
+    const style = this._holdStyle(game, actor);
+    if (style !== 'throw') {
+      const grip = weaponGripPoint(
+        { ...actor, x: actor.renderX ?? actor.x, y: actor.renderY ?? actor.y, slope: actor.falling ? 0 : actor.slope },
+        Math.sign(actor.facing) || 1,
+        COMBAT,
+      );
+      return { style, visible: this._weaponVisible(game, actor), x: grip.x, y: grip.y, local: true };
+    }
+    const firing = (actor.fireTimer || 0) > 0;
+    const fireProgress = firing ? clamp(1 - actor.fireTimer / FIRE_ANIM_SECONDS, 0, 1) : 0;
+    if (firing && fireProgress > COMBAT.weaponReleaseRatio) {
+      return { style, visible: false, released: true, x: 0, y: 0, local: true };
+    }
+    const swing = firing ? clamp(fireProgress / COMBAT.weaponReleaseRatio, 0, 1) : 0;
+    const eased = swing * swing * (3 - 2 * swing);
+    const aim = actor.index === 0 ? game.angle : (actor.aimAngle || game.enemyAimAngle || 45);
+    const rad = aim * Math.PI / 180;
+    // 脱手位置 = 炮口（炮弹生成点）在人物局部坐标里的位置。
+    const releaseX = COMBAT.weaponGripX + COMBAT.weaponBarrelLength * Math.cos(rad);
+    const releaseY = COMBAT.weaponGripY - COMBAT.weaponBarrelLength * Math.sin(rad);
+    return {
+      style,
+      visible: this._weaponVisible(game, actor),
+      released: false,
+      swing,
+      x: COMBAT.weaponBackX + (releaseX - COMBAT.weaponBackX) * eased,
+      y: COMBAT.weaponBackY + (releaseY - COMBAT.weaponBackY) * eased,
+      local: true,
+    };
+  }
+
+  // 武器定义查找：本地引擎快照里 `weapons` 是完整 WEAPON_DEFS（含 actionType），
+  // 服务端房间态里同一个字段是实例列表（id = 实例 id），因此三种匹配都要兜底，
+  // 最后回落到本地 WEAPON_DEFS，保证战斗中的动作判断永远有 ActionType。
+  _weaponDef(game, actor) {
+    const id = actor.weapon;
+    if (!id) return null;
+    const list = game?.weapons;
+    if (Array.isArray(list)) {
+      const hit = list.find((w) => w && w.id === id) || list.find((w) => w && w.weaponId === id);
+      if (hit) return hit;
+    }
+    return WEAPON_DEFS[id] || null;
   }
 
   // SOURCE: PrepareShootAction.doPrepareToShootAction() —
   //   _actionType = ball.ActionType == 0 ? GameCharacter.SHOWTHROWS
   //                                       : GameCharacter.SHOWGUN;
-  // 枪炮类（弓箭/AK/黄金枪/轰天/雷霆/马桶）开火举枪 SHOWGUN；投掷类
-  // （石斧/风神/烈火/司马砸缸/水果篮/手术刀/黑白家电）开火抡臂 SHOWTHROWS。
+  // 枪炮类（弓箭/AK/黄金枪/轰天/雷霆/马桶）开火举枪 SHOWGUN，武器举在身前；
+  // 投掷类（石斧/风神/烈火/司马砸缸/水果篮/手术刀/黑白家电）开火抡臂
+  // SHOWTHROWS/THROWS，武器挂在人物后肩上方。
   // POW 大招按 Special 弹自己的 ActionType（数据上与普通弹一致）。
-  _fireFrames(game, actor) {
-    const def = game.weapons?.find((w) => w.id === actor.weapon);
-    if (!def) return ACTOR_FRAMES.shot;
+  _actionType(game, actor) {
+    const def = this._weaponDef(game, actor);
+    if (!def) return null;
     const pow = !!(game.shot && game.shot.owner === actor.index && game.shot.pow);
     const actionType = pow ? def.specialActionType : def.actionType;
-    return actionType === 0 ? ACTOR_FRAMES.showthrows : ACTOR_FRAMES.showgun;
+    return Number.isFinite(actionType) ? actionType : null;
+  }
+
+  // 'throw' = 投掷类（武器在身后），'gun' = 枪炮类（武器在身前随准星）。
+  _holdStyle(game, actor) {
+    const actionType = this._actionType(game, actor);
+    if (actionType === null) return 'gun';
+    return actionType === 0 ? 'throw' : 'gun';
+  }
+
+  // SOURCE: ShootBombAction.prepare() — ActionType 0 播 THROWS(31..35)，
+  // 1 播 SHOT(22,23,26,27)。原版出手动作与准备动作（SHOWTHROWS/SHOWGUN）
+  // 是两组不同的帧。
+  _fireFrames(game, actor) {
+    const actionType = this._actionType(game, actor);
+    if (actionType === null) return ACTOR_FRAMES.shot;
+    return actionType === 0 ? ACTOR_FRAMES.throws : ACTOR_FRAMES.showgun;
+  }
+
+  // 准备阶段（蓄力 / 敌方瞄准）的动作帧。
+  _prepareFrames(game, actor) {
+    return this._holdStyle(game, actor) === 'throw'
+      ? ACTOR_FRAMES.showthrows
+      : ACTOR_FRAMES.show;
   }
 
   _frameForActor(game, actor) {
@@ -318,15 +398,18 @@ export class Renderer {
       const phase = actor.walkPhase ?? actor.walkTime ?? 0;
       return ACTOR_FRAMES.walk[Math.floor(phase * 7.2) % ACTOR_FRAMES.walk.length];
     }
-    // SOURCE: PrepareShootAction plays SHOWGUN while the weapon is raised.
+    // SOURCE: PrepareShootAction plays SHOWGUN / SHOWTHROWS while the weapon is
+    // raised — 投掷类武器此刻挂在人物后肩上方，人物做的是准备投掷的动作。
+    // 玩家蓄力用 chargeElapsed 驱动，单调推进后停在最后一帧，不会循环挥臂。
     if (actor.index === 0 && game.charging) {
       const progress = clamp((game.chargeElapsed || 0) / 0.16, 0, 0.999);
-      return ACTOR_FRAMES.show[Math.floor(progress * ACTOR_FRAMES.show.length)];
+      const frames = this._prepareFrames(game, actor);
+      return frames[Math.floor(progress * frames.length)];
     }
-    if (actor.index === 1 && this._weaponVisible(game, actor)) {
-      const t = game.visualTime ?? game.time ?? 0;
-      return ACTOR_FRAMES.show[Math.floor(t * 10) % ACTOR_FRAMES.show.length];
-    }
+    // 敌方在 enemy_think / enemy_aim 阶段武器可见，但人物身体必须保持待机：
+    // 武器由 _drawThrownWeapon 单独叠加在后肩，人物无需做投掷挥臂动作。
+    // 原版 AI 的 SHOWTHROWS 是「举臂准备」的静止姿态，而非循环挥臂，
+    // 因此这里直接落到下方待机分支，避免持续播放 show/showthrows 挥出帧。
     // SOURCE: GameCharacter.as STAND includes 0,6,7,8,9,10, but frames 6/7
     // throw the head back and read as a reaction, not idle. Loop the calm
     // forward-facing frames instead; frame 0 has the weapon stowed on the back.
@@ -556,6 +639,17 @@ export class Renderer {
     ctx.save();
     ctx.globalAlpha = actor.alive ? 1 : 0.35;
 
+    const weaponVisible = actor.alive && this._weaponVisible(game, actor);
+    const holdStyle = this._holdStyle(game, actor);
+
+    // SOURCE: GamePlayer 把武器 MovieClip 作为 player 的子节点，坐标取
+    // GameCharacter.weaponX/weaponY —— 人物「左后肩上方」。投掷类武器
+    // （ActionType 0）在原版里就是这样挂在身后的：先画武器，再画人物，
+    // 人物永远压住武器，武器不会盖住脸和身体。
+    if (weaponVisible && holdStyle === 'throw') {
+      this._drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim);
+    }
+
     // Prone combat avatar from the original 3×13 GameCharacter sheet. The
     // STAND frames already contain the stowed weapon on the back.
     ctx.save();
@@ -575,7 +669,7 @@ export class Renderer {
 
     // SOURCE: GamePlayer adds weaponMovie after the body, so the held weapon is
     // in front. It is only visible for SHOWGUN/SHOT, never during STAND.
-    if (actor.alive && this._weaponVisible(game, actor)) {
+    if (weaponVisible && holdStyle === 'gun') {
       const grip = weaponGripPoint(
         { ...actor, x: visualX, y: visualY, slope: actor.falling ? 0 : actor.slope },
         direction,
@@ -621,6 +715,48 @@ export class Renderer {
       ctx.restore();
     }
 
+    ctx.restore();
+  }
+
+  // SOURCE: GameCharacter.as — 投掷类武器（BallList ActionType == 0）在原版
+  // 挂在人物的「左后肩上方」：
+  //   weaponX = -_characterWidth/2 - 5 = -62
+  //   weaponY = -_characterHeight + 12 = -83
+  // GamePlayer 再让武器 MovieClip 随身体水平翻转，所以武器永远在人物背后，
+  // 而不是像枪炮类那样举到人物正面遮住身体。
+  //
+  // 出手时（ShootBombAction 的 THROWS 动作）武器从后肩甩到脱手位置；原版在
+  // THROWS 播完后才生成 SimpleBomb，所以这里让武器在出手动画后段脱离人物，
+  // 剩下的交给已有的炮弹实体，武器不会长期挂在人物身上。
+  _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {
+    const weaponImage = this.images.weapons?.[actor.weapon]
+      || this.images.weapons?.fruit
+      || this.images.weapon;
+    if (!weaponImage) return;
+
+    const pose = this._weaponPose(game, actor);
+    if (!pose.visible || pose.released) return;
+
+    const eased = pose.swing * pose.swing * (3 - 2 * pose.swing);
+    // 蓄力时武器后仰（准备投掷），脱手时转到发射方向。
+    const carryAngle = COMBAT.weaponCarryAngle;
+    const releaseAngle = -(aim - COMBAT.weaponArtAngle) * Math.PI / 180;
+    const rot = carryAngle + (releaseAngle - carryAngle) * eased;
+
+    const ws = COMBAT.weaponDrawScale;
+    const half = 39 * ws;
+    ctx.save();
+    ctx.translate(visualX, visualY);
+    ctx.rotate(slope);
+    ctx.scale(direction, 1);
+    ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
+    ctx.translate(pose.x, pose.y);
+    ctx.rotate(rot);
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 0.98;
+    // 武器贴图以中心对齐锚点：原版的武器影片锚点在人物后肩外侧，
+    // 用中心对齐才不会把武器压在人物的头脸上。
+    ctx.drawImage(weaponImage, -half, -half, 78 * ws, 78 * ws);
     ctx.restore();
   }
 

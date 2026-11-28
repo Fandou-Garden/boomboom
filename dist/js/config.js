@@ -184,6 +184,21 @@ export const COMBAT = Object.freeze({
   weaponPivotX: 28,
   weaponPivotY: 52,
   weaponArtAngle: 45,
+  // SOURCE: GameCharacter.as —— 原版武器 MovieClip 挂在人物「左后肩上方」：
+  //   weaponX = -_characterWidth/2 - 5 = -62
+  //   weaponY = -_characterHeight + 12 = -83
+  // 坐标相对脚下原点（局部坐标 x 向人物正面为正），并随身体水平翻转。
+  // ActionType 0 的投掷类武器（石斧/风神/烈火/司马砸缸/水果篮/手术刀/黑白家电）
+  // 在原版里就是挂在这个位置蓄力，武器不会举到人物正面。
+  // 本作武器贴图以中心对齐（Flash 的武器影片原点语义不同），锚点换算成
+  // 「贴在人物后肩上」：武器从人物后背探出，人物始终压住武器，不会遮住脸。
+  weaponBackX: -46,
+  weaponBackY: -72,
+  // 蓄力时武器后仰（准备投掷）的角度，弧度；负值=上端朝人物背后倾倒。
+  weaponCarryAngle: -0.32,
+  // 出手时武器从后肩甩到脱手位置所用的出手动画比例：超过该比例武器脱离人物，
+  // 剩下的交给炮弹实体（原版 ShootBombAction 在 THROWS 播完后才生成 SimpleBomb）。
+  weaponReleaseRatio: 0.5,
 
   actorWidth: 112,
   actorHeight: 92,
