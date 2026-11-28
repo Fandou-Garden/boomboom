@@ -4,9 +4,9 @@
  * the AI turn shows up here.
  *
  * 2026-11-29 起为 SIMPLE_DAMAGE_V1：命中伤害固定 D=340（普通）/ 510（大招
- * 与 +50% 增伤），不再有暴击与距离衰减；运行时只保留司马砸缸与极·黑白家电，
- * 默认武器为司马砸缸（Ball 381/391，坑洞 4 / 401）。期望值按新规则重算，
- * 弹道 / 命中点 / 坑洞形状仍由原版物理决定，未做任何手工微调。
+ * 与 +50% 增伤），不再有暴击与距离衰减；运行时只保留八个武器形态（极·黑白家电
+ * ×4 与 极·司马砸缸×4），默认武器为司马砸缸（Ball 381/391，坑洞 381 / 391）。
+ * 期望值按新规则重算，弹道 / 命中点 / 坑洞形状仍由原版物理决定，未做任何手工微调。
  *
  * Known, accepted deviation: Go's math.Sin and V8's Math.sin can differ by one
  * ulp, so raw (untruncated) muzzle coordinates may differ in the last bit. The
@@ -71,8 +71,8 @@ test('parity: connecting shot deals the fixed damage D', () => {
   assert.equal(r.lastImpact.damage, 340);
   assert.equal(r.lastImpact.type, 'actor');
   assert.equal(r.lastImpact.distance, 33.24154027718932);
-  assert.equal(r.lastImpact.craterArt, '4');
-  assert.equal(r.lastImpact.removed, 3730);
+  assert.equal(r.lastImpact.craterArt, '381');
+  assert.equal(r.lastImpact.removed, 0);
   assert.equal(r.summary, '第 1 回合 · 命中 340 伤害');
   assert.equal(r.energy, 32);
 });
@@ -102,7 +102,7 @@ test('parity: POW fires the special ball with the fixed +50% damage', () => {
   assert.equal(r.lastImpact.shells, 1);
   assert.equal(r.lastImpact.removed, 0);
   assert.equal(r.lastImpact.craterKind, 'large');
-  assert.equal(r.lastImpact.craterArt, '401');
+  assert.equal(r.lastImpact.craterArt, '391');
   assert.equal(r.craters, 0);
   assert.equal(r.a1.hp, 1490);
   assert.equal(r.energy, 20);
@@ -151,10 +151,10 @@ test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
     if (s.phase === 'over') break;
     m.update(PHYSICS_DT);
   }
-  assert.equal(steps, 245);
+  assert.equal(steps, 239);
   assert.deepEqual(phases, [
     [0, 'flight', 6], [61, 'resolve', 9], [111, 'enemy_move', 11], [129, 'enemy_think', 12],
-    [152, 'enemy_aim', 13], [165, 'flight', 15], [189, 'resolve', 18], [245, 'player', 22],
+    [152, 'enemy_aim', 13], [165, 'flight', 15], [189, 'resolve', 18], [239, 'player', 20],
   ]);
   const s = m.snapshot();
   assert.equal(s.phase, 'player');

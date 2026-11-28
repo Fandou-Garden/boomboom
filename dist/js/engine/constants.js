@@ -138,26 +138,52 @@ export const DAMAGE_FLOAT_SECONDS = 1.15;
 
 export const SPAWN_X = [240, 1640];
 
-export const DEFAULT_PLAYER_WEAPON = 'brick';
-export const DEFAULT_ENEMY_WEAPON = 'brick';
+export const DEFAULT_PLAYER_WEAPON = 'sbrick-1';
+export const DEFAULT_ENEMY_WEAPON = 'sbrick-1';
 
-// 2026-11-29 用户决定：运行时只保留两把武器 —— 极·黑白家电 与 司马砸缸。
-// 其余武器的模板、弹道、素材与音效全部退出注册表，不再加载。
+// 2026-11-29 八武器形态纠正：运行时只保留「极·黑白家电」「极·司马砸缸」
+// 两个家族的四个 RefineryLevel 形态，当作八个独立可选武器。
+// 其余武器模板、弹道、素材与音效全部退出注册表，不再加载。
+//
+// weaponKey 规范：`<family>-<form>`，family ∈ {stelevision, sbrick}，form ∈ 1..4。
+//   stelevision-1..4 → 极·黑白家电（普通形态 / 形态Ⅱ / 形态Ⅲ / 形态Ⅳ）
+//   sbrick-1..4       → 极·司马砸缸（普通形态 / 形态Ⅱ / 形态Ⅲ / 形态Ⅳ）
+// 旧武器键 brick / appliance 仅用于旧存档迁移，运行时回退到 sbrick-1。
 export const WEAPON_ORDER = [
-  'brick', 'appliance',
+  'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+  'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
 ];
 
-// SOURCE: GameAdmin/Backup/XMLReader/XMLImport/BallList.xml.
+// SOURCE: Tank.Request/BallList.xml（zlib 解压，实测核对）。
 // radii = 爆炸半径(px)，crater = 坑洞美术 id，amount = 每轮弹数，
 // actionType = 持武/开火姿态(0 投掷 / 1 举枪)。
-// 原版 BallList 的 Power（伤害倍率）已从配置中剥离：伤害改为统一固定值，
-// 大招固定 +50%（POW_DAMAGE_BONUS），避免在 1.5 倍之外重复增伤。
-// 只保留两把武器用到的 4 条弹丸行。
+// bombPartical = 命中爆炸动画资源 ID（bullet<bombPartical>.swf）；
+// flyingPartical = 飞行炮弹粒子/符号编号（非文件名）；
+// shootSound / bombSound = 原版开炮 / 爆炸 SoundID（字符串保留前导零）；
+// power = BallList Power（仅存档/文档对照，运行时伤害已剥离为统一固定值）。
+// 普通炮弹 BombPartical/Crater 在同一家族内共享（321 / 381），大招共享（331 / 391），
+// 只有 FlyingPartical 每形态不同。
 export const BALL_DEFS = {
-  381: { id: '381', radii: 55, crater: '4', amount: 1, actionType: 0 },
-  391: { id: '391', radii: 65, crater: '401', amount: 1, actionType: 0 },
-  321: { id: '321', radii: 55, crater: '321', amount: 1, actionType: 0 },
-  331: { id: '331', radii: 65, crater: '331', amount: 1, actionType: 0 },
+  // 极·黑白家电 普通（Common 321-324）
+  321: { id: '321', radii: 55, crater: '321', amount: 1, actionType: 0, bombPartical: '321', flyingPartical: '28', shootSound: '110', bombSound: '100' },
+  322: { id: '322', radii: 55, crater: '321', amount: 1, actionType: 0, bombPartical: '321', flyingPartical: '48', shootSound: '110', bombSound: '100' },
+  323: { id: '323', radii: 55, crater: '321', amount: 1, actionType: 0, bombPartical: '321', flyingPartical: '72', shootSound: '110', bombSound: '100' },
+  324: { id: '324', radii: 55, crater: '321', amount: 1, actionType: 0, bombPartical: '321', flyingPartical: '73', shootSound: '110', bombSound: '100' },
+  // 极·黑白家电 大招（Special 331-334）
+  331: { id: '331', radii: 65, crater: '331', amount: 1, actionType: 0, bombPartical: '331', flyingPartical: '29', shootSound: '109', bombSound: '099' },
+  332: { id: '332', radii: 65, crater: '331', amount: 1, actionType: 0, bombPartical: '331', flyingPartical: '49', shootSound: '109', bombSound: '099' },
+  333: { id: '333', radii: 65, crater: '331', amount: 1, actionType: 0, bombPartical: '331', flyingPartical: '74', shootSound: '109', bombSound: '099' },
+  334: { id: '334', radii: 65, crater: '331', amount: 1, actionType: 0, bombPartical: '331', flyingPartical: '75', shootSound: '109', bombSound: '099' },
+  // 极·司马砸缸 普通（Common 381-384）
+  381: { id: '381', radii: 55, crater: '381', amount: 1, actionType: 0, bombPartical: '381', flyingPartical: '27', shootSound: '116', bombSound: '107' },
+  382: { id: '382', radii: 55, crater: '381', amount: 1, actionType: 0, bombPartical: '381', flyingPartical: '27', shootSound: '116', bombSound: '107' },
+  383: { id: '383', radii: 55, crater: '381', amount: 1, actionType: 0, bombPartical: '381', flyingPartical: '56', shootSound: '116', bombSound: '107' },
+  384: { id: '384', radii: 55, crater: '381', amount: 1, actionType: 0, bombPartical: '381', flyingPartical: '57', shootSound: '116', bombSound: '107' },
+  // 极·司马砸缸 大招（Special 391-394）
+  391: { id: '391', radii: 65, crater: '391', amount: 1, actionType: 0, bombPartical: '391', flyingPartical: '26', shootSound: '113', bombSound: '105' },
+  392: { id: '392', radii: 65, crater: '391', amount: 1, actionType: 0, bombPartical: '391', flyingPartical: '53', shootSound: '113', bombSound: '105' },
+  393: { id: '393', radii: 65, crater: '391', amount: 1, actionType: 0, bombPartical: '391', flyingPartical: '58', shootSound: '113', bombSound: '105' },
+  394: { id: '394', radii: 65, crater: '391', amount: 1, actionType: 0, bombPartical: '391', flyingPartical: '59', shootSound: '113', bombSound: '105' },
 };
 
 export function ballFor(id) {
@@ -165,18 +191,83 @@ export function ballFor(id) {
   return BALL_DEFS[key] || { id: key, radii: BLAST_RADIUS, crater: '50', amount: 1, actionType: 1 };
 }
 
+// 八武器唯一目录：服务端与前端共用本表，禁止另维护一份漂移的武器表。
+// 数值（TemplateID / Common / Special / AddWound / MultiBall / SpecialII）来自
+// Tank.Request/TemplateAlllist.xml + bombconfig.xml，逐字段核对。
+// SpecialII（881-884 / 951-954）在 bombconfig.xml 中不存在（本版无此字段），
+// 仅按任务清单记录为参考，不接入 R 键大招；大招只使用 Special。
 export const WEAPON_DEFS = {
-  brick: {
-    id: 'brick', label: '司马砸缸', trait: '广角 · 巨坑压制', source: 'Template 7010/7107 · Pic brick · Ball 381/391',
-    pic: 'brick', ballId: '381', specialBallId: '391', projectile: 'brick',
-    angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '4',
-    weaponSprite: 'weapon-brick',
+  'stelevision-1': {
+    id: 'stelevision-1', family: 'stelevision', form: 1,
+    label: '极·黑白家电（普通形态）', trait: '高角 · 四维均衡',
+    source: 'Template 7023 · Pic Stelevision · Ball 321/331 · Crater 321/331',
+    templateId: 7023, pic: 'Stelevision', refineryLevel: 0,
+    ballId: '321', specialBallId: '331', addWoundBallId: '3212', multiBallId: '3211', specialIIBallId: '881',
+    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    weaponSprite: 'weapon-stelevision-1',
   },
-  appliance: {
-    id: 'appliance', label: '极·黑白家电', trait: '高角 · 四维均衡', source: 'Template 7014 · Pic television · Ball 321/331 · Crater 321/331',
-    pic: 'television', ballId: '321', specialBallId: '331', projectile: 'appliance',
-    angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
-    weaponSprite: 'weapon-appliance',
+  'stelevision-2': {
+    id: 'stelevision-2', family: 'stelevision', form: 2,
+    label: '极·黑白家电（形态Ⅱ）', trait: '高角 · 四维均衡',
+    source: 'Template 70231 · Pic Stelevision2 · Ball 322/332 · Crater 321/331',
+    templateId: 70231, pic: 'Stelevision2', refineryLevel: 1,
+    ballId: '322', specialBallId: '332', addWoundBallId: '3222', multiBallId: '3221', specialIIBallId: '882',
+    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    weaponSprite: 'weapon-stelevision-2',
+  },
+  'stelevision-3': {
+    id: 'stelevision-3', family: 'stelevision', form: 3,
+    label: '极·黑白家电（形态Ⅲ）', trait: '高角 · 四维均衡',
+    source: 'Template 70232 · Pic Stelevision3 · Ball 323/333 · Crater 321/331',
+    templateId: 70232, pic: 'Stelevision3', refineryLevel: 2,
+    ballId: '323', specialBallId: '333', addWoundBallId: '3232', multiBallId: '3231', specialIIBallId: '883',
+    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    weaponSprite: 'weapon-stelevision-3',
+  },
+  'stelevision-4': {
+    id: 'stelevision-4', family: 'stelevision', form: 4,
+    label: '极·黑白家电（形态Ⅳ）', trait: '高角 · 四维均衡',
+    source: 'Template 70233 · Pic Stelevision4 · Ball 324/334 · Crater 321/331',
+    templateId: 70233, pic: 'Stelevision4', refineryLevel: 3,
+    ballId: '324', specialBallId: '334', addWoundBallId: '3242', multiBallId: '3241', specialIIBallId: '884',
+    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    weaponSprite: 'weapon-stelevision-4',
+  },
+  'sbrick-1': {
+    id: 'sbrick-1', family: 'sbrick', form: 1,
+    label: '极·司马砸缸（普通形态）', trait: '广角 · 巨坑压制',
+    source: 'Template 7019 · Pic Sbrick · Ball 381/391 · Crater 381/391',
+    templateId: 7019, pic: 'Sbrick', refineryLevel: 0,
+    ballId: '381', specialBallId: '391', addWoundBallId: '3812', multiBallId: '3811', specialIIBallId: '951',
+    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    weaponSprite: 'weapon-sbrick-1',
+  },
+  'sbrick-2': {
+    id: 'sbrick-2', family: 'sbrick', form: 2,
+    label: '极·司马砸缸（形态Ⅱ）', trait: '广角 · 巨坑压制',
+    source: 'Template 70191 · Pic Sbrick2 · Ball 382/392 · Crater 381/391',
+    templateId: 70191, pic: 'Sbrick2', refineryLevel: 1,
+    ballId: '382', specialBallId: '392', addWoundBallId: '3822', multiBallId: '3821', specialIIBallId: '952',
+    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    weaponSprite: 'weapon-sbrick-2',
+  },
+  'sbrick-3': {
+    id: 'sbrick-3', family: 'sbrick', form: 3,
+    label: '极·司马砸缸（形态Ⅲ）', trait: '广角 · 巨坑压制',
+    source: 'Template 70192 · Pic Sbrick3 · Ball 383/393 · Crater 381/391',
+    templateId: 70192, pic: 'Sbrick3', refineryLevel: 2,
+    ballId: '383', specialBallId: '393', addWoundBallId: '3832', multiBallId: '3831', specialIIBallId: '953',
+    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    weaponSprite: 'weapon-sbrick-3',
+  },
+  'sbrick-4': {
+    id: 'sbrick-4', family: 'sbrick', form: 4,
+    label: '极·司马砸缸（形态Ⅳ）', trait: '广角 · 巨坑压制',
+    source: 'Template 70193 · Pic Sbrick4 · Ball 384/394 · Crater 381/391',
+    templateId: 70193, pic: 'Sbrick4', refineryLevel: 3,
+    ballId: '384', specialBallId: '394', addWoundBallId: '3842', multiBallId: '3841', specialIIBallId: '954',
+    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    weaponSprite: 'weapon-sbrick-4',
   },
 };
 

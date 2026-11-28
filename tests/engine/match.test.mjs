@@ -236,20 +236,26 @@ test('skills are refused without enough stamina', () => {
 
 test('weapon locks after the first shot', () => {
   const m = newMatch();
-  assert.equal(m.command({ type: 'select_weapon', weapon: 'appliance' }), '');
-  assert.equal(m.playerWeaponId, 'appliance');
+  assert.equal(m.command({ type: 'select_weapon', weapon: 'stelevision-1' }), '');
+  assert.equal(m.playerWeaponId, 'stelevision-1');
   assert.ok(fireLocked(m, 0, m.playerWeapon().startAngle, FORCE_MAX), 'fire rejected');
   // Selection is ignored while the shell is in flight; verify the lock once
   // control returns to the player.
   m.phase = 'player';
-  assert.notEqual(m.command({ type: 'select_weapon', weapon: 'brick' }), '');
-  assert.equal(m.playerWeaponId, 'appliance');
+  assert.notEqual(m.command({ type: 'select_weapon', weapon: 'sbrick-2' }), '');
+  assert.equal(m.playerWeaponId, 'stelevision-1');
 });
 
-test('only the two retained weapon profiles remain', () => {
+test('only the eight retained weapon forms remain', () => {
   const checks = [
-    { id: 'brick', label: '司马砸缸', pic: 'brick', ball: '381', special: '391', min: 20, max: 65 },
-    { id: 'appliance', label: '极·黑白家电', pic: 'television', ball: '321', special: '331', min: 50, max: 70 },
+    { id: 'stelevision-1', label: '极·黑白家电（普通形态）', pic: 'Stelevision', ball: '321', special: '331', min: 50, max: 70 },
+    { id: 'stelevision-2', label: '极·黑白家电（形态Ⅱ）', pic: 'Stelevision2', ball: '322', special: '332', min: 50, max: 70 },
+    { id: 'stelevision-3', label: '极·黑白家电（形态Ⅲ）', pic: 'Stelevision3', ball: '323', special: '333', min: 50, max: 70 },
+    { id: 'stelevision-4', label: '极·黑白家电（形态Ⅳ）', pic: 'Stelevision4', ball: '324', special: '334', min: 50, max: 70 },
+    { id: 'sbrick-1', label: '极·司马砸缸（普通形态）', pic: 'Sbrick', ball: '381', special: '391', min: 20, max: 65 },
+    { id: 'sbrick-2', label: '极·司马砸缸（形态Ⅱ）', pic: 'Sbrick2', ball: '382', special: '392', min: 20, max: 65 },
+    { id: 'sbrick-3', label: '极·司马砸缸（形态Ⅲ）', pic: 'Sbrick3', ball: '383', special: '393', min: 20, max: 65 },
+    { id: 'sbrick-4', label: '极·司马砸缸（形态Ⅳ）', pic: 'Sbrick4', ball: '384', special: '394', min: 20, max: 65 },
   ];
   for (const c of checks) {
     const def = WEAPON_DEFS[c.id];
@@ -260,10 +266,13 @@ test('only the two retained weapon profiles remain', () => {
     assert.equal(def.angleMin, c.min, `${c.id} angleMin`);
     assert.equal(def.angleMax, c.max, `${c.id} angleMax`);
   }
-  assert.deepEqual(WEAPON_ORDER, ['brick', 'appliance'], '运行时只保留两把武器');
+  assert.deepEqual(WEAPON_ORDER, [
+    'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+    'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
+  ], '运行时只保留八个武器形态');
   for (const id of WEAPON_ORDER) assert.ok(WEAPON_DEFS[id], `missing weapon ${id}`);
-  // 已下线的武器不再有任何注册痕迹。
-  for (const gone of ['axe', 'bow', 'gun', 'goldgun', 'fire', 'cannon', 'wind', 'thunder', 'fruit', 'scalpel', 'toilet']) {
+  // 旧武器键与已下线的武器不再有任何注册痕迹。
+  for (const gone of ['brick', 'appliance', 'axe', 'bow', 'gun', 'goldgun', 'fire', 'cannon', 'wind', 'thunder', 'fruit', 'scalpel', 'toilet']) {
     assert.equal(WEAPON_DEFS[gone], undefined, `${gone} must be removed`);
   }
 });
@@ -355,41 +364,41 @@ test('POW volley uses the weapon special ball', () => {
   const b391 = ballFor('391');
   assert.deepEqual(
     { radii: b391.radii, crater: b391.crater, amount: b391.amount },
-    { radii: 65, crater: '401', amount: 1 },
+    { radii: 65, crater: '391', amount: 1 },
   );
   assert.equal(b391.power, undefined, '原版 Power 已从伤害配置中剥离');
-  for (const id of ['381', '391', '321', '331']) {
+  for (const id of ['381', '382', '383', '384', '391', '392', '393', '394', '321', '322', '323', '324', '331', '332', '333', '334']) {
     assert.equal(BALL_DEFS[id].power, undefined, `ball ${id} must not carry a damage multiplier`);
   }
-  const brick = WEAPON_DEFS.brick;
-  assert.equal(brick.specialBallId, '391');
-  assert.equal(brick.actionType, 0);
-  assert.equal(brick.specialActionType, 0);
-  const appliance = WEAPON_DEFS.appliance;
-  assert.equal(appliance.specialBallId, '331');
-  assert.equal(appliance.actionType, 0);
-  assert.equal(appliance.specialActionType, 0);
+  const sbrick = WEAPON_DEFS['sbrick-1'];
+  assert.equal(sbrick.specialBallId, '391');
+  assert.equal(sbrick.actionType, 0);
+  assert.equal(sbrick.specialActionType, 0);
+  const stelevision = WEAPON_DEFS['stelevision-1'];
+  assert.equal(stelevision.specialBallId, '331');
+  assert.equal(stelevision.actionType, 0);
+  assert.equal(stelevision.specialActionType, 0);
 
   const m = newMatch();
-  m.playerWeaponId = 'brick';
+  m.playerWeaponId = 'sbrick-1';
   m.energy = ENERGY_MAX;
   m.powSelected = true;
   assert.ok(fireLocked(m, 0, 45, 1200), 'pow fire rejected');
   assert.equal(m.volleyTotal, 1);
-  assert.equal(m.shot.craterArt, '401');
+  assert.equal(m.shot.craterArt, '391');
   assert.equal(m.shot.blastRadius, 65);
   assert.equal(m.shot.boostPercent, 0);
   assert.ok(m.shot.pow, 'shell must be flagged pow');
 
   const m2 = newMatch();
-  m2.playerWeaponId = 'appliance';
+  m2.playerWeaponId = 'stelevision-1';
   assert.ok(fireLocked(m2, 0, 60, 1200), 'appliance fire rejected');
   assert.equal(m2.shot.craterArt, '321');
   assert.equal(m2.shot.blastRadius, 55);
   assert.equal(m2.shot.boostPercent, 0);
 
   const m3 = newMatch();
-  m3.playerWeaponId = 'appliance';
+  m3.playerWeaponId = 'stelevision-1';
   m3.energy = ENERGY_MAX;
   m3.powSelected = true;
   assert.ok(fireLocked(m3, 0, 60, 1200), 'appliance pow fire rejected');

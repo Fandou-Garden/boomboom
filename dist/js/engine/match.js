@@ -44,8 +44,8 @@ export function chargeForce(elapsed) {
 export class Match {
   constructor({ terrain, seed = 1, lowPower = false, debug = false, clock } = {}) {
     this.terrain = terrain;
-    this.playerWeaponId = 'brick';
-    this.enemyWeaponId = 'brick';
+    this.playerWeaponId = 'sbrick-1';
+    this.enemyWeaponId = 'sbrick-1';
     this.fixedWind = FIXED_WIND;
     this.lowPower = lowPower;
     this.allowDebug = debug;
@@ -76,8 +76,8 @@ export class Match {
     this.turn = 0;
     this.phase = 'player';
     this.timer = 0;
-    if (!WEAPON_DEFS[this.playerWeaponId]) this.playerWeaponId = 'brick';
-    if (!WEAPON_DEFS[this.enemyWeaponId]) this.enemyWeaponId = 'brick';
+    if (!WEAPON_DEFS[this.playerWeaponId]) this.playerWeaponId = 'sbrick-1';
+    if (!WEAPON_DEFS[this.enemyWeaponId]) this.enemyWeaponId = 'sbrick-1';
     const playerWeapon = this.playerWeapon();
     const enemyWeapon = this.enemyWeapon();
     this.angle = playerWeapon.startAngle;

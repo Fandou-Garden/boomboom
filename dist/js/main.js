@@ -11,6 +11,7 @@ import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } f
 import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=33';
 import { dataApi } from './data-api.js?v=33';
 import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=34';
+import { WEAPON_ORDER } from './engine/constants.js?v=33';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -104,7 +105,7 @@ let lastTurnKey = '';
 let portraitDismissed = false;
 let booted = false;
 let minimapDrag = null;
-let selectedWeaponId = 'brick';
+let selectedWeaponId = 'sbrick-1';
 let weaponPickerBuilt = false;
 // One id per battle. The profile stores claimed ids, so a refresh or a
 // re-opened result screen can never pay the same fight twice.
@@ -178,10 +179,20 @@ class SoundEngine {
       '014': '014',
     };
     this.fireSamples = {
-      brick: '116', appliance: '110',
+      'stelevision-1': '110', 'stelevision-2': '110', 'stelevision-3': '110', 'stelevision-4': '110',
+      'sbrick-1': '116', 'sbrick-2': '116', 'sbrick-3': '116', 'sbrick-4': '116',
+    };
+    this.specialFireSamples = {
+      'stelevision-1': '109', 'stelevision-2': '109', 'stelevision-3': '109', 'stelevision-4': '109',
+      'sbrick-1': '113', 'sbrick-2': '113', 'sbrick-3': '113', 'sbrick-4': '113',
     };
     this.boomSamples = {
-      brick: '107', appliance: '100',
+      'stelevision-1': '100', 'stelevision-2': '100', 'stelevision-3': '100', 'stelevision-4': '100',
+      'sbrick-1': '107', 'sbrick-2': '107', 'sbrick-3': '107', 'sbrick-4': '107',
+    };
+    this.specialBoomSamples = {
+      'stelevision-1': '099', 'stelevision-2': '099', 'stelevision-3': '099', 'stelevision-4': '099',
+      'sbrick-1': '105', 'sbrick-2': '105', 'sbrick-3': '105', 'sbrick-4': '105',
     };
     this.sampleFiles = {
       '008': 'assets/audio/sound-008-ui.mp3',
@@ -198,6 +209,10 @@ class SoundEngine {
       '107': 'assets/audio/sound-107-boom-brick.mp3',
       '110': 'assets/audio/sound-110-fire-appliance.mp3',
       '116': 'assets/audio/sound-116-fire-brick.mp3',
+      '099': 'assets/audio/sound-099-boom-special-appliance.mp3',
+      '105': 'assets/audio/sound-105-boom-special-brick.mp3',
+      '109': 'assets/audio/sound-109-fire-special-appliance.mp3',
+      '113': 'assets/audio/sound-113-fire-special-brick.mp3',
     };
   }
 
@@ -552,14 +567,14 @@ class SoundEngine {
     window.setTimeout(read, 0);
   }
 
-  play(name, weapon = null, retried = false) {
+  play(name, weapon = null, retried = false, pow = false) {
     if (!this.enabled) return;
     // Removed: the invented browser "hit" chime. The original has no hit
     // SoundID; explosion audio is the hit feedback.
     if (name === 'hit') return;
     let id = this.sampleMap[name];
-    if (name === 'fire') id = this.fireSamples[weapon] || id;
-    else if (name === 'explosion') id = this.boomSamples[weapon] || id;
+    if (name === 'fire') id = (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
+    else if (name === 'explosion') id = (pow ? this.specialBoomSamples : this.boomSamples)[weapon] || id;
     const buffer = id ? this.buffers.get(id) : null;
     // Every sound with a real SoundID must play that original sample. The old
     // code fell back to a synthesized chime while samples were still loading,
@@ -569,7 +584,7 @@ class SoundEngine {
       const uiClick = ['select', 'skill-select', 'pow-select', 'pow', 'heal', 'carry', 'critical'].includes(name);
       const pending = uiClick ? this.uiSampleLoading : this.sampleLoading;
       if (pending) {
-        Promise.resolve(pending).then(() => this.play(name, weapon, true));
+        Promise.resolve(pending).then(() => this.play(name, weapon, true, pow));
         return;
       }
     }
@@ -1164,7 +1179,7 @@ function handleEvent(type, data = {}) {
   if (type === 'toast') {
     showToast(data.text || '', { duration: 4200 });
   } else if (type === 'sound') {
-    sound.play(data.name, data.weapon);
+    sound.play(data.name, data.weapon, false, !!data.pow);
   } else if (type === 'reset') {
     lastTurnKey = '';
     clearTimeout(countdownIntroTimer);
@@ -2975,10 +2990,13 @@ async function boot() {
       // SOURCE: BallList.xml Crater 321/331 —— 黑白家电原版坑（bomb/321.bomb 116×88、bomb/331.bomb 132×100）。
       321: { shape: 'assets/crater-321.png', brink: 'assets/craterbrink-321.png' },
       331: { shape: 'assets/crater-331.png', brink: 'assets/craterbrink-331.png' },
+      // SOURCE: BallList.xml Crater 381/391 —— 司马砸缸原版坑（普通/大招）。
+      381: { shape: 'assets/crater-381.png', brink: 'assets/craterbrink-381.png' },
+      391: { shape: 'assets/crater-391.png', brink: 'assets/craterbrink-391.png' },
     };
-    // 2026-11-29：运行时只保留两把武器 —— 司马砸缸(brick) 与 极·黑白家电(appliance)。
-    // 其余武器的持武图 / 弹丸图不再加载。
-    const weaponIds = ['brick', 'appliance'];
+    // 2026-11-29：运行时只保留八个武器形态 —— 极·黑白家电×4 与 极·司马砸缸×4。
+    // 每个武器独立的持武图与弹丸图按 weaponKey 加载，其余武器不再加载。
+    const weaponIds = WEAPON_ORDER;
     const mapBackUrl = `assets/map-${currentMapId}-back.jpg`;
     // 无损 WebP（逐像素一致，见 tests/verify_map_parity.py 的 PNG 原图），
     // 比同内容 PNG 小约 25%。

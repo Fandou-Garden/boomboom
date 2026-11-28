@@ -148,7 +148,7 @@ export function fireLocked(m, index, angle, force) {
   }
 
   if (pow) m.emit('sound', { name: 'pow' });
-  m.emit('sound', { name: 'fire', weapon: weapon.id });
+  m.emit('sound', { name: 'fire', weapon: weapon.id, pow });
   const fireEvent = {
     actor: index, x: a.x, y: a.y, angle: baseAngle, force: safeForce,
     pow, shells: shots.length, volleyId,
@@ -296,7 +296,7 @@ export function resolveImpactLocked(m, p) {
         m.emit('sound', { name: 'death' });
       }
     }
-    m.emit('sound', { name: 'explosion', weapon: p.weapon });
+    m.emit('sound', { name: 'explosion', weapon: p.weapon, pow: !!p.pow });
   } else {
     m.emit('sound', { name: 'out' });
   }

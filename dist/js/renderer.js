@@ -682,7 +682,7 @@ export class Renderer {
       ctx.imageSmoothingEnabled = false;
       const ws = COMBAT.weaponDrawScale;
       const weaponImage = this.images.weapons?.[actor.weapon]
-        || this.images.weapons?.brick
+        || this.images.weapons?.['sbrick-1']
         || this.images.weapon;
       ctx.globalAlpha = 0.98;
       ctx.drawImage(
@@ -730,7 +730,7 @@ export class Renderer {
   // 剩下的交给已有的炮弹实体，武器不会长期挂在人物身上。
   _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {
     const weaponImage = this.images.weapons?.[actor.weapon]
-      || this.images.weapons?.brick
+      || this.images.weapons?.['sbrick-1']
       || this.images.weapon;
     if (!weaponImage) return;
 
@@ -880,10 +880,10 @@ export class Renderer {
     const x = shot.renderX ?? shot.x;
     const y = shot.renderY ?? shot.y;
     const trail = (shot.trail || []).slice(-8);
-    const tints = {
-      brick: '255,143,86', appliance: '143,218,255',
-    };
-    const tint = tints[shot.weapon] || '255,225,142';
+    // 八武器：司马砸缸家族（sbrick-*）弹体自旋（BallList SpinV=90），
+    // 黑白家电家族（stelevision-*）不自旋；拖尾色调按家族区分。
+    const isSbrick = String(shot.weapon || '').startsWith('sbrick');
+    const tint = isSbrick ? '255,143,86' : '143,218,255';
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -926,7 +926,7 @@ export class Renderer {
     if (longest > AMMO_MAX) { const k = AMMO_MAX / longest; drawW *= k; drawH *= k; }
     else if (longest < AMMO_MIN) { const k = AMMO_MIN / longest; drawW *= k; drawH *= k; }
     const heading = Math.atan2(shot.vy || 0, shot.vx || shot.direction || 1);
-    const spin = shot.weapon === 'brick' ? (game.visualTime ?? game.time) * 3.4 * Math.sign(shot.direction || 1) : 0;
+    const spin = isSbrick ? (game.visualTime ?? game.time) * 3.4 * Math.sign(shot.direction || 1) : 0;
     ctx.translate(x, y);
     ctx.rotate(heading + spin);
     ctx.shadowColor = `rgba(${tint},0.9)`;
