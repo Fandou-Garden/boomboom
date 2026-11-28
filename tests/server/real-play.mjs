@@ -90,7 +90,7 @@ async function solveHit(state, mapId) {
   return solveShotForWeapon(
     { x: state.actors[0].x, y: state.actors[0].y, slope: state.actors[0].slope ?? 0, alive: true },
     { x: state.actors[1].x, y: state.actors[1].y, alive: true },
-    state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.fruit, 14, 2000,
+    state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.brick, 14, 2000,
   );
 }
 
@@ -179,13 +179,19 @@ async function main() {
     pass('浏览器确认房间层可见且为 server 模式');
 
     // 真实 UI 选择地图 1156 与一把武器（合法操作意图）。
+    // 房间重做为原版布局后，地图列表收在「选择地图」弹层里：先打开弹层再点地图。
+    await page.click('[data-action="toggle-map-picker"]');
+    await page.waitForFunction(() => {
+      const p = document.getElementById('roomMapPicker');
+      return p && !p.hidden;
+    }, { timeout: 10000 });
     await page.click('[data-action="map"][data-map="1156"]');
     await page.waitForFunction(() => {
       const sel = document.querySelector('[data-action="map"][data-map="1156"]');
       return sel && sel.classList.contains('is-active');
     }, { timeout: 10000 }).catch(() => {});
     await sleep(250);
-    const weaponId = (await get(server.base, '/api/server/room')).room.weapons.find((w) => w.weaponId === 'fruit')?.id
+    const weaponId = (await get(server.base, '/api/server/room')).room.weapons.find((w) => w.weaponId === 'brick')?.id
       || (await get(server.base, '/api/server/room')).room.weapons[0].id;
     await page.waitForSelector(`[data-action="weapon"][data-weapon="${weaponId}"]`, { timeout: 10000 });
     await page.click(`[data-action="weapon"][data-weapon="${weaponId}"]`);

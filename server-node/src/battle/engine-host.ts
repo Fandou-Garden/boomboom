@@ -21,9 +21,11 @@ export interface BattleSetup {
   weaponLevel: number;
   /** UI / 存档中的武器基础伤害（未强化值 × 强化倍率），仅用于展示与存档。 */
   weaponAttack: number;
-  /** 强化倍率 = 1 + 0.10 × 等级；只乘到 engine 的 baseDamage，不写 actor.attack。 */
+  /**
+   * 强化倍率 = 1 + 0.10 × 等级；只用于展示与存档的 baseDamage，
+   * SIMPLE_DAMAGE_V1 下**不参与伤害计算**。
+   */
   weaponDamageScale: number;
-  botAttack: number;
   seed: number;
 }
 
@@ -76,21 +78,17 @@ export class EngineHost {
       if (weaponError) throw new Error(`select weapon failed: ${weaponError}`);
     }
 
-    // 原版 sourceDamage()：baseDamage * (1 + attack*0.001) * 防御减免 * ...
-    // 交付规则是「基础伤害 × (1 + 0.10×等级)」，因此只缩放 baseDamage。
-    // actor.attack 是原版 Player 四维攻击属性，强化不得改写它——否则
-    // 100→110 只会让 (1+attack*0.001) 从 1.10 变 1.11（约 +0.9% 伤害），
-    // 与「基础伤害 +10%」不符，也会误改四维属性。
-    // 基值直接读引擎 init 后的原版 actor，避免硬编码常量漂移。
-    const originalAttack = Number(m.actors[0].attack);
+    // SIMPLE_DAMAGE_V1（2026-11-29）：命中伤害固定为 BASE_HIT_DAMAGE，
+    // 引擎不再读取 actor.attack / baseGuard / defence / grade / lucky，
+    // 也不再有暴击与距离衰减。所以这里**不改写任何伤害相关属性**：
+    //  - 机器人的低攻击倍率（原先 actor.attack × attackScale）已移除，
+    //    机器人与玩家的普通命中伤害完全相同。
+    //  - 强化等级仍然缩放 baseDamage，但它只用于存档与 UI 展示，
+    //    不参与任何伤害计算（伤害入口只看固定 D 与技能倍率）。
     const originalBaseDamage = Number(m.actors[0].baseDamage);
-    m.actors[0].attack = originalAttack;
-    // 规整到 6 位，消除 360*1.1=396.00000000000006 这类二进制尾差。
     m.actors[0].baseDamage = Math.round(
       originalBaseDamage * (setup ? setup.weaponDamageScale : 1) * 1e6,
     ) / 1e6;
-    m.actors[1].attack = setup ? setup.botAttack : Math.round(originalAttack * config.bot.attackScale);
-    // 机器人只改四维 attack（既有固定弱机器人规则），基础伤害保持引擎原版值。
 
     // 固定规则弱机器人：等待时间由引擎既有 ENEMY_MOVE/THINK/AIM 阶段提供。
     // aiSolver 返回固定角度/力度；引擎仍会 clamp 到武器角度范围并施加极小扰动，

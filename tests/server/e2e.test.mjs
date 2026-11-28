@@ -99,7 +99,7 @@ async function solveHit(state, mapId) {
     slope: state.actors[0].slope ?? 0, alive: true,
   };
   const target = { x: state.actors[1].x, y: state.actors[1].y, alive: true };
-  const weapon = WEAPON_DEFS[state.weapon] || WEAPON_DEFS.fruit;
+  const weapon = WEAPON_DEFS[state.weapon] || WEAPON_DEFS.brick;
   return solveShotForWeapon(shooter, target, state.wind ?? 0, terrain, weapon, 14, 2000);
 }
 
@@ -117,7 +117,7 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
 
   let room = (await api.get('/api/server/room')).body.room;
   assert.equal(room.maps.length, 12, '应有约 10 张以上已检出地图');
-  assert.ok(room.weapons.length >= 10, '应有多把已有武器');
+  assert.equal(room.weapons.length, 2, '运行时只保留司马砸缸与极·黑白家电两把武器');
   assert.equal(room.wallet.coins, 0);
   // 002 迁移后物品目录按原版分类：6 强化石 + 20 四圣兽合成石 + 4 幸运符 + 1 神恩符。
   const kinds = room.wallet.items.reduce((m, i) => { m[i.kind] = (m[i.kind] || 0) + 1; return m; }, {});
@@ -141,9 +141,11 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   const other = room.weapons.find((w) => w.weaponId !== room.equipped.weaponId);
   room = (await api.post('/api/server/room/weapon', { weaponInstanceId: other.id })).body.room;
   assert.equal(room.equipped.weaponId, other.weaponId, '房间内可切换装备武器');
-  const fruit = room.weapons.find((w) => w.weaponId === 'fruit');
-  room = (await api.post('/api/server/room/weapon', { weaponInstanceId: fruit.id })).body.room;
-  assert.equal(room.equipped.weaponId, 'fruit');
+  const brick = room.weapons.find((w) => w.weaponId === 'brick');
+  room = (await api.post('/api/server/room/weapon', { weaponInstanceId: brick.id })).body.room;
+  assert.equal(room.equipped.weaponId, 'brick', '两把武器都能装备');
+  assert.ok(room.weapons.every((w) => ['brick', 'appliance'].includes(w.weaponId)),
+    '房间只出现保留的两把武器');
 
   // --- 3. 开始战斗：属性冻结 ---
   const started = await api.post('/api/server/room/start', {});
@@ -154,7 +156,8 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   assert.equal(state.phase, 'player');
   assert.equal(state.actors[0].attack, 100, '原版四维攻击属性不被强化改写');
   assert.equal(state.actors[0].baseDamage, 360, '未强化时基础伤害为引擎原版 360');
-  assert.equal(state.actors[1].attack, 35, '弱机器人攻击倍率 0.35');
+  // SIMPLE_DAMAGE_V1：机器人不再有专属低攻击倍率，属性与玩家一致（伤害另由统一入口结算）。
+  assert.equal(state.actors[1].attack, 100, '机器人不再套用 0.35 低攻击倍率');
 
   // 前端不能提交结果字段 / 不能自行重置引擎
   const forged = await api.post('/api/command', { type: 'aim_absolute', value: 45, damage: 99999 });
@@ -335,7 +338,7 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   const state2 = (await api.get('/api/state')).body;
   assert.equal(state2.actors[0].baseDamage, 396, '下一局基础伤害 = 360 × 1.10 = 396');
   assert.equal(state2.actors[0].attack, 100, '四维攻击保持原版，不被强化误改');
-  assert.equal(state2.actors[1].attack, 35, '机器人倍率不变');
+  assert.equal(state2.actors[1].attack, 100, '机器人倍率不变（SIMPLE_DAMAGE_V1 无专属低攻击倍率）');
 
   // 战斗中禁止改装备（本局属性已冻结）
   const midBattleEquip = await api.post('/api/server/room/weapon', { weaponInstanceId: other.id });

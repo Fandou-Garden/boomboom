@@ -44,16 +44,13 @@ export function chargeForce(elapsed) {
 export class Match {
   constructor({ terrain, seed = 1, lowPower = false, debug = false, clock } = {}) {
     this.terrain = terrain;
-    this.playerWeaponId = 'fruit';
-    this.enemyWeaponId = 'cannon';
+    this.playerWeaponId = 'brick';
+    this.enemyWeaponId = 'brick';
     this.fixedWind = FIXED_WIND;
     this.lowPower = lowPower;
     this.allowDebug = debug;
     this.now = typeof clock === 'function' ? clock : () => Date.now() / 1000;
     this.rng = new GoRand(seed);
-    // SOURCE Living.MakeCriticalDamage uses a separate Random.Next(100) stream.
-    this.critSeed = Number(BigInt(Math.trunc(seed)) ^ 0x43524954n);
-    this.critRng = new GoRand(this.critSeed);
     this.seq = 0;
     this.eventLog = [];
     this.actors = [];
@@ -79,9 +76,8 @@ export class Match {
     this.turn = 0;
     this.phase = 'player';
     this.timer = 0;
-    this.critRng = new GoRand(this.critSeed);
-    if (!WEAPON_DEFS[this.playerWeaponId]) this.playerWeaponId = 'fruit';
-    if (!WEAPON_DEFS[this.enemyWeaponId]) this.enemyWeaponId = 'cannon';
+    if (!WEAPON_DEFS[this.playerWeaponId]) this.playerWeaponId = 'brick';
+    if (!WEAPON_DEFS[this.enemyWeaponId]) this.enemyWeaponId = 'brick';
     const playerWeapon = this.playerWeapon();
     const enemyWeapon = this.enemyWeapon();
     this.angle = playerWeapon.startAngle;

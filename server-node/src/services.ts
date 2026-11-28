@@ -13,7 +13,7 @@ import { BASE_ATTACK, DEFAULT_MAP_ID, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMa
 import { clampInt, newId, nowMs, randInt, seededRng } from './util.js';
 import {
   ALL_ORIGINAL_ITEMS, HIGH_QUALITY_WEAPONS, STRENGTH_STONES,
-  highQualityWeaponByKey, type OriginalItem,
+  resolveHighQualityWeapon, type OriginalItem,
 } from './original-data.js';
 
 export class ApiError extends Error {
@@ -85,7 +85,8 @@ export class GameStore {
       }
       const equipped = one(this.db, 'SELECT id FROM weapon_instances WHERE player_id = ? AND equipped = 1', config.playerId);
       if (!equipped) {
-        const preferred = WEAPON_ORDER.includes('fruit') ? 'fruit' : WEAPON_ORDER[0];
+        // 2026-11-29：运行时只保留司马砸缸与极·黑白家电，默认装备司马砸缸。
+        const preferred = WEAPON_ORDER.includes('brick') ? 'brick' : WEAPON_ORDER[0];
         run(this.db, 'UPDATE weapon_instances SET equipped = 1 WHERE player_id = ? AND weapon_id = ?', config.playerId, preferred);
       }
       const equippedRow = one<{ id: string }>(this.db,
@@ -125,9 +126,17 @@ export class GameStore {
        FROM weapon_instances WHERE player_id = ? ORDER BY weapon_id`, config.playerId);
   }
 
-  /** 极武器用 base_weapon_id 复用经典武器的弹道 / 弹丸 / 爆炸表现。 */
+  /**
+   * 弹道 / 表现用的基础武器 id。
+   * 极武器实例用 base_weapon_id 复用基础武器的弹道、弹丸与爆炸表现；
+   * 旧存档里已下线的武器（006 迁移前）一律回退到司马砸缸。
+   */
   private ballisticsId(row: any): string {
-    return String(row?.base_weapon_id || row?.weapon_id || 'fruit');
+    const base = String(row?.base_weapon_id || '');
+    if (base === 'brick' || base === 'appliance') return base;
+    const id = String(row?.weapon_id || '');
+    if (id === 'brick' || id === 'appliance') return id;
+    return 'brick';
   }
 
   private equippedWeapon(): any {
@@ -608,7 +617,9 @@ export class GameStore {
       return { kind: 'coin', amount, label: '金币', icon: 'assets/ui/icon-gold.png' };
     }
     if (card.kind === 'weapon') {
-      const ext = highQualityWeaponByKey(String(card.weaponKey || ''));
+      // 旧奖励盘（pool_version 早于本次精简）里可能出现已下线的武器模板，
+      // 归一到仍在目录中的高阶武器，不让玩家卡在旧盘上。
+      const ext = resolveHighQualityWeapon(String(card.weaponKey || ''));
       if (!ext) throw new ApiError(500, 'unknown-weapon-template', '上游武器模板未登记');
       const icon = `assets/items/extreme-${ext.baseWeaponId}.png`;
       /** 使用已核实的上游真实名称与属性；中文品质名称待核对，不编造「极」字或素材。 */

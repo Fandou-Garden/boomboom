@@ -53,6 +53,7 @@ elif mode == 'snapshot':
       'inventory': q("SELECT item_key, quantity FROM inventory ORDER BY item_key"),
       'xuanwuKinds': q("SELECT item_key, kind FROM item_catalog WHERE item_key LIKE 'xuanwu%' ORDER BY item_key"),
       'weapons': q("SELECT id, level, attack, equipped, version FROM weapon_instances ORDER BY id"),
+      'weaponIds': q("SELECT id, weapon_id, base_weapon_id, label FROM weapon_instances ORDER BY id"),
       'weaponCols': wcols,
       'battleCols': bcols,
       'weaponMeta': q("SELECT id, rule_version, template_level FROM weapon_instances ORDER BY id")
@@ -294,13 +295,30 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     assert.equal(unknown.attack, 24);
     assert.equal(backupOf('wi_local-player_unknown').resolution, 'UNKNOWN_BASE_ASSUMED_CURRENT');
 
+    // --- 4b) 006：运行时只保留两把武器，旧存档的已下线武器迁移为司马砸缸 ---
+    const migrated = byId(after.weaponIds, 'wi_local-player_fruit');
+    assert.equal(migrated.base_weapon_id, 'brick', '已下线武器的弹道/表现回退到司马砸缸');
+    assert.equal(migrated.label, '司马砸缸');
+    assert.match(migrated.weapon_id, /^brick#migrated#/, '迁移后的 weapon_id 唯一，避免与既有实例冲突');
+    for (const id of ['wi_local-player_fire', 'wi_local-player_overmax', 'wi_local-player_unknown']) {
+      const row = byId(after.weaponIds, id);
+      assert.equal(row.base_weapon_id, 'brick', `${id} 迁移到司马砸缸`);
+      assert.equal(row.label, '司马砸缸');
+    }
+    // 两把保留武器同时存在，房间/背包只会看到它们。
+    const brickRow = byId(after.weaponIds, 'wi_local-player_brick');
+    const applianceRow = byId(after.weaponIds, 'wi_local-player_appliance');
+    assert.equal(brickRow.weapon_id, 'brick');
+    assert.equal(applianceRow.weapon_id, 'appliance');
+    assert.equal(byId(after.weapons, 'wi_local-player_fruit').equipped, 1, '旧存档的装备状态保留');
+
     // --- 5) 领取记录、强化记录、奖励盘原结果与配置版本 ---
     assert.deepEqual(after.picks, before.picks, '领取记录不得变化');
     assert.deepEqual(after.forges, before.forges, '历史强化记录不得被改写');
     assert.deepEqual(after.boards, before.boards, '旧奖励盘 cards_json 不得重新抽取或改写');
     assert.deepEqual(after.boardMeta, [{ id: 'board_legacy', pool_version: 'legacy-v1', rules_version: 'legacy-v1' }],
       '旧盘保留 legacy-v1 配置版本');
-    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4]);
+    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4, 5, 6]);
 
     // --- 6) 重复启动：迁移不重复执行，不二次加成、不重复发物品、不重复写备份 ---
     const port2 = await freePort();
@@ -312,7 +330,7 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     await stopServer(srv);
     const again = snapshot(work, tmpDir, 'again');
     for (const key of ['coins', 'inventory', 'xuanwuKinds', 'picks', 'forges', 'boards',
-      'boardMeta', 'weaponPrecise', 'legacyBackup', 'migrations']) {
+      'boardMeta', 'weaponPrecise', 'weaponIds', 'legacyBackup', 'migrations']) {
       assert.deepEqual(again[key], after[key], `重复启动不得改变 ${key}`);
     }
     assert.equal(byId(again.weaponPrecise, 'wi_local-player_fruit').attack_precise, 130,

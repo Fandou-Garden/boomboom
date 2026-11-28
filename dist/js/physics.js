@@ -344,29 +344,16 @@ export function simulateShot({
   };
 }
 
-/** MakeDamage() from SimpleBomb.cs with the DB-derived stats supplied by config. */
-export function sourceDamage(distance, radius, attacker = COMBAT, defender = COMBAT, cfg = COMBAT) {
+/**
+ * SIMPLE_DAMAGE_V1：命中范围内固定 D 点伤害。
+ *
+ * 旧的 MakeDamage 公式（护甲/防御/等级/幸运/距离衰减）已从运行链路移除；
+ * 这里只保留「距离 < 爆炸半径 = 有效命中」的判定，与引擎
+ * dist/js/engine/damage.js 的 resolveHitDamage 同规则。
+ */
+export function sourceDamage(distance, radius, _attacker = COMBAT, _defender = COMBAT, cfg = COMBAT) {
   if (!Number.isFinite(distance) || distance >= radius) return 0;
-  const baseGuard = defender.baseGuard ?? cfg.baseGuard;
-  const defence = defender.defence ?? cfg.defence;
-  const attack = attacker.attack ?? cfg.attack;
-  const baseDamage = attacker.baseDamage ?? cfg.baseDamage;
-  const grade = attacker.grade ?? cfg.grade;
-  const lucky = attacker.lucky ?? cfg.lucky;
-  const damagePlus = attacker.damagePlus ?? cfg.damagePlus;
-  const shootMinus = attacker.shootMinus ?? cfg.shootMinus;
-  const worldBossAddDamage = attacker.worldBossAddDamage || 0;
-
-  const dr1 = 0.95 * (baseGuard - 3 * grade) / (500 + baseGuard - 3 * grade);
-  const dr2 = defence - lucky >= 0
-    ? 0.95 * (defence - lucky) / (600 + defence - lucky)
-    : 0;
-  const dr3 = worldBossAddDamage * (1 - (baseGuard / 200 + defence * 0.003));
-  const raw = (dr3 + baseDamage * (1 + attack * 0.001) * (1 - (dr1 + dr2 - dr1 * dr2)))
-    * damagePlus * shootMinus;
-  const falloff = 1 - distance / radius / 4;
-  const value = Math.trunc(raw * falloff);
-  return value <= 0 ? 1 : value;
+  return Number(cfg.baseHitDamage ?? 340);
 }
 
 export function blastDamageFor(target, impact, attacker, cfg = COMBAT) {

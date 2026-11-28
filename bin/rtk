@@ -1,0 +1,8 @@
+#!/bin/sh
+# Explicit RTK entry point for this project.
+# Does NOT change the shell, PATH, git, npm, pnpm or test commands.
+# Usage: bin/rtk git status | bin/rtk git diff | bin/rtk ls dist/js
+RTK_BIN="${RTK_BIN:-/Users/123jiaru/.local/bin/rtk}"
+RTK_DB_PATH="${RTK_DB_PATH:-/Users/123jiaru/.local/share/rtk/history.db}"
+export RTK_DB_PATH
+exec "$RTK_BIN" "$@"

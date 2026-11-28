@@ -104,7 +104,7 @@ let lastTurnKey = '';
 let portraitDismissed = false;
 let booted = false;
 let minimapDrag = null;
-let selectedWeaponId = 'fruit';
+let selectedWeaponId = 'brick';
 let weaponPickerBuilt = false;
 // One id per battle. The profile stores claimed ids, so a refresh or a
 // re-opened result screen can never pay the same fight twice.
@@ -166,9 +166,6 @@ class SoundEngine {
       heal: '039',
       pow: '039',
       carry: '039',
-      // SOURCE: SimpleBomb.BombImp emits a separate critical amount; the
-      // browser pairs it with the original item chime.
-      critical: '039',
       death: '042',
       'turn-self': '016',
       'turn-enemy': '038',
@@ -181,25 +178,14 @@ class SoundEngine {
       '014': '014',
     };
     this.fireSamples = {
-      axe: '033', bow: '021', gun: '031', goldgun: '031', fire: '025',
-      cannon: '023', wind: '029', thunder: '035', brick: '116', fruit: '114',
-      scalpel: '111', toilet: '115', appliance: '110',
+      brick: '116', appliance: '110',
     };
     this.boomSamples = {
-      axe: '095', bow: '094', gun: '087', goldgun: '087', fire: '087',
-      cannon: '087', wind: '089', thunder: '091', brick: '107', fruit: '102',
-      scalpel: '103', toilet: '106', appliance: '100',
+      brick: '107', appliance: '100',
     };
     this.sampleFiles = {
       '008': 'assets/audio/sound-008-ui.mp3',
       '016': 'assets/audio/sound-016-turn-self.mp3',
-      '021': 'assets/audio/sound-021-fire-bow.mp3',
-      '023': 'assets/audio/sound-023-fire-cannon.mp3',
-      '025': 'assets/audio/sound-025-fire-flame.mp3',
-      '029': 'assets/audio/sound-029-fire-wind.mp3',
-      '031': 'assets/audio/sound-031-fire-gun.mp3',
-      '033': 'assets/audio/sound-033-fire-axe.mp3',
-      '035': 'assets/audio/sound-035-fire-thunder.mp3',
       '038': 'assets/audio/sound-038-turn-enemy.mp3',
       '039': 'assets/audio/sound-039-item.mp3',
       '042': 'assets/audio/sound-042-death.mp3',
@@ -208,20 +194,9 @@ class SoundEngine {
       '067': 'assets/audio/sound-067-countdown.mp3',
       '063': 'assets/audio/sound-063-win.mp3',
       '064': 'assets/audio/sound-064-lose.mp3',
-      '087': 'assets/audio/sound-087-boom-flame.mp3',
-      '089': 'assets/audio/sound-089-boom-wind.mp3',
-      '091': 'assets/audio/sound-091-boom-thunder.mp3',
-      '094': 'assets/audio/sound-094-boom-bow.mp3',
-      '095': 'assets/audio/sound-095-boom-axe.mp3',
       '100': 'assets/audio/sound-100-boom-appliance.mp3',
-      '102': 'assets/audio/sound-102-boom-fruit.mp3',
-      '103': 'assets/audio/sound-103-boom-scalpel.mp3',
-      '106': 'assets/audio/sound-106-boom-toilet.mp3',
       '107': 'assets/audio/sound-107-boom-brick.mp3',
       '110': 'assets/audio/sound-110-fire-appliance.mp3',
-      '111': 'assets/audio/sound-111-fire-scalpel.mp3',
-      '114': 'assets/audio/sound-114-fire-fruit.mp3',
-      '115': 'assets/audio/sound-115-fire-toilet.mp3',
       '116': 'assets/audio/sound-116-fire-brick.mp3',
     };
   }
@@ -1076,7 +1051,7 @@ function syncUI() {
   const weaponDef = game.weapons?.find((w) => w.id === game.weapon);
   if (uiCache.weapon !== game.weapon) {
     uiCache.weapon = game.weapon;
-    setText(els.statWeapon, weaponDef?.label || '水果篮');
+    setText(els.statWeapon, weaponDef?.label || '司马砸缸');
   }
   const weaponLocked = (game.stats?.playerShots ?? 0) > 0;
   if (uiCache.weaponLocked !== weaponLocked) {
@@ -1284,7 +1259,7 @@ function openHelp() {
   els.modal.classList.remove('is-result');
   els.modalTitle.textContent = '看清战场，再算风';
   const weaponDef = game?.weapons?.find((w) => w.id === game.weapon);
-  const weaponLabel = weaponDef?.label || '水果篮';
+  const weaponLabel = weaponDef?.label || '司马砸缸';
   const weaponRange = `${weaponDef?.angleMin ?? CONTROLS.angleMin}°–${weaponDef?.angleMax ?? CONTROLS.angleMax}°`;
   const displayHelp = isStandalone
     ? '当前已从主屏幕打开，没有浏览器地址栏；横屏即可获得完整画面。'
@@ -1302,12 +1277,12 @@ function openHelp() {
       <dt>角度</dt><dd>按住转盘上下键，或 W / S、↑ / ↓；桌面也可在中心角度数字上上下拖动。当前武器 <strong>${weaponLabel}</strong> 的范围是 ${weaponRange}。角色旁只显示一小段方向虚线与角度扇形，不预测整条弹道。</dd>
       <dt>力度</dt><dd>按住右下蓝色主键或空格蓄力，松手发射。力度从 5% 连续升到 100% 后立即回弹，不自动开炮；松手那一帧的实际力度就是出手力度。底部细尺显示当前值、蓝色实测推荐三角和白色上一发竖线；连续可命中时另显示蓝色区间。推荐值按当前角度、当前技能、POW 和同一套风力/碰撞逻辑逐发复算，打不到时只提示调角，不会自动调角或发射。</dd>
       <dt>战斗道具</dt><dd>右侧 1–8 格对应原版 10001–10008：<strong>1 攻击 +2</strong>（同轨迹连续 3 发，每发伤害 60%）、<strong>2 三向散射</strong>（0°、-5°、+5° 同时各一发，每发伤害 50%）、<strong>3 攻击 +1</strong>（同轨迹连续 2 发，每发伤害 90%）、<strong>4–8 伤害增幅 50/40/30/20/10%</strong>。攻击格与增幅格可以同时选择，增幅可叠加；每格每回合 1 次。选中后仍由蓝色主键或空格发射。治疗移到顶部心形按钮，快捷键 H，恢复 ${BATTLE.healAmount} 点并消耗本回合。</dd>
-      <dt>武器</dt><dd>开局可在石斧、弓箭、AK-48、黄金枪、烈火、轰天、风神、雷霆、司马砸缸、水果篮、手术刀、马桶、黑白家电之间切换；第一发炮弹出手后锁定，重开后可再选。十三种武器的角度、武器外观与飞行炮弹均按原版 XML/SWF 对应资源接入。</dd>
+      <dt>武器</dt><dd>开局只在<b>司马砸缸</b>与<b>极·黑白家电</b>之间切换；第一发炮弹出手后锁定，重开后可再选。两把武器的角度、武器外观、飞行炮弹、必杀炮弹、爆炸与音效均按原版 XML/SWF 对应资源接入。</dd>
       <dt>POW</dt><dd>POW 对应 R 键，也只负责选择（再按一次取消），不会自动开炮。能量满 ${BATTLE.energyMax}% 才亮；不足时按 R 会提示能量不足并保留当前技能。选中后蓝色主键发射，伤害、爆炸半径与弹坑更大。</dd>
       <dt>标记</dt><dd>你出手后，地图上以世界坐标标出上一发的站位“起”和实际落点“落”；镜头移动不会让标记漂移。电脑的落点不会覆盖你的记录。</dd>
       <dt>倒计时</dt><dd>默认开启 60 秒出手倒计时，右上时钟按钮可关闭；最后 10 秒播放原版倒计时采样，到时只提示，不替你自动出手。</dd>
       <dt>全屏</dt><dd>${displayHelp}</dd>
-      <dt>音效</dt><dd>首次点技能、按空格或按发射键时会自动尝试解锁音频，不需要先点空白处；静音、解锁失败或素材加载失败都不会阻断蓄力与开炮。开炮与爆炸按 <code>BombConfig.xml</code>/<code>BallList.xml</code> 的 Common 弹体逐武器取原版音：烈火 025/087、轰天 023/087、水果篮 114/102、黑白家电 110/100、风神 029/089；道具/POW 039、阵亡 042、选道具 008、回合 016/038、胜负 063/064 同样来自 <code>audio.swf</code> 离线提取。原版没有独立受击音，受击反馈由爆炸声承担，不再合成替代。完整映射见 <a href="docs/AUDIO_MAPPING.md" target="_blank" rel="noopener"><code>docs/AUDIO_MAPPING.md</code></a>。</dd>
+      <dt>音效</dt><dd>首次点技能、按空格或按发射键时会自动尝试解锁音频，不需要先点空白处；静音、解锁失败或素材加载失败都不会阻断蓄力与开炮。开炮与爆炸按 <code>BombConfig.xml</code>/<code>BallList.xml</code> 的 Common 弹体逐武器取原版音：司马砸缸 116/107、极·黑白家电 110/100；道具/POW 039、阵亡 042、选道具 008、回合 016/038、胜负 063/064 同样来自 <code>audio.swf</code> 离线提取。原版没有独立受击音，受击反馈由爆炸声承担，不再合成替代。完整映射见 <a href="docs/AUDIO_MAPPING.md" target="_blank" rel="noopener"><code>docs/AUDIO_MAPPING.md</code></a>。</dd>
     </dl>
     <p><strong>物理来源：</strong> 重力、空气阻力与风力来自 <code>BombObject.UpdateAGW()</code> 与 <code>EulerVector.ComputeOneEulerStep()</code>；开炮速度使用 <code>Living.ShootImp()</code>；风每回合按 <code>BaseGame.GetNextWind()</code> 变化。</p>
     <p><strong>音效来源：</strong> 原版 <code>SoundManager.as</code> 的 SoundID 经 <code>audio.swf</code> 离线解码为 MP3，不运行 Flash；触发点按 <code>ShootBombAction.executeImp()</code>、<code>SimpleBomb.bomb()</code>、<code>doUseItemAnimation()</code> 与 <code>die()</code> 对齐。</p>
@@ -2377,7 +2352,7 @@ function exposeTestApi() {
           vx: game.shot.vx, vy: game.shot.vy, owner: game.shot.owner,
           pow: game.shot.pow, shells: game.shot.shells, slot: game.shot.slot,
           weapon: game.shot.weapon, craterArt: game.shot.craterArt,
-          blastRadius: game.shot.blastRadius, damageScale: game.shot.damageScale,
+          blastRadius: game.shot.blastRadius, boostPercent: game.shot.boostPercent,
           carry: game.shot.carry,
         } : null,
         stats: { ...game.stats },
@@ -3001,7 +2976,9 @@ async function boot() {
       321: { shape: 'assets/crater-321.png', brink: 'assets/craterbrink-321.png' },
       331: { shape: 'assets/crater-331.png', brink: 'assets/craterbrink-331.png' },
     };
-    const weaponIds = ['axe', 'bow', 'gun', 'goldgun', 'fire', 'cannon', 'wind', 'thunder', 'brick', 'fruit', 'scalpel', 'toilet', 'appliance'];
+    // 2026-11-29：运行时只保留两把武器 —— 司马砸缸(brick) 与 极·黑白家电(appliance)。
+    // 其余武器的持武图 / 弹丸图不再加载。
+    const weaponIds = ['brick', 'appliance'];
     const mapBackUrl = `assets/map-${currentMapId}-back.jpg`;
     // 无损 WebP（逐像素一致，见 tests/verify_map_parity.py 的 PNG 原图），
     // 比同内容 PNG 小约 25%。
@@ -3011,14 +2988,14 @@ async function boot() {
     if (minimapTitle) minimapTitle.textContent = currentMap.name;
     // Progress is reported per resolved resource so the bar reflects real work
     // instead of a fake timer.
-    const LOAD_STEPS = 10;
+    const LOAD_STEPS = 8;
     let loadDone = 0;
     const tick = (value) => {
       loadDone += 1;
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84, `正在装载战场资源 ${loadDone}/${LOAD_STEPS}`);
       return value;
     };
-    const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, fruitPowImage, carryImage, powImages] = await Promise.all([
+    const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, carryImage] = await Promise.all([
       loadImage(mapBackUrl).then(tick),
       loadImage('assets/character-player-sheet.png').then(tick),
       loadImage('assets/character-enemy-sheet.png').then(tick),
@@ -3029,23 +3006,11 @@ async function boot() {
       }).then(tick),
       Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/weapon-${id}.png`)])).then(Object.fromEntries).then(tick),
       Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/projectile-${id}.png`)])).then(Object.fromEntries).then(tick),
-      loadImage('assets/projectile-fruit-pow.png').then(tick),
+      // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
       loadImage('assets/projectile-carry.png').then(tick),
-      // SOURCE: BallList.xml Amount=3 的大招弹（171/151/371）换专属弹体，
-      // 与 411 榴莲（fruit-pow）一样让 POW 一眼可辨。
-      Promise.all([
-        ['fire-pow', loadImage('assets/projectile-fire-pow.png')],
-        ['thunder-pow', loadImage('assets/projectile-thunder-pow.png')],
-        ['toilet-pow', loadImage('assets/projectile-toilet-pow.png')],
-      ]).then(Object.fromEntries).then(tick),
     ]);
     setLoadProgress(94, '正在部署双方角色');
-    // POW ammo visual: original durian item art replaces the tomato on a
-    // fruit-basket POWER shot (browser-only, see README).
-    projectileImages['fruit-pow'] = fruitPowImage;
-    // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
     projectileImages['carry'] = carryImage;
-    Object.assign(projectileImages, powImages);
     // 黑白家电四态外观仅在房间缩略图上区分；战斗中四态统一使用默认持武图
     // weapon-appliance.png 与弹丸图 projectile-appliance.png，弹道/伤害/爆炸/坑洞完全一致。
     terrain = loadedTerrain;

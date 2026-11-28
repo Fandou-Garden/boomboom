@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BASE_HIT_DAMAGE, DAMAGE_RULE_VERSION, POW_DAMAGE_BONUS } from './engine-loader.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '../..');
@@ -68,16 +69,32 @@ export const config = {
   playerId: 'local-player',
   playerName: '本地玩家',
 
-  /** 固定规则弱机器人：只在服务端执行，低攻击倍率，不使用必中或额外伤害。 */
+  /** 固定规则机器人：走与玩家完全相同的伤害入口（同样 D 点伤害），无专属低攻击倍率。 */
   bot: {
     angle: numEnv('DDT_BOT_ANGLE', 42),
     force: numEnv('DDT_BOT_FORCE', 1180),
-    /** attack 进入原版 MakeDamage 公式 (1 + attack*0.001)。 */
-    attackScale: numEnv('DDT_BOT_ATTACK_SCALE', 0.35),
+    /**
+     * 兼容字段：SIMPLE_DAMAGE_V1 起机器人伤害与玩家相同，不再有低攻击倍率，
+     * 固定为 1。保留该字段只是为了旧存档 / 旧客户端读值时不报错。
+     */
+    attackScale: 1,
     /** 引擎默认 ENEMY_MOVE/THINK/AIM 秒数即为「固定等待一小段时间」。 */
     move: false,
-    label: '固定弱机器人',
-    ruleSource: 'LOCAL_RULE',
+    label: '固定机器人',
+    ruleSource: 'SIMPLE_DAMAGE_V1',
+  },
+
+  /**
+   * 统一伤害规则 SIMPLE_DAMAGE_V1（与 dist/js/engine/constants.js 同源）。
+   * - baseHitDamage：单个有效命中的固定伤害 D（=340）。
+   * - powDamageBonus：大招固定额外 +50%，与增伤技能百分比相加。
+   * - 伤害不再看武器品质、强化、攻击、防御、护甲、暴击、幸运、距离衰减。
+   */
+  damage: {
+    ruleVersion: DAMAGE_RULE_VERSION,
+    baseHitDamage: BASE_HIT_DAMAGE,
+    powDamageBonus: POW_DAMAGE_BONUS,
+    note: '普通命中固定 D 点；增伤技能百分比相加；大招额外 +50%；无暴击、无距离衰减、无机器人低攻击倍率。',
   },
 
   /**
@@ -157,6 +174,12 @@ export function publicRules() {
       force: config.bot.force,
       attackScale: config.bot.attackScale,
       ruleSource: config.bot.ruleSource,
+    },
+    damage: {
+      ruleVersion: config.damage.ruleVersion,
+      baseHitDamage: config.damage.baseHitDamage,
+      powDamageBonus: config.damage.powDamageBonus,
+      note: config.damage.note,
     },
     rewards: {
       cards: config.rewards.cards,

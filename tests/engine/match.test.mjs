@@ -18,13 +18,15 @@ import { Match } from '../../dist/js/engine/match.js';
 import {
   beginTurnLocked, fireLocked, finishFlightLocked, resolveImpactLocked,
 } from '../../dist/js/engine/actions.js';
-import { nextWind, simulateShot, sourceCriticalDamage, sourceDamage } from '../../dist/js/engine/physics.js';
+import { nextWind, simulateShot, blastHit } from '../../dist/js/engine/physics.js';
+import { resolveHitDamage, sumBoostPercent } from '../../dist/js/engine/damage.js';
 import { chooseShotInRange, solveShotForWeapon } from '../../dist/js/engine/ai.js';
 import { GoRand } from '../../dist/js/engine/rng.js';
 import {
-  ANGLE_MAX, ANGLE_MIN, BALL_DEFS, BEDROCK_Y, CRITICAL_LUCKY, CRITICAL_REDUCE,
+  ANGLE_MAX, ANGLE_MIN, BALL_DEFS, BASE_HIT_DAMAGE, BEDROCK_Y,
   ENERGY_MAX, FIXED_WIND, FORCE_MAX, MAX_FLIGHT_SECONDS, MOVE_STEP_Y, PHYSICS_DT,
-  SKILL_DEFS, SKILL_USES_PER_ROUND, SPAWN_PROBE_Y, START_ANGLE, WEAPON_DEFS, WEAPON_ORDER, ballFor,
+  POW_DAMAGE_BONUS, SKILL_DEFS, SKILL_USES_PER_ROUND, SPAWN_PROBE_Y, START_ANGLE,
+  WEAPON_DEFS, WEAPON_ORDER, ballFor,
 } from '../../dist/js/engine/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -81,20 +83,21 @@ test('wind stays in source range', () => {
 test('classic skill bar matches the source tables', () => {
   const extra1 = SKILL_DEFS.extra1;
   assert.deepEqual(extra1.offsets, [0, 0]);
-  assert.equal(extra1.damageScale, 0.9);
   assert.ok(extra1.source && extra1.sequential);
 
   const extra2 = SKILL_DEFS.extra2;
   assert.equal(extra2.offsets.length, 3);
-  assert.equal(extra2.damageScale, 0.6);
   assert.ok(extra2.source && extra2.sequential);
 
   const scatter = SKILL_DEFS.scatter;
   assert.deepEqual(scatter.offsets, [0, -5, 5]);
   assert.deepEqual(scatter.forceScales, [1, 0.9, 1.1]);
-  assert.equal(scatter.damageScale, 0.5);
   assert.ok(scatter.source);
 
+  // SIMPLE_DAMAGE_V1：攻击牌不再带任何伤害倍率，只有增伤牌有明确百分比。
+  for (const id of ['extra1', 'extra2', 'scatter']) {
+    assert.equal(SKILL_DEFS[id].damageScale, undefined, `${id} must not carry a damage multiplier`);
+  }
   ['boost50', 'boost40', 'boost30', 'boost20', 'boost10'].forEach((id, i) => {
     const def = SKILL_DEFS[id];
     assert.equal(def.kind, 'boost');
@@ -102,13 +105,25 @@ test('classic skill bar matches the source tables', () => {
   });
 });
 
-test('classic attack items apply the source damage penalty', () => {
+test('SIMPLE_DAMAGE_V1: 固定伤害入口只认固定 D 与技能百分比', () => {
+  assert.equal(BASE_HIT_DAMAGE, 340, 'D 必须是 340');
+  assert.equal(POW_DAMAGE_BONUS, 0.5, '大招固定 +50%');
+  assert.equal(resolveHitDamage(), 340, '无技能命中 = D');
+  assert.equal(resolveHitDamage({ pow: true }), 510, '大招命中 = round(D × 1.5)');
+  assert.equal(resolveHitDamage({ boostPercent: 0.2 }), 408, '+20% → round(D × 1.2)');
+  // 同一回合多个增伤按百分比相加，不做隐藏乘算。
+  assert.equal(resolveHitDamage({ boostPercent: 0.2 + 0.3 }), 510, '+20% 与 +30% 合计 +50%');
+  assert.equal(resolveHitDamage({ boostPercent: 0.2 + 0.3, pow: true }), 680, '大招 +50% 与增伤同池相加');
+  assert.equal(sumBoostPercent(['boost20', 'boost30']), 0.5, '增伤百分比相加');
+  assert.equal(sumBoostPercent(['extra2', 'scatter']), 0, '攻击牌没有增伤百分比');
+});
+
+test('attack cards only change the shell count, never the damage', () => {
   const cases = [
-    { id: 'extra2', buffs: [], shots: 3, scale: 0.6 },
-    { id: 'scatter', buffs: [], shots: 3, scale: 0.5 },
-    { id: 'extra1', buffs: [], shots: 2, scale: 0.9 },
-    // AddAttackSpell scales ShootMinus; AddWoudSpell adds DamagePlus.
-    { id: 'extra2', buffs: ['boost50'], shots: 3, scale: 0.9 },
+    { id: 'extra2', buffs: [], shots: 3 },
+    { id: 'scatter', buffs: [], shots: 3 },
+    { id: 'extra1', buffs: [], shots: 2 },
+    { id: 'extra2', buffs: ['boost50'], shots: 3 },
   ];
   for (const tc of cases) {
     const m = newMatch();
@@ -118,9 +133,10 @@ test('classic attack items apply the source damage penalty', () => {
     const sequential = tc.id !== 'scatter';
     assert.equal(m.shots.length, sequential ? 1 : tc.shots, `${tc.id} active`);
     assert.equal(m.queuedShots.length, sequential ? tc.shots - 1 : 0, `${tc.id} queued`);
+    const wantBoost = sumBoostPercent(tc.buffs);
     for (const shot of [...m.shots, ...m.queuedShots]) {
       assert.equal(shot.skill, tc.id);
-      assert.ok(Math.abs(shot.damageScale - tc.scale) < 1e-9, `${tc.id} scale ${shot.damageScale}`);
+      assert.ok(Math.abs(shot.boostPercent - wantBoost) < 1e-9, `${tc.id} boost ${shot.boostPercent}`);
     }
   }
 });
@@ -179,7 +195,7 @@ test('damage buffs stack and spend', () => {
   assert.equal(m.skillUses.boost20, SKILL_USES_PER_ROUND - 1);
   assert.equal(m.skillPlayed.boost50, 1);
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
-  for (const shot of m.shots) assert.ok(Math.abs(shot.damageScale - 1.7) < 1e-9);
+  for (const shot of m.shots) assert.ok(Math.abs(shot.boostPercent - 0.7) < 1e-9);
   assert.equal(m.selectedBuffs.length, 0);
 });
 
@@ -194,7 +210,7 @@ test('pressing a skill twice plays two cards instead of cancelling', () => {
   assert.equal(m.skillPlayed.boost50, 2);
   assert.equal(m.stamina, stamina0 - 2 * SKILL_DEFS.boost50.staminaCost);
   fireLocked(m, 0, 45, FORCE_MAX);
-  for (const shot of m.shots) assert.ok(Math.abs(shot.damageScale - 2.0) < 1e-9);
+  for (const shot of m.shots) assert.ok(Math.abs(shot.boostPercent - 1.0) < 1e-9);
   assert.equal(m.selectedBuffs.length, 0);
 });
 
@@ -220,92 +236,91 @@ test('skills are refused without enough stamina', () => {
 
 test('weapon locks after the first shot', () => {
   const m = newMatch();
-  assert.equal(m.command({ type: 'select_weapon', weapon: 'wind' }), '');
-  assert.equal(m.playerWeaponId, 'wind');
+  assert.equal(m.command({ type: 'select_weapon', weapon: 'appliance' }), '');
+  assert.equal(m.playerWeaponId, 'appliance');
   assert.ok(fireLocked(m, 0, m.playerWeapon().startAngle, FORCE_MAX), 'fire rejected');
   // Selection is ignored while the shell is in flight; verify the lock once
   // control returns to the player.
   m.phase = 'player';
-  assert.notEqual(m.command({ type: 'select_weapon', weapon: 'fire' }), '');
-  assert.equal(m.playerWeaponId, 'wind');
+  assert.notEqual(m.command({ type: 'select_weapon', weapon: 'brick' }), '');
+  assert.equal(m.playerWeaponId, 'appliance');
 });
 
-test('classic weapon profiles match the source', () => {
+test('only the two retained weapon profiles remain', () => {
   const checks = [
-    { id: 'fire', pic: 'bombpack', ball: '161', min: 20, max: 50 },
-    { id: 'cannon', pic: 'bomb', ball: '101', min: 55, max: 70 },
-    { id: 'fruit', pic: 'fruit', ball: '401', min: 20, max: 50 },
-    { id: 'appliance', pic: 'television', ball: '321', min: 50, max: 70 },
-    { id: 'wind', pic: 'dart', ball: '121', min: 15, max: 50 },
+    { id: 'brick', label: '司马砸缸', pic: 'brick', ball: '381', special: '391', min: 20, max: 65 },
+    { id: 'appliance', label: '极·黑白家电', pic: 'television', ball: '321', special: '331', min: 50, max: 70 },
   ];
   for (const c of checks) {
     const def = WEAPON_DEFS[c.id];
+    assert.equal(def.label, c.label, `${c.id} label`);
     assert.equal(def.pic, c.pic, `${c.id} pic`);
     assert.equal(def.ballId, c.ball, `${c.id} ball`);
+    assert.equal(def.specialBallId, c.special, `${c.id} special ball`);
     assert.equal(def.angleMin, c.min, `${c.id} angleMin`);
     assert.equal(def.angleMax, c.max, `${c.id} angleMax`);
   }
+  assert.deepEqual(WEAPON_ORDER, ['brick', 'appliance'], '运行时只保留两把武器');
   for (const id of WEAPON_ORDER) assert.ok(WEAPON_DEFS[id], `missing weapon ${id}`);
-});
-
-test('source damage: centre, edge and half radius', () => {
-  const attacker = {
-    baseDamage: 360, attack: 100, grade: 10, lucky: 0, damagePlus: 1, shootMinus: 1,
-    worldBossAddDamage: 0,
-  };
-  const defender = { baseGuard: 80, defence: 40 };
-  assert.ok(sourceDamage(0, 55, attacker, defender) > 0);
-  assert.equal(sourceDamage(55, 55, attacker, defender), 0);
-  assert.ok(sourceDamage(27.5, 55, attacker, defender) > 0);
-});
-
-test('source critical damage follows MakeCriticalDamage', () => {
-  const lucky = CRITICAL_LUCKY;
-  const base = 400;
-  const rate = (lucky * 45) / (800 + lucky);
-  const crit = Math.trunc((0.5 + lucky * 0.00015) * base);
-  assert.equal(sourceCriticalDamage(lucky, CRITICAL_REDUCE, base, 0), crit);
-  assert.equal(sourceCriticalDamage(lucky, CRITICAL_REDUCE, base, Math.ceil(rate)), 0);
-  assert.equal(sourceCriticalDamage(lucky, CRITICAL_REDUCE, base, 99), 0);
-  assert.equal(sourceCriticalDamage(lucky, 50, base, 0), Math.trunc(crit / 2));
-  assert.equal(sourceCriticalDamage(lucky, CRITICAL_REDUCE, 0, 0), 0);
-});
-
-test('critical damage is applied on impact', () => {
-  const tr = testTerrain();
-  // Deterministic crit stream whose first Intn(100) is the requested roll.
-  function rngWithFirstRoll(want) {
-    for (let seed = 0; seed < 10000; seed += 1) {
-      const r = new GoRand(seed);
-      if (r.intn(100) === want) return new GoRand(seed);
-    }
-    throw new Error(`no seed for roll ${want}`);
+  // 已下线的武器不再有任何注册痕迹。
+  for (const gone of ['axe', 'bow', 'gun', 'goldgun', 'fire', 'cannon', 'wind', 'thunder', 'fruit', 'scalpel', 'toilet']) {
+    assert.equal(WEAPON_DEFS[gone], undefined, `${gone} must be removed`);
   }
-  const makeImpact = (forceCrit) => {
+});
+
+test('hit range: inside the blast radius counts, outside does not', () => {
+  // 目标中心 = (target.x, target.y - 38)。
+  const target = { x: 1000, y: 500 };
+  const inside = blastHit(target, 1000, 500, 55);
+  assert.equal(inside.distance, 38);
+  assert.equal(inside.inRange, true);
+  const edge = blastHit(target, 1000, 407, 55);
+  assert.equal(edge.distance, 55);
+  assert.equal(edge.inRange, false, '距离等于半径不算命中');
+  const outside = blastHit(target, 1200, 500, 55);
+  assert.equal(outside.inRange, false);
+});
+
+test('impact deals the fixed damage and never crits', () => {
+  const tr = testTerrain();
+  const makeImpact = (overrides = {}) => {
     const m = new Match({ terrain: tr, seed: 7, clock: () => 0 });
-    m.critRng = rngWithFirstRoll(forceCrit ? 0 : 99);
     const target = m.actors[1];
     const hpBefore = target.hp;
     const p = {
       owner: 0, x: target.x, y: target.y - 38, impact: 'actor', alive: false,
-      damageScale: 1, weapon: m.playerWeapon().id, craterArt: '401', shells: 1, slot: 0,
-      resolved: false, pow: false, carry: false,
+      boostPercent: 0, weapon: m.playerWeapon().id, craterArt: '401', shells: 1, slot: 0,
+      resolved: false, pow: false, carry: false, ...overrides,
     };
     resolveImpactLocked(m, p);
     assert.ok(m.lastImpact, 'missing impact');
-    return { m, hpBefore, loss: m.lastImpact.damage + (m.lastImpact.critical || 0) };
+    return { m, hpBefore, loss: m.lastImpact.damage };
   };
 
-  const crit = makeImpact(true);
-  assert.ok(crit.m.lastImpact.critical > 0, 'forced crit produced no critical');
-  assert.equal(crit.m.actors[1].hp, crit.hpBefore - crit.loss);
-  assert.equal(crit.m.stats.playerDamageDealt, crit.loss);
+  const plain = makeImpact();
+  assert.equal(plain.m.lastImpact.damage, BASE_HIT_DAMAGE, '普通命中 = D');
+  assert.equal(plain.m.lastImpact.critical, undefined, '不再有暴击');
+  assert.equal(plain.m.actors[1].hp, plain.hpBefore - BASE_HIT_DAMAGE);
+  assert.equal(plain.m.stats.playerDamageDealt, BASE_HIT_DAMAGE);
 
-  const plain = makeImpact(false);
-  assert.equal(plain.m.lastImpact.critical || 0, 0);
-  assert.ok(crit.loss > plain.loss);
-  assert.equal(crit.loss - plain.loss, crit.m.lastImpact.critical);
-  assert.equal(plain.m.actors[1].hp, plain.hpBefore - plain.loss);
+  const boosted = makeImpact({ boostPercent: 0.5 });
+  assert.equal(boosted.m.lastImpact.damage, 510, '增伤 +50% → round(D × 1.5)');
+
+  const pow = makeImpact({ pow: true });
+  assert.equal(pow.m.lastImpact.damage, 510, '大招 = round(D × 1.5)');
+
+  // 同一个伤害入口被调用两次时不会重复扣血（p.resolved 守卫）。
+  const m = new Match({ terrain: tr, seed: 7, clock: () => 0 });
+  const target = m.actors[1];
+  const hpBefore = target.hp;
+  const p = {
+    owner: 0, x: target.x, y: target.y - 38, impact: 'actor', alive: false,
+    boostPercent: 0, weapon: m.playerWeapon().id, craterArt: '401', shells: 1, slot: 0,
+    resolved: false, pow: false, carry: false,
+  };
+  resolveImpactLocked(m, p);
+  resolveImpactLocked(m, p);
+  assert.equal(target.hp, hpBefore - BASE_HIT_DAMAGE, '同一次命中只结算一次伤害');
 });
 
 test('match starts on ground', () => {
@@ -333,57 +348,55 @@ test('fire volley and resolve', () => {
   assert.ok(m.phase === 'resolve' || m.phase === 'player', `unexpected phase ${m.phase}`);
 });
 
-// SOURCE: BallList.xml + bombconfig.xml — POW uses the Special ball's own
-// Amount/Power/Radii/Crater (fruit 411: three shells, Power 0.5, Radii 65,
-// Crater 411). Port of TestPowVolleyUsesSpecialBall.
+// SOURCE: BallList.xml + bombconfig.xml —— POW 使用武器的 Special 弹丸。
+// SIMPLE_DAMAGE_V1 起 BallList 的 Power 不再参与伤害：普通命中固定 D，
+// 大招固定额外 +50%，弹道/半径/坑洞仍取 Special 弹丸自己的配置。
 test('POW volley uses the weapon special ball', () => {
-  const b411 = ballFor('411');
+  const b391 = ballFor('391');
   assert.deepEqual(
-    { power: b411.power, radii: b411.radii, crater: b411.crater, amount: b411.amount },
-    { power: 0.5, radii: 65, crater: '411', amount: 3 },
+    { radii: b391.radii, crater: b391.crater, amount: b391.amount },
+    { radii: 65, crater: '401', amount: 1 },
   );
-  for (const [id, want] of Object.entries({ 171: [3, 0.6, 45], 151: [3, 0.6], 371: [3, 0.5] })) {
-    const b = BALL_DEFS[id];
-    assert.equal(b.amount, want[0], `ball ${id} amount`);
-    assert.equal(b.power, want[1], `ball ${id} power`);
-    if (want.length > 2) assert.equal(b.radii, want[2], `ball ${id} radii`);
+  assert.equal(b391.power, undefined, '原版 Power 已从伤害配置中剥离');
+  for (const id of ['381', '391', '321', '331']) {
+    assert.equal(BALL_DEFS[id].power, undefined, `ball ${id} must not carry a damage multiplier`);
   }
-  const fruit = WEAPON_DEFS.fruit;
-  assert.equal(fruit.specialBallId, '411');
-  assert.equal(fruit.actionType, 0);
-  assert.equal(fruit.specialActionType, 0);
-  const bow = WEAPON_DEFS.bow;
-  assert.equal(bow.actionType, 1);
-  assert.equal(bow.specialActionType, 1);
+  const brick = WEAPON_DEFS.brick;
+  assert.equal(brick.specialBallId, '391');
+  assert.equal(brick.actionType, 0);
+  assert.equal(brick.specialActionType, 0);
+  const appliance = WEAPON_DEFS.appliance;
+  assert.equal(appliance.specialBallId, '331');
+  assert.equal(appliance.actionType, 0);
+  assert.equal(appliance.specialActionType, 0);
 
   const m = newMatch();
-  m.playerWeaponId = 'fruit';
+  m.playerWeaponId = 'brick';
   m.energy = ENERGY_MAX;
   m.powSelected = true;
   assert.ok(fireLocked(m, 0, 45, 1200), 'pow fire rejected');
-  assert.equal(m.volleyTotal, 3);
-  assert.equal(m.queuedShots.length, 2);
-  assert.equal(m.shot.craterArt, '411');
+  assert.equal(m.volleyTotal, 1);
+  assert.equal(m.shot.craterArt, '401');
   assert.equal(m.shot.blastRadius, 65);
-  assert.equal(m.shot.damageScale, 0.5);
+  assert.equal(m.shot.boostPercent, 0);
   assert.ok(m.shot.pow, 'shell must be flagged pow');
 
   const m2 = newMatch();
-  m2.playerWeaponId = 'wind';
-  assert.ok(fireLocked(m2, 0, 40, 1200), 'wind fire rejected');
-  assert.equal(m2.shot.craterArt, '121');
+  m2.playerWeaponId = 'appliance';
+  assert.ok(fireLocked(m2, 0, 60, 1200), 'appliance fire rejected');
+  assert.equal(m2.shot.craterArt, '321');
   assert.equal(m2.shot.blastRadius, 55);
-  assert.equal(m2.shot.damageScale, 1);
+  assert.equal(m2.shot.boostPercent, 0);
 
   const m3 = newMatch();
-  m3.playerWeaponId = 'cannon';
+  m3.playerWeaponId = 'appliance';
   m3.energy = ENERGY_MAX;
   m3.powSelected = true;
-  assert.ok(fireLocked(m3, 0, 65, 1200), 'cannon pow fire rejected');
+  assert.ok(fireLocked(m3, 0, 60, 1200), 'appliance pow fire rejected');
   assert.equal(m3.volleyTotal, 1);
-  assert.equal(m3.shot.craterArt, '401');
+  assert.equal(m3.shot.craterArt, '331');
   assert.equal(m3.shot.blastRadius, 65);
-  assert.equal(m3.shot.damageScale, 1.3);
+  assert.ok(m3.shot.pow);
 });
 
 // SOURCE: BaseGame.cs PosX/PosX1 spawn columns. Maps like 1157 have floating
@@ -482,7 +495,6 @@ test('carry ball teleports the owner without damage or crater', () => {
   assert.ok(fireLocked(m, 0, 45, 1200), 'carry fire rejected');
   assert.equal(m.shots.length, 1);
   assert.ok(m.shots[0].carry, 'expected a carry shell');
-  assert.equal(m.shots[0].damageScale, 0);
   assert.equal(m.shots[0].craterArt, '');
   assert.ok(!m.carryArmed && !m.canCarry, 'carry must be consumed after firing');
 

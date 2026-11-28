@@ -99,7 +99,7 @@ async function solveHit(state) {
   const terrain = loadTerrainFromBytes(bytes);
   const shooter = { x: state.actors[0].x, y: state.actors[0].y, slope: state.actors[0].slope ?? 0, alive: true };
   const target = { x: state.actors[1].x, y: state.actors[1].y, alive: true };
-  return solveShotForWeapon(shooter, target, state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.fruit, 14, 2000);
+  return solveShotForWeapon(shooter, target, state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.brick, 14, 2000);
 }
 
 const post = (base, p, body) => fetch(base + p, {

@@ -9,13 +9,14 @@
  * readable next to their Go counterparts.
  */
 import {
-  BLAST_RADIUS, COUNTDOWN_SECONDS, CRITICAL_LUCKY, CRITICAL_REDUCE, ENERGY_MAX, ENERGY_PER_HIT,
+  BLAST_RADIUS, COUNTDOWN_SECONDS, ENERGY_MAX, ENERGY_PER_HIT,
   ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, GROUND_BOTTOM, HEAL_AMOUNT,
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
   WORLD_WIDTH, ballFor, clamp,
 } from './constants.js?v=33';
-import { blastDamage, launch, muzzlePoint, sourceCriticalDamage, stepProjectile } from './physics.js?v=33';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=33';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=33';
 import { makeImpact } from './json.js?v=33';
 
 export function fireLocked(m, index, angle, force) {
@@ -34,25 +35,23 @@ export function fireLocked(m, index, angle, force) {
   const weapon = m.weaponForActor(index);
   let offsets = [0];
   let scales = [1];
-  let attackPenalty = 1.0;
   let firedSkill = '';
   let sequential = false;
   const carry = index === 0 && m.carryArmed && m.canCarry;
   const pow = index === 0 && !carry && m.powSelected && m.energy >= ENERGY_MAX;
   // SOURCE: bombconfig.xml Common/Special -> BallList.xml. A normal shot uses
-  // the weapon's Common ball; POW fires its Special ball. Shell count, damage
-  // multiplier, blast radius and crater all come from that BallList row.
+  // the weapon's Common ball; POW fires its Special ball. Shell count, blast
+  // radius and crater all come from that BallList row. 伤害不再取 BallList 的
+  // Power：普通命中统一固定 D 点，大招固定额外 +50%（见 damage.js）。
   let ball = ballFor(weapon.ballId);
   if (pow) ball = ballFor(weapon.specialBallId);
-  let ballPower = ball.power;
-  if (carry) ballPower = 0;
   if (carry) {
     offsets = [0];
     scales = [1];
   } else if (pow && ball.amount > 1) {
-    // SOURCE: BallList Amount=3 POW balls (151/171/371/411) fire the same
-    // vector sequentially; every scale must be 1 (a zero-filled slice would
-    // clamp the force to 1 and drop the shells straight down).
+    // SOURCE: BallList Amount=3 POW balls fire the same vector sequentially;
+    // every scale must be 1 (a zero-filled slice would clamp the force to 1
+    // and drop the shells straight down).
     offsets = new Array(ball.amount).fill(0);
     scales = new Array(ball.amount).fill(1);
     sequential = true;
@@ -62,6 +61,7 @@ export function fireLocked(m, index, angle, force) {
       // Cards already spent at selection time, so no uses check here: the last
       // card must still fire after its use counter reaches zero. Two attack
       // cards stack, so the volley is repeated once per card played.
+      // 攻击牌只影响弹数与弹道，不再带任何伤害倍率。
       const stacks = Math.max(1, m.attackStacks || 1);
       offsets = [];
       scales = [];
@@ -70,18 +70,12 @@ export function fireLocked(m, index, angle, force) {
         scales.push(...def.forceScales);
       }
       sequential = !!def.sequential;
-      attackPenalty = def.damageScale;
       firedSkill = def.id;
     }
   }
-  let damageBonus = 0;
-  if (index === 0 && !pow) {
-    for (const id of m.selectedBuffs) {
-      const def = SKILL_DEFS[id];
-      if (def && def.kind === 'boost') damageBonus += def.damageBonus;
-    }
-  }
-  const damageScale = (1 + damageBonus) * attackPenalty;
+  // 增伤技能：同一回合多个增伤按百分比相加（不叠乘）。大招的 +50% 在
+  // 命中结算时与这里的百分比同池相加。
+  const boostPercent = index === 0 ? sumBoostPercent(m.selectedBuffs) : 0;
 
   const safeForce = clamp(force, 1, FORCE_MAX);
   const baseAngle = clamp(angle, weapon.angleMin, weapon.angleMax);
@@ -99,14 +93,13 @@ export function fireLocked(m, index, angle, force) {
       age: 0, alive: true, impact: '', direction, elevation, force: f,
       trail: [{ x: mx, y: my }], volleyId, slot: i, shells: offsets.length,
       skill: firedSkill, weapon: weapon.id, craterArt: ball.crater,
-      blastRadius: ball.radii, damageScale: damageScale * ballPower,
+      blastRadius: ball.radii, boostPercent,
       pow, carry: false, resolved: false,
     };
     if (carry) {
-      // BallList ID=3: Power=0, Crater="" — no damage, no crater; the impact
-      // translates the owner to the landing point instead.
+      // BallList ID=3: Crater="" — no crater; the impact translates the owner
+      // to the landing point instead (no damage at all).
       p.carry = true;
-      p.damageScale = 0;
       p.craterArt = '';
     }
     shots.push(p);
@@ -251,7 +244,6 @@ export function resolveImpactLocked(m, p) {
     resolveCarryImpactLocked(m, p, ix, iy, impactType);
     return;
   }
-  const attacker = m.actors[p.owner];
   const target = m.actors[1 - p.owner];
   const impact = makeImpact({
     x: ix, y: iy, type: impactType, owner: p.owner, shell: p.slot, shells: p.shells,
@@ -270,37 +262,31 @@ export function resolveImpactLocked(m, p) {
     impact.craterKind = kind;
     impact.craterArt = art;
     for (const a of m.actors) m.refreshSupportLocked(a);
-    // SOURCE: SimpleBomb.MakeDamage — the ball Power is folded into
-    // DamageScale at launch (normal 1.0, POW 1.5/1.3/0.6/0.5, carry 0).
-    const blast = blastDamage(target, ix, iy, attacker, radius);
-    let damage = Math.trunc(blast.damage * p.damageScale);
-    if (damage < 0) damage = 0;
-    let critical = 0;
-    if (damage > 0 && target.alive) {
-      let roll = 99;
-      if (m.critRng) roll = m.critRng.intn(100);
-      critical = sourceCriticalDamage(CRITICAL_LUCKY, CRITICAL_REDUCE, damage, roll);
-    }
-    const total = damage + critical;
+    // SIMPLE_DAMAGE_V1：命中范围内固定 D 点伤害。增伤技能百分比相加，
+    // 大招额外 +50%；没有防御/护甲/暴击/幸运/距离衰减。
+    // 一颗炮弹只走一次 resolveImpactLocked（p.resolved 守卫），所以同一次
+    // 命中事件只结算一次伤害，直接碰撞与爆炸不会重复扣血。
+    const hit = blastHit(target, ix, iy, radius);
+    const damage = hit.inRange && target.alive
+      ? resolveHitDamage({ boostPercent: p.boostPercent || 0, pow: !!p.pow })
+      : 0;
     impact.damage = damage;
-    if (critical) impact.critical = critical;
-    impact.distance = blast.distance;
-    if (total > 0 && target.alive) {
-      target.hp -= total;
+    impact.distance = hit.distance;
+    if (damage > 0 && target.alive) {
+      target.hp -= damage;
       target.flash = 1;
       target.hurtTimer = 0.5;
       if (p.owner === 0) {
         m.stats.playerHits += 1;
-        m.stats.playerDamageDealt += total;
+        m.stats.playerDamageDealt += damage;
         m.energy = Math.min(ENERGY_MAX, m.energy + ENERGY_PER_HIT);
       } else {
         m.stats.enemyHits += 1;
-        m.stats.playerDamageTaken += total;
+        m.stats.playerDamageTaken += damage;
       }
       // SOURCE: the original Flash build has no standalone "hit" SoundID —
       // the explosion sample IS the hit feedback. The old browser-only synth
       // chime was invented and is deliberately removed.
-      if (critical > 0) m.emit('sound', { name: 'critical' });
       if (target.hp <= 0) {
         target.hp = 0;
         target.alive = false;
@@ -316,11 +302,7 @@ export function resolveImpactLocked(m, p) {
   }
   if (p.owner === 0) {
     if (impact.damage > 0) {
-      if (impact.critical > 0) {
-        m.lastPlayerSummary = `第 ${m.round} 回合 · 暴击 ${impact.damage}+${impact.critical} 伤害`;
-      } else {
-        m.lastPlayerSummary = `第 ${m.round} 回合 · 命中 ${impact.damage} 伤害`;
-      }
+      m.lastPlayerSummary = `第 ${m.round} 回合 · 命中 ${impact.damage} 伤害`;
     } else {
       m.lastPlayerSummary = `第 ${m.round} 回合 · 未命中`;
     }

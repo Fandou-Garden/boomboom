@@ -350,7 +350,7 @@ export class Renderer {
   //   _actionType = ball.ActionType == 0 ? GameCharacter.SHOWTHROWS
   //                                       : GameCharacter.SHOWGUN;
   // 枪炮类（弓箭/AK/黄金枪/轰天/雷霆/马桶）开火举枪 SHOWGUN，武器举在身前；
-  // 投掷类（石斧/风神/烈火/司马砸缸/水果篮/手术刀/黑白家电）开火抡臂
+  // 投掷类（司马砸缸 / 极·黑白家电）开火抡臂
   // SHOWTHROWS/THROWS，武器挂在人物后肩上方。
   // POW 大招按 Special 弹自己的 ActionType（数据上与普通弹一致）。
   _actionType(game, actor) {
@@ -682,7 +682,7 @@ export class Renderer {
       ctx.imageSmoothingEnabled = false;
       const ws = COMBAT.weaponDrawScale;
       const weaponImage = this.images.weapons?.[actor.weapon]
-        || this.images.weapons?.fruit
+        || this.images.weapons?.brick
         || this.images.weapon;
       ctx.globalAlpha = 0.98;
       ctx.drawImage(
@@ -730,7 +730,7 @@ export class Renderer {
   // 剩下的交给已有的炮弹实体，武器不会长期挂在人物身上。
   _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {
     const weaponImage = this.images.weapons?.[actor.weapon]
-      || this.images.weapons?.fruit
+      || this.images.weapons?.brick
       || this.images.weapon;
     if (!weaponImage) return;
 
@@ -881,10 +881,7 @@ export class Renderer {
     const y = shot.renderY ?? shot.y;
     const trail = (shot.trail || []).slice(-8);
     const tints = {
-      axe: '255,178,92', bow: '255,222,137', gun: '255,196,112', goldgun: '255,215,96',
-      fire: '255,157,68', cannon: '207,220,238', wind: '220,245,255',
-      thunder: '150,203,255', brick: '255,143,86', fruit: '255,213,117',
-      scalpel: '209,247,255', toilet: '255,230,176', appliance: '143,218,255',
+      brick: '255,143,86', appliance: '143,218,255',
     };
     const tint = tints[shot.weapon] || '255,225,142';
 
@@ -909,11 +906,10 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // SOURCE: BallList.xml Amount=3 的大招弹换专属弹体（411 榴莲 / 171 烈火 /
-    // 151 雷霆 / 371 马桶），其余大招沿用该武器普通弹体；carry 弹是纸飞机。
-    const POW_PROJECTILES = {
-      fruit: 'fruit-pow', fire: 'fire-pow', thunder: 'thunder-pow', toilet: 'toilet-pow',
-    };
+    // 保留的两把武器（司马砸缸 / 极·黑白家电）的大招沿用各自普通弹体，
+    // 但必杀弹仍是原版 Special 弹（弹道、爆炸与坑洞形状不同）；
+    // carry 弹是纸飞机。
+    const POW_PROJECTILES = {};
     const ammoKey = shot.carry ? 'carry'
       : (shot.pow && POW_PROJECTILES[shot.weapon]) ? POW_PROJECTILES[shot.weapon]
       : shot.weapon;
@@ -930,8 +926,7 @@ export class Renderer {
     if (longest > AMMO_MAX) { const k = AMMO_MAX / longest; drawW *= k; drawH *= k; }
     else if (longest < AMMO_MIN) { const k = AMMO_MIN / longest; drawW *= k; drawH *= k; }
     const heading = Math.atan2(shot.vy || 0, shot.vx || shot.direction || 1);
-    const spin = shot.weapon === 'fruit' ? (game.visualTime ?? game.time) * 4.2 * Math.sign(shot.direction || 1)
-      : shot.weapon === 'brick' ? (game.visualTime ?? game.time) * 3.4 * Math.sign(shot.direction || 1) : 0;
+    const spin = shot.weapon === 'brick' ? (game.visualTime ?? game.time) * 3.4 * Math.sign(shot.direction || 1) : 0;
     ctx.translate(x, y);
     ctx.rotate(heading + spin);
     ctx.shadowColor = `rgba(${tint},0.9)`;

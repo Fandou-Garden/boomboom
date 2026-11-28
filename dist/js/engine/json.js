@@ -15,7 +15,7 @@ export function copyProjectile(p) {
     direction: p.direction, elevation: p.elevation, force: p.force,
     trail: p.trail.map((t) => ({ x: t.x, y: t.y })),
     volleyId: p.volleyId, slot: p.slot, shells: p.shells,
-    damageScale: p.damageScale, pow: p.pow, resolved: p.resolved,
+    boostPercent: p.boostPercent || 0, pow: p.pow, resolved: p.resolved,
   };
   if (p.impact) c.impact = p.impact;
   if (p.skill) c.skill = p.skill;
@@ -33,7 +33,6 @@ export function makeImpact(fields) {
     removed: fields.removed || 0, craterKind: fields.craterKind || '',
     craterArt: fields.craterArt || '', shell: fields.shell || 0, shells: fields.shells || 0,
   };
-  if (fields.critical) impact.critical = fields.critical;
   return impact;
 }
 

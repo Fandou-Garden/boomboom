@@ -51,8 +51,7 @@ function stoneTotal(wallet) {
 
 /** dist/assets/weapon-*.png 中确实存在的图标；翻牌奖励武器无对应图，只显示文字。 */
 const ROOM_WEAPON_ICONS = new Set([
-  'appliance', 'axe', 'bow', 'brick', 'cannon', 'fire', 'fruit', 'goldgun',
-  'gun', 'scalpel', 'thunder', 'toilet', 'wind', 'bazooka3',
+  'brick', 'appliance',
 ]);
 
 /** 黑白家电四态外观：normal 对应 television（默认）、v2/v3/v4 对应 television2/3/4。 */
@@ -72,8 +71,11 @@ function mapThumbOf(id) {
 /** 房间武器格图标：黑白家电用原版 image/arm/television/00.png（78×78），其余用战斗武器图。 */
 function weaponIconOf(w) {
   const id = String(w?.weaponId || '');
-  if (id === 'appliance') return 'assets/room/arm-television.png';
-  return ROOM_WEAPON_ICONS.has(id) ? `assets/weapon-${id}.png` : '';
+  // 极武器实例 / 旧存档迁移来的实例都用 baseWeaponId 指向基础武器外观。
+  const base = String(w?.baseWeaponId || '');
+  const key = ROOM_WEAPON_ICONS.has(base) ? base : id;
+  if (key === 'appliance') return 'assets/room/arm-television.png';
+  return ROOM_WEAPON_ICONS.has(key) ? `assets/weapon-${key}.png` : '';
 }
 
 /** 顶部钱包 chip 始终显示服务端余额（刷新/重启后一致）。 */

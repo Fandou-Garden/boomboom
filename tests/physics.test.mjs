@@ -129,12 +129,11 @@ test('world bounds follow the source 1843×1020 Atlantis map', () => {
   assert.equal(isProjectileOut(500, -WORLD.height), false);
 });
 
-test('SimpleBomb.MakeDamage falloff and edge behavior', () => {
+test('SIMPLE_DAMAGE_V1: 命中范围内固定 D，范围外不扣血', () => {
   const pointBlank = sourceDamage(0, COMBAT.blastRadius);
   const halfway = sourceDamage(COMBAT.blastRadius / 2, COMBAT.blastRadius);
   assert.equal(pointBlank, 340);
-  assert.ok(pointBlank > halfway);
-  assert.ok(halfway > 0);
+  assert.equal(halfway, 340, '范围内不再按距离衰减');
   assert.equal(sourceDamage(COMBAT.blastRadius, COMBAT.blastRadius), 0);
   assert.equal(sourceDamage(COMBAT.blastRadius + 1, COMBAT.blastRadius), 0);
 
@@ -142,8 +141,9 @@ test('SimpleBomb.MakeDamage falloff and edge behavior', () => {
   const direct = blastDamageFor(target, { x: 1000, y: 962 }, target, COMBAT);
   const edge = blastDamageFor(target, { x: 1000 + COMBAT.blastRadius - 0.1, y: 962 }, target, COMBAT);
   assert.equal(direct.amount, pointBlank);
-  assert.ok(edge.amount >= 1);
-  assert.ok(direct.amount > edge.amount);
+  assert.equal(edge.amount, pointBlank, '范围内伤害一致');
+  const outside = blastDamageFor(target, { x: 1000 + COMBAT.blastRadius + 1, y: 962 }, target, COMBAT);
+  assert.equal(outside.amount, 0);
 });
 
 test('seeded crater shape is reproducible and spans multiple lobes', () => {

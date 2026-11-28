@@ -119,9 +119,9 @@ export const BATTLE = Object.freeze({
   // item is a three-ray fan (DamageScale 0.5) with Living.ShootImp's
   // 0°/-5°/+5° force scales.
   skillDefs: {
-    extra2: { label: '攻击 +2', kind: 'attack', badge: '+2', offsets: [0, 0, 0], forceScales: [1, 1, 1], damageScale: 0.6, staminaCost: 500 },
-    scatter: { label: '三向散射', kind: 'attack', badge: '×3', offsets: [0, -5, 5], forceScales: [1, 0.9, 1.1], damageScale: 0.5, staminaCost: 450 },
-    extra1: { label: '攻击 +1', kind: 'attack', badge: '+1', offsets: [0, 0], forceScales: [1, 1], damageScale: 0.9, staminaCost: 400 },
+    extra2: { label: '攻击 +2', kind: 'attack', badge: '+2', offsets: [0, 0, 0], forceScales: [1, 1, 1], staminaCost: 500 },
+    scatter: { label: '三向散射', kind: 'attack', badge: '×3', offsets: [0, -5, 5], forceScales: [1, 0.9, 1.1], staminaCost: 450 },
+    extra1: { label: '攻击 +1', kind: 'attack', badge: '+1', offsets: [0, 0], forceScales: [1, 1], staminaCost: 400 },
     boost50: { label: '伤害增幅 50%', kind: 'boost', badge: '50', damageBonus: 0.5, staminaCost: 400 },
     boost40: { label: '伤害增幅 40%', kind: 'boost', badge: '40', damageBonus: 0.4, staminaCost: 350 },
     boost30: { label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.3, staminaCost: 300 },
@@ -134,11 +134,15 @@ export const BATTLE = Object.freeze({
 });
 
 export const COMBAT = Object.freeze({
-  // SOURCE: BallList.xml ID=243, Radii=55. Damage uses distance < radius
-  // with 1 - distance/radius/4 falloff.
+  // SOURCE: BallList.xml Radii=55 —— 命中判定沿用「目标中心到爆点距离 < 半径」。
   blastRadius: 55,
-  blastEdgeDamageFactor: 0.75, // implied by the source formula
   targetHitRadius: 36,
+
+  // SIMPLE_DAMAGE_V1：单个有效命中的统一固定伤害 D，与引擎
+  // dist/js/engine/constants.js 的 BASE_HIT_DAMAGE 保持一致（=340）。
+  baseHitDamage: 340,
+  // 大招固定额外 +50%，与增伤技能百分比相加。
+  powDamageBonus: 0.5,
 
   // TEMP: BallList.xml ID=243 points at Crater=241, but that art folder is
   // absent from this checkout. A matching original crater (401) is used as

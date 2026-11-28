@@ -1,8 +1,12 @@
 /**
- * Golden parity test: the expected values below were dumped from the Go engine
- * (server/game) with the same map, seed and commands before it was retired as
- * the shipped offline backend. Any drift in ballistics, damage, crits, carving
- * or the AI turn shows up here without needing Go installed.
+ * Golden parity test: the expected values below pin down the current rules for
+ * the same map, seed and commands. Any drift in ballistics, damage, carving or
+ * the AI turn shows up here.
+ *
+ * 2026-11-29 起为 SIMPLE_DAMAGE_V1：命中伤害固定 D=340（普通）/ 510（大招
+ * 与 +50% 增伤），不再有暴击与距离衰减；运行时只保留司马砸缸与极·黑白家电，
+ * 默认武器为司马砸缸（Ball 381/391，坑洞 4 / 401）。期望值按新规则重算，
+ * 弹道 / 命中点 / 坑洞形状仍由原版物理决定，未做任何手工微调。
  *
  * Known, accepted deviation: Go's math.Sin and V8's Math.sin can differ by one
  * ulp, so raw (untruncated) muzzle coordinates may differ in the last bit. The
@@ -58,51 +62,52 @@ test('parity: straight shot goes out of the arena', () => {
   assert.deepEqual(r.events, ['5:sound', '6:fire', '7:sound', '8:impact', '9:volley-resolve']);
 });
 
-test('parity: connecting shot damage and distance', () => {
+test('parity: connecting shot deals the fixed damage D', () => {
   const r = runScenario({ angle: 22, force: 1125 });
   // No extra 'sound' event on hit: the browser-only synth chime was removed
   // because the original Flash build has no standalone hit SoundID.
   assert.equal(r.seq, 9);
-  assert.equal(r.a1.hp, 1712);
-  assert.equal(r.lastImpact.damage, 288);
+  assert.equal(r.a1.hp, 1660);
+  assert.equal(r.lastImpact.damage, 340);
   assert.equal(r.lastImpact.type, 'actor');
   assert.equal(r.lastImpact.distance, 33.24154027718932);
-  assert.equal(r.lastImpact.craterArt, '401');
-  assert.equal(r.lastImpact.removed, 0);
-  assert.equal(r.summary, '第 1 回合 · 命中 288 伤害');
+  assert.equal(r.lastImpact.craterArt, '4');
+  assert.equal(r.lastImpact.removed, 3730);
+  assert.equal(r.summary, '第 1 回合 · 命中 340 伤害');
   assert.equal(r.energy, 32);
 });
 
-test('parity: seeded critical adds damage and changes the summary', () => {
-  const r = runScenario({ seed: 62, angle: 22, force: 1125 });
-  assert.equal(r.seq, 10);
-  assert.equal(r.lastImpact.damage, 288);
-  assert.equal(r.lastImpact.critical, 151);
-  assert.equal(r.a1.hp, 1561);
-  assert.equal(r.summary, '第 1 回合 · 暴击 288+151 伤害');
+test('parity: damage never crits and never varies with the seed', () => {
+  const a = runScenario({ seed: 62, angle: 22, force: 1125 });
+  const b = runScenario({ seed: 7, angle: 22, force: 1125 });
+  assert.equal(a.lastImpact.damage, 340);
+  assert.equal(b.lastImpact.damage, 340);
+  assert.equal(a.lastImpact.critical, undefined, '不再有暴击');
+  assert.equal(a.a1.hp, 1660);
+  assert.equal(a.summary, '第 1 回合 · 命中 340 伤害');
 });
 
-// SOURCE: BallList.xml — fruit's Special ball is 411 (three-shell POW volley,
-// Power 0.5, Radii 65, Crater 411). The three shells fire sequentially and
-// all three connect at this angle/force, so the last impact is shell 2 of 3.
-test('parity: POW fires the special ball volley', () => {
+// SOURCE: BallList.xml —— 司马砸缸的 Special 弹是 391（Radii 65、Crater 401、
+// Amount 1）。SIMPLE_DAMAGE_V1 起 BallList 的 Power 不再参与伤害：
+// 大招每个有效命中固定 round(D × 1.5) = 510，弹道/爆炸/坑洞仍用 Special 弹。
+test('parity: POW fires the special ball with the fixed +50% damage', () => {
   const r = runScenario({
     setup: (m) => m.command({ type: 'pow', value: 100 }),
     angle: 22, force: 1125,
   });
-  // Three connecting shells used to emit three fake 'hit' sound events.
-  assert.equal(r.seq, 19);
-  assert.equal(r.lastImpact.damage, 148);
+  assert.equal(r.seq, 11);
+  assert.equal(r.lastImpact.damage, 510);
   assert.equal(r.lastImpact.type, 'actor');
-  assert.equal(r.lastImpact.shell, 2);
-  assert.equal(r.lastImpact.shells, 3);
+  assert.equal(r.lastImpact.shell, 0);
+  assert.equal(r.lastImpact.shells, 1);
   assert.equal(r.lastImpact.removed, 0);
   assert.equal(r.lastImpact.craterKind, 'large');
-  assert.equal(r.lastImpact.craterArt, '411');
+  assert.equal(r.lastImpact.craterArt, '401');
   assert.equal(r.craters, 0);
-  assert.equal(r.a1.hp, 1556);
-  assert.equal(r.energy, 60);
-  assert.equal(r.events.filter((e) => e.endsWith(':fire')).length, 3);
+  assert.equal(r.a1.hp, 1490);
+  assert.equal(r.energy, 20);
+  assert.equal(r.events.filter((e) => e.endsWith(':fire')).length, 1);
+  assert.equal(r.summary, '第 1 回合 · 命中 510 伤害');
 });
 
 test('parity: carry teleport lands on the same point', () => {
@@ -139,29 +144,29 @@ test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
       }
       if (s.phase === 'flight' && s.turn === 1) {
         // Muzzle spawn: raw float, 1-ulp tolerance (see file header).
-        assert.ok(Math.abs(s.shots[0].y - 426.85003917085572) < 1e-9, `enemy muzzle y ${s.shots[0].y}`);
+        assert.ok(Math.abs(s.shots[0].y - 474.2755822994714) < 1e-9, `enemy muzzle y ${s.shots[0].y}`);
       }
     }
     if (s.phase === 'player' && steps > 0) break;
     if (s.phase === 'over') break;
     m.update(PHYSICS_DT);
   }
-  assert.equal(steps, 286);
+  assert.equal(steps, 245);
   assert.deepEqual(phases, [
     [0, 'flight', 6], [61, 'resolve', 9], [111, 'enemy_move', 11], [129, 'enemy_think', 12],
-    [152, 'enemy_aim', 13], [165, 'flight', 15], [236, 'resolve', 18], [286, 'player', 20],
+    [152, 'enemy_aim', 13], [165, 'flight', 15], [189, 'resolve', 18], [245, 'player', 22],
   ]);
   const s = m.snapshot();
   assert.equal(s.phase, 'player');
-  assert.equal(s.actors[0].hp, 1714);
+  assert.equal(s.actors[0].hp, 1660);
   assert.equal(s.actors[1].hp, 2000);
-  assert.equal(s.lastImpact.damage, 286);
+  assert.equal(s.lastImpact.damage, 340);
   assert.equal(s.lastImpact.owner, 1);
 
   const fires = m.eventsSince(0).filter((e) => e.type === 'fire');
   assert.equal(fires.length, 2);
   assert.equal(fires[0].data.volleyId, '1-0-0');
-  assert.equal(fires[1].data.angle, 63.31384641409352);
-  assert.equal(fires[1].data.force, 1301.502970668103);
+  assert.equal(fires[1].data.angle, 20);
+  assert.equal(fires[1].data.force, 1491.502970668103);
   assert.equal(fires[1].data.volleyId, '1-1-6600');
 });

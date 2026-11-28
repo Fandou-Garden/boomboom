@@ -79,7 +79,7 @@ export function createProjectile(overrides = {}) {
     owner: 0, x: 0, y: 0, prevX: 0, prevY: 0, vx: 0, vy: 0, ax: 0, ay: 0,
     age: 0, alive: true, impact: '', direction: 1, elevation: 0, force: 0,
     trail: [], volleyId: '', slot: 0, shells: 1, skill: '', weapon: '',
-    craterArt: '', damageScale: 1, pow: false, carry: false, resolved: false,
+    craterArt: '', boostPercent: 0, pow: false, carry: false, resolved: false,
     ...overrides,
   };
 }
@@ -169,43 +169,14 @@ export function simulateShot(originX, originY, angle, force, direction, wind, ta
   return r;
 }
 
-/** MakeDamage from SimpleBomb.cs; negative formula clamps to 1, 0 stays 0. */
-export function sourceDamage(distance, radius, attacker, defender) {
-  if (Number.isNaN(distance) || distance >= radius) return 0;
-  const baseGuard = defender.baseGuard;
-  const defence = defender.defence;
-  const attack = attacker.attack;
-  const baseDamage = attacker.baseDamage;
-  const grade = attacker.grade;
-  const lucky = attacker.lucky;
-  const damagePlus = attacker.damagePlus;
-  const shootMinus = attacker.shootMinus;
-
-  const dr1 = (0.95 * (baseGuard - 3 * grade)) / (500 + baseGuard - 3 * grade);
-  let dr2 = 0;
-  if (defence - lucky >= 0) dr2 = (0.95 * (defence - lucky)) / (600 + defence - lucky);
-  const dr3 = attacker.worldBossAddDamage * (1 - (baseGuard / 200 + defence * 0.003));
-  const raw = (dr3 + baseDamage * (1 + attack * 0.001) * (1 - (dr1 + dr2 - dr1 * dr2))) * damagePlus * shootMinus;
-  const falloff = 1 - distance / radius / 4;
-  const value = Math.trunc(raw * falloff);
-  if (value < 0) return 1;
-  return value;
-}
-
 /**
- * MakeCriticalDamage: roll (0..99) comes from the match's dedicated crit RNG so
- * crits never perturb the wind / AI random streams.
+ * 命中范围判定（SIMPLE_DAMAGE_V1）：目标中心到爆点的距离小于爆炸半径
+ * 才算一次**有效命中**。范围内不再按距离衰减——范围内就是固定 D 点伤害。
+ * 原版的 MakeDamage / MakeCriticalDamage 公式已从运行链路移除。
  */
-export function sourceCriticalDamage(lucky, reduce, baseDamage, roll) {
-  const critRate = (lucky * 45.0) / (800.0 + lucky);
-  if (critRate < roll || baseDamage <= 0) return 0;
-  const crit = Math.trunc((0.5 + lucky * 0.00015) * baseDamage);
-  return Math.trunc((crit * Math.trunc(100 - reduce)) / 100);
-}
-
-export function blastDamage(target, impactX, impactY, attacker, radius) {
+export function blastHit(target, impactX, impactY, radius) {
   const dx = impactX - target.x;
   const dy = impactY - (target.y - 38);
   const distance = Math.hypot(dx, dy);
-  return { damage: sourceDamage(distance, radius, attacker, target), distance };
+  return { distance, inRange: distance < radius };
 }

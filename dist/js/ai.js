@@ -93,7 +93,10 @@ export function solvePerfect({ shooter, target, wind, terrain, random = Math.ran
  * Evaluate one force value with the exact live volley parameters: selected
  * skill offsets, scatter force scale, POW blast radius and per-shell scaling.
  * A shot is only a hit when its actual collision is the target actor, or when
- * it lands on terrain and the real blast formula damages the target.
+ * it lands on terrain and the target is inside the blast radius.
+ *
+ * SIMPLE_DAMAGE_V1：预估伤害与引擎同一套规则 —— 命中范围内固定 D 点，
+ * 增伤技能百分比相加，大招额外 +50%。攻击牌只改弹数，不改伤害。
  */
 export function evaluateVolleyForForce({
   shooter,
@@ -114,9 +117,10 @@ export function evaluateVolleyForForce({
   const def = skill ? skillDefs[skill] : null;
   const offsets = def?.offsets ?? [0];
   const forceScales = def?.forceScales ?? [def?.forceScale ?? 1];
-  const attackPenalty = def?.damageScale ?? 1;
-  const damageBonus = buffs.reduce((sum, id) => sum + (skillDefs[id]?.damageBonus ?? 0), 0);
-  const damageScale = attackPenalty * (1 + damageBonus);
+  const boostPercent = buffs.reduce((sum, id) => sum + (skillDefs[id]?.damageBonus ?? 0), 0);
+  const base = COMBAT.baseHitDamage ?? 340;
+  const percent = boostPercent + (pow ? (COMBAT.powDamageBonus ?? 0.5) : 0);
+  const hitDamage = Math.round(base * (1 + percent));
   const blastCfg = pow ? { ...COMBAT, blastRadius: BATTLE.powBlastRadius } : COMBAT;
   let direct = false;
   let splash = false;
@@ -145,12 +149,11 @@ export function evaluateVolleyForForce({
     }
     if (result.impact === 'actor') {
       direct = true;
-      const blast = blastDamageFor(target, { x: result.x, y: result.y }, shooter, blastCfg);
-      bestDamage = Math.max(bestDamage, Math.round(blast.amount * damageScale));
+      bestDamage = Math.max(bestDamage, hitDamage);
       bestImpact = result.impact;
     } else if (result.impact === 'ground') {
       const blast = blastDamageFor(target, { x: result.x, y: result.y }, shooter, blastCfg);
-      const amount = Math.round(blast.amount * damageScale);
+      const amount = blast.amount > 0 ? hitDamage : 0;
       if (amount > 0) {
         splash = true;
         if (amount > bestDamage) {

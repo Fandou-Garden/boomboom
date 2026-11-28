@@ -131,9 +131,9 @@ async function main() {
       assert.equal(after.coins, before.coins, '金币不应丢失');
       assert.deepEqual(after.items, before.items, '背包数量不应丢失');
       assert.deepEqual(after.weapons, before.weapons, '武器等级 / 规则版本 / 版本不应丢失');
-      assert.deepEqual(after.migrations, [1, 2, 3, 4], '迁移版本应完整');
+      assert.deepEqual(after.migrations, [1, 2, 3, 4, 5, 6], '迁移版本应完整');
       const room = (await get(handle2.base, '/api/server/room')).room;
-      assert.ok(room.weapons.length >= 10, '恢复后房间武器应完整');
+      assert.equal(room.weapons.length, 2, '恢复后房间应只剩两把武器');
       console.log('[backup-restore] 通过：运行中 backup() 备份 → 副本恢复 → 服务重启，资产逐项一致');
       console.log(`[backup-restore] 金币 ${after.coins} / 背包 ${JSON.stringify(after.items)} / 武器 ${after.weapons.length} 把 / 迁移 ${after.migrations.join(',')}`);
     } finally { stop(handle2); }

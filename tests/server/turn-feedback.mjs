@@ -151,16 +151,16 @@ async function main() {
     await page.evaluate(() => {
       const api = window.__GUNNY_TEST__;
       api.audioReset();
-      api.audioPlay('fire', 'fruit');
-      api.audioPlay('explosion', 'fruit');
+      api.audioPlay('fire', 'brick');
+      api.audioPlay('explosion', 'brick');
     });
     await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
     await sleep(350);
     const combat = await page.evaluate(() => window.__GUNNY_TEST__.audioDebug().events);
     const fire = combat.filter((e) => e.name === 'fire');
     const boom = combat.filter((e) => e.name === 'explosion');
-    assert.equal(fire[0]?.sample, '114', '水果篮开炮应为原版 114');
-    assert.equal(boom[0]?.sample, '102', '水果篮爆炸应为原版 102');
+    assert.equal(fire[0]?.sample, '116', '司马砸缸开炮应为原版 116');
+    assert.equal(boom[0]?.sample, '107', '司马砸缸爆炸应为原版 107');
     assert.ok(fire[0]?.peak > 0 && boom[0]?.peak > 0, '开炮/爆炸应有波形');
     pass('战斗开炮 114 / 爆炸 102 原版采样与波形正常');
 

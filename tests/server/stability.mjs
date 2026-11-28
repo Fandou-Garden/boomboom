@@ -48,7 +48,7 @@ async function solveHit(state, mapId) {
   return solveShotForWeapon(
     { x: state.actors[0].x, y: state.actors[0].y, slope: state.actors[0].slope ?? 0, alive: true },
     { x: state.actors[1].x, y: state.actors[1].y, alive: true },
-    state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.fruit, 14, 2000,
+    state.wind ?? 0, terrain, WEAPON_DEFS[state.weapon] || WEAPON_DEFS.brick, 14, 2000,
   );
 }
 
@@ -137,9 +137,13 @@ async function main() {
       }
       if (started.status !== 200) { errors.push(`round ${round} start failed`); break; }
       let winner = null;
-      const roundDeadline = Date.now() + 150000; // 单局硬截止 150s，避免异常战斗无限等待
-      for (let shot = 0; shot < 30 && winner === null && Date.now() < roundDeadline; shot += 1) {
-        await fireOne(base, '1156');
+      // SIMPLE_DAMAGE_V1：普通命中固定 340（机器人总血量 2000），一局需要约 6 次有效命中，
+      // 单局时长相应变长，硬截止放宽到 360s 以免测试先于战斗结束而误判。
+      const roundDeadline = Date.now() + 360000;
+      for (let shot = 0; shot < 40 && winner === null && Date.now() < roundDeadline; shot += 1) {
+        const fired = await fireOne(base, '1156');
+        const after = await get(base, '/api/state');
+        process.stdout.write(`  round ${round} shot ${shot + 1}: fired=${fired} enemyHp=${after?.actors?.[1]?.hp} phase=${after?.phase}\n`);
         winner = await waitWinner(base, Math.min(9000, Math.max(0, roundDeadline - Date.now())));
       }
       if (winner === null) { errors.push(`round ${round} 未自然结算（150s 截止 / ${ROUNDS} 局目标）`); break; }

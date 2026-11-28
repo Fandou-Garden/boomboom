@@ -90,15 +90,16 @@ for (const id of MAP_IDS) {
         if (!a.alive || a.falling || !a.grounded) continue;
         const x = Math.trunc(a.x);
         const y = Math.trunc(a.y);
-        // Surface of the column *near the feet*: an overhang high above the
-        // actor is legitimate (standing under a floating island), so probe a
-        // local window, not the whole column.
-        const gyNear = tr.findGroundY(x, y - 20, tr.height - 1);
-        assert.ok(gyNear.ok, `tick=${ticks} actor ${a.index} at x=${x} y=${y} has no terrain below (free fall while grounded)`);
-        assert.ok(gyNear.y >= y,
-          `tick=${ticks} actor ${a.index} SUNK: x=${x} y=${y} but local surface gy=${gyNear.y} (delta ${gyNear.y - y})`);
+        // 不变量：角色**不会陷进地形**。
+        // 判定用脚点正上方那一格，而不是「脚点上方一段窗口里的第一个实心
+        // 像素」——后者会把头顶的合法悬垂（站在低矮洞穴 / 浮空岛下面）误判成
+        // 下陷。角色若真的陷进地里，脚点上一格 (x, y-1) 必然是实心的。
+        // 斜坡上中心列可以镂空（引擎按左右肩列判定落脚点），所以不断言
+        // (x, y) 一定是实心，只要求脚下仍有地形。
         assert.ok(!tr.isSolid(x, y - 1),
           `tick=${ticks} actor ${a.index} body inside terrain: x=${x} y=${y} solid above feet`);
+        const gyBelow = tr.findGroundY(x, y, tr.height - 1);
+        assert.ok(gyBelow.ok, `tick=${ticks} actor ${a.index} at x=${x} y=${y} has no terrain below (free fall while grounded)`);
       }
       if (m.phase === 'over') break;
     }

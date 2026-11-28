@@ -116,7 +116,7 @@ function inject(dbPath, { coins, items = {}, extraWeapons = [], board = null }) 
       (id, player_id, room_id, map_id, weapon_id, weapon_level, weapon_attack, bot_attack,
        seed, status, result, winner, stats_json, started_at, ended_at)
       VALUES (?,?,?,?,?,?,?,?,?,'finished','win',0,'{}',?,?)`)
-      .run(board.battleId, PLAYER, `room_${PLAYER}`, '1157', 'fruit', 0, 100, 35, 424242,
+      .run(board.battleId, PLAYER, `room_${PLAYER}`, '1157', 'brick', 0, 100, 35, 424242,
         1700000000000, 1700000000001);
     db.prepare(`INSERT OR REPLACE INTO reward_boards
       (id, battle_id, player_id, cards_json, max_picks, picks_used, status, created_at, updated_at,
@@ -308,7 +308,7 @@ test('SIMPLE_LOCAL_V1：金币不足 / 材料不足 / 合成石拒绝 / +12 上�
     extraWeapons: [{
       id: 'wi_at_max', weaponId: 'hq_max#test', label: 'VIP-Pháo（+12）',
       level: 12, attack: 220, attackPrecise: 220, baseAttack: 100,
-      templateId: 7006, baseWeaponId: 'fire', templateLevel: 3,
+      templateId: 7010, baseWeaponId: 'brick', templateLevel: 3,
     }],
   });
   try {
@@ -418,7 +418,7 @@ test('SIMPLE_LOCAL_V1：重复提交不重复扣费 / requestId 绑定 / 并发�
       extraWeapons: [{
         id: 'wi_precise', weaponId: 'precise#test', label: '精度样本',
         level: 1, attack: 105, attackPrecise: 104.5, baseAttack: 95,
-        variant: 'candidate', baseWeaponId: 'fruit',
+        variant: 'candidate', baseWeaponId: 'brick',
       }],
     });
     try {
@@ -433,7 +433,7 @@ test('SIMPLE_LOCAL_V1：重复提交不重复扣费 / requestId 绑定 / 并发�
         'SELECT weapon_attack_precise, weapon_attack, weapon_id FROM battles WHERE id = ?',
       ).get(started.body.battleId));
       assert.equal(Number(battle.weapon_attack_precise), 104.5);
-      assert.equal(battle.weapon_id, 'fruit', '弹道仍复用基础武器，强化不改弹道/风力/爆炸/角度');
+      assert.equal(battle.weapon_id, 'brick', '弹道仍复用基础武器，强化不改弹道/风力/爆炸/角度');
     } finally { await finish(precise); }
   } finally { await finish(concurrent); }
 });

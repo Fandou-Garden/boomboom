@@ -180,6 +180,10 @@ export const GAIN_EQUIP_SAMPLE: Array<{ currentEquip: number; level: number; gai
  *  2) 全部标记 mappingStatus='NAME_PENDING_VERIFY'（中文品质名称待核对）；
  *  3) 可作为翻牌武器奖励（正常池按单机自定义掉率，测试池强制含 1 张），
  *     沿用已核实的模板 ID / 四维属性 / Pic，不编造模板或素材；中文品质名称待核对不阻塞交付。
+ *
+ * 2026-11-29 精简：运行时只保留**司马砸缸**与**极·黑白家电**两把武器，
+ * 因此奖励池的武器卡也只登记这两把的高阶形态（hq_brick / hq_appliance）；
+ * 其余高阶模板退出注册表，不再生成武器卡。
  */
 export interface HighQualityWeapon {
   key: string;
@@ -208,19 +212,26 @@ export interface HighQualityWeapon {
 }
 
 export const HIGH_QUALITY_WEAPONS: HighQualityWeapon[] = [
-  { key: 'hq_fire', templateId: 7006, nameSource: 'VIP-Pháo', nameZh: 'VIP-Pháo（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名，无法证明即「极·烈火」', baseWeaponId: 'fire', pic: 'bombpack', attack: 250, defence: 60, agility: 40, luck: 30, quality: 4, templateLevel: 3, normalTemplateId: 7103, gainEquipSample: [70061, 70062, 70064], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_cannon', templateId: 7007, nameSource: 'VIP-Lựu đạn', nameZh: 'VIP-Lựu đạn（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名，无法证明即「极·轰天」', baseWeaponId: 'cannon', pic: 'bomb', attack: 40, defence: 250, agility: 30, luck: 60, quality: 4, templateLevel: 3, normalTemplateId: 7104, gainEquipSample: [70071, 70072, 70074], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_wind', templateId: 7008, nameSource: 'VIP-Phi tiêu', nameZh: 'VIP-Phi tiêu（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名，无法证明即「极·神风」', baseWeaponId: 'wind', pic: 'dart', attack: 60, defence: 30, agility: 250, luck: 40, quality: 4, templateLevel: 3, normalTemplateId: 7105, gainEquipSample: [70081, 70082, 70084], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_thunder', templateId: 7009, nameSource: 'VIP-Sấm sét', nameZh: 'VIP-Sấm sét（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'thunder', pic: 'electricbar', attack: 30, defence: 40, agility: 60, luck: 250, quality: 4, templateLevel: 3, normalTemplateId: 7106, gainEquipSample: [70091, 70092], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
   { key: 'hq_brick', templateId: 7010, nameSource: 'VIP-Lu gạch', nameZh: 'VIP-Lu gạch（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'brick', pic: 'brick', attack: 180, defence: 130, agility: 30, luck: 40, quality: 4, templateLevel: 3, normalTemplateId: 7107, gainEquipSample: [70101, 70102], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_fruit', templateId: 7011, nameSource: 'VIP_ GIỎ ĐỒ', nameZh: 'VIP_ GIỎ ĐỒ（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'fruit', pic: 'fruit', attack: 40, defence: 30, agility: 130, luck: 180, quality: 4, templateLevel: 3, normalTemplateId: 7108, gainEquipSample: [70111, 70112], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_scalpel', templateId: 7012, nameSource: 'VIP-Tủ thuốc', nameZh: 'VIP-Tủ thuốc（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'scalpel', pic: 'OPSbox', attack: 130, defence: 30, agility: 180, luck: 40, quality: 4, templateLevel: 3, normalTemplateId: 7109, gainEquipSample: [70121, 70122], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
-  { key: 'hq_toilet', templateId: 7013, nameSource: 'VIP-Túi vũ khí', nameZh: 'VIP-Túi vũ khí（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'toilet', pic: 'closestool', attack: 40, defence: 180, agility: 30, luck: 130, quality: 4, templateLevel: 3, normalTemplateId: 7110, gainEquipSample: [70131, 70132], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
   { key: 'hq_appliance', templateId: 7014, nameSource: 'Vip TV, tủ lạnh', nameZh: 'Vip TV, tủ lạnh（中文品质名称待核对）', mappingStatus: 'NAME_PENDING_VERIFY', mappingNote: '上游无中文「极」命名', baseWeaponId: 'appliance', pic: 'television', attack: 95, defence: 95, agility: 95, luck: 95, quality: 4, templateLevel: 3, normalTemplateId: 7111, gainEquipSample: [70141, 70142], ruleSource: 'ORIGINAL_DATA_UNCONFIRMED_MAPPING' },
 ];
 
 export function highQualityWeaponByKey(key: string): HighQualityWeapon | undefined {
   return HIGH_QUALITY_WEAPONS.find((w) => w.key === key);
+}
+
+/**
+ * 兼容解析：旧奖励盘（pool_version 早于 2026-11-29 精简）里可能出现
+ * 已下线的高阶武器 key（hq_fire / hq_cannon / …）。这些 key 归一到仍在
+ * 目录中的高阶武器，保证旧盘仍可领取，不会让玩家卡在历史存档上。
+ * 归一规则与 006 迁移一致：hq_appliance 保留，其余一律归到 hq_brick。
+ */
+export function resolveHighQualityWeapon(key: string): HighQualityWeapon | undefined {
+  const direct = highQualityWeaponByKey(key);
+  if (direct) return direct;
+  const base = String(key || '').split('#')[0];
+  if (base === 'hq_appliance') return highQualityWeaponByKey('hq_appliance');
+  return highQualityWeaponByKey('hq_brick');
 }
 
 /**

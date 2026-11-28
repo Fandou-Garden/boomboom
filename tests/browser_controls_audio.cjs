@@ -9,7 +9,7 @@ const URL = process.env.GAME_URL || 'http://127.0.0.1:8000/?test=1';
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'fruit' } = {}) {
+async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'brick' } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1, hasTouch, isMobile: hasTouch });
   const logs = [];
