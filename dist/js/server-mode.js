@@ -55,6 +55,14 @@ const ROOM_WEAPON_ICONS = new Set([
   'gun', 'scalpel', 'thunder', 'toilet', 'wind', 'bazooka3',
 ]);
 
+/** 黑白家电四态外观：normal 对应 television（默认）、v2/v3/v4 对应 television2/3/4。 */
+const APPEARANCE_FORMS = [
+  { key: 'normal', label: '普通', pic: 'television' },
+  { key: 'v2', label: '形态二', pic: 'television2' },
+  { key: 'v3', label: '形态三', pic: 'television3' },
+  { key: 'v4', label: '形态四', pic: 'television4' },
+];
+
 /** 顶部钱包 chip 始终显示服务端余额（刷新/重启后一致）。 */
 export function paintWalletChips(wallet) {
   if (!wallet) return;
@@ -136,6 +144,7 @@ function buildLayer() {
         <div class="room-cells-3" id="ddtMaterials"></div>
         <div class="room-props-title t2">战斗道具箱</div>
         <div class="room-cells-8" id="ddtWeaponList"></div>
+        <div class="ddt-appearance-panel" id="ddtAppearancePanel" hidden></div>
         <div class="room-props-title t3">观战</div>
         <div class="room-viewer-x">×</div>
       </div>
@@ -345,7 +354,7 @@ function renderRoom(room) {
 
   $('ddtBot').innerHTML = `
     <div class="ddt-label">弱机器人（服务端固定规则）</div>
-    <div class="ddt-bot-row"><img src="assets/ui/load-char-red.png?v=33" alt="" draggable="false">
+    <div class="ddt-bot-row"><img src="assets/ui/bot-avatar.png?v=33" alt="" draggable="false">
       <div><b>${esc(room.bot.label)}</b><small>角度 ${room.bot.angle}° · 力度 ${room.bot.force} · 攻击倍率 ${room.bot.attackScale}</small>
       <small>不接大模型 · 无必中与额外伤害</small></div></div>`;
 
@@ -359,6 +368,30 @@ function renderRoom(room) {
               data-action="weapon" data-weapon="${esc(w.id)}" title="${esc(w.label)} 强化 +${w.level}">
         ${ROOM_WEAPON_ICONS.has(w.weaponId) ? `<img src="assets/weapon-${esc(w.weaponId)}.png?v=35" alt="">` : ''}
         <span>${esc(w.label)}</span><small>+${w.level}</small></button>`).join('')}</div>`;
+
+  // 黑白家电四态外观：选中/装备该武器时显示四张可点击缩略图（独立浮层，横屏手机直接可点）。
+  const applianceW = room.weapons.find((w) => w.weaponId === 'appliance');
+  const appPanel = $('ddtAppearancePanel');
+  if (appPanel) {
+    const activeForm = applianceW?.appearance || 'normal';
+    if (applianceW && applianceW.equipped) {
+      appPanel.hidden = false;
+      appPanel.innerHTML = `
+        <div class="ddt-appearance-title">极·黑白家电外观</div>
+        <div class="ddt-appearance-row">
+          ${APPEARANCE_FORMS.map((f) => `
+            <button class="ddt-appearance ${activeForm === f.key ? 'is-active' : ''}" type="button"
+                    data-action="appearance" data-weapon="${esc(applianceW.id)}" data-appearance="${f.key}"
+                    title="${f.label}" aria-label="切换${f.label}外观">
+              <img src="assets/weapon-appliance/thumb-${f.key}.png?v=36" alt="${f.label}" draggable="false">
+              <span>${f.label}</span>
+            </button>`).join('')}
+        </div>`;
+    } else {
+      appPanel.hidden = true;
+      appPanel.innerHTML = '';
+    }
+  }
 
   const continueBtn = state.layer.querySelector('[data-action="continue-cards"]');
   if (continueBtn) {
@@ -563,6 +596,10 @@ async function onLayerClick(event) {
     }
     if (action === 'weapon') {
       renderRoom(await dataApi.equipWeapon(target.dataset.weapon));
+      return;
+    }
+    if (action === 'appearance') {
+      renderRoom(await dataApi.setWeaponAppearance(target.dataset.weapon, target.dataset.appearance));
       return;
     }
     if (action === 'open-forge') {
@@ -932,6 +969,11 @@ function createHooks() {
     isServerMode: () => dataApi.isServer(),
     getWallet: () => dataApi.getCachedWallet(),
     get currentBattleId() { return state.currentBattleId; },
+    /** 黑白家电四态外观：战斗页据此选择持武/弹丸图（normal/v2/v3/v4）。 */
+    get battleAppearance() {
+      const eq = state.room?.equipped;
+      return (eq && eq.weaponId === 'appliance') ? (eq.appearance || 'normal') : 'normal';
+    },
     renderServerCards,
     returnToRoom,
     reopenSettlement,

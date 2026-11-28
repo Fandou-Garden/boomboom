@@ -50,7 +50,7 @@ self.onmessage = (event) => {
   if (msg.type === 'init') {
     try {
       // SOURCE: the same LE-header bitmask the engine loads; the full art set
-      // (50/401/4/121/131/411) is baked into crater-masks.js.
+      // (50/401/4/121/131/411/321/331) is baked into crater-masks.js.
       terrain = loadTerrainFromBytes(new Uint8Array(msg.map));
       applied = 0;
       self.postMessage({ type: 'ready', mapId: msg.mapId || null });

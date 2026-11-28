@@ -156,6 +156,15 @@ class DataApi {
     return result.room;
   }
 
+  async setWeaponAppearance(weaponInstanceId, appearance) {
+    if (!this.isServer()) return null;
+    const result = await this.request('/api/server/room/weapon/appearance', {
+      method: 'POST', body: { weaponInstanceId, appearance },
+    });
+    this.room = result.room;
+    return result.room;
+  }
+
   async startBattle() {
     if (!this.isServer()) return null;
     return this.request('/api/server/room/start', { method: 'POST', body: {} });

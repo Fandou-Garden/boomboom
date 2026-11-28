@@ -143,8 +143,8 @@ export const BALL_DEFS = {
   411: { id: '411', power: 0.5, radii: 65, crater: '411', amount: 3, actionType: 0 },
   361: { id: '361', power: 1.0, radii: 55, crater: '401', amount: 1, actionType: 1 },
   371: { id: '371', power: 0.5, radii: 65, crater: '401', amount: 3, actionType: 1 },
-  321: { id: '321', power: 1.0, radii: 55, crater: '50', amount: 1, actionType: 0 },
-  331: { id: '331', power: 1.5, radii: 65, crater: '401', amount: 1, actionType: 0 },
+  321: { id: '321', power: 1.0, radii: 55, crater: '321', amount: 1, actionType: 0 },
+  331: { id: '331', power: 1.5, radii: 65, crater: '331', amount: 1, actionType: 0 },
 };
 
 export function ballFor(id) {
@@ -226,9 +226,9 @@ export const WEAPON_DEFS = {
     weaponSprite: 'weapon-toilet',
   },
   appliance: {
-    id: 'appliance', label: '黑白家电', trait: '高角 · 四维均衡', source: 'Template 7014/7111 · Pic television · Ball 321',
+    id: 'appliance', label: '极·黑白家电', trait: '高角 · 四维均衡', source: 'Template 7014 · Pic television · Ball 321/331 · Crater 321/331',
     pic: 'television', ballId: '321', specialBallId: '331', projectile: 'appliance',
-    angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '50',
+    angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
     weaponSprite: 'weapon-appliance',
   },
 };

@@ -129,6 +129,11 @@ export function createApiRouter({ store, session }: Deps): Router {
     res.json({ ok: true, room: store.equipWeapon(req.body?.weaponInstanceId) });
   }));
 
+  router.post('/api/server/room/weapon/appearance', handler((req, res) => {
+    noStore(res);
+    res.json({ ok: true, room: store.setWeaponAppearance(req.body?.weaponInstanceId, req.body?.appearance) });
+  }));
+
   router.post('/api/server/room/start', handler((req, res) => {
     noStore(res);
     res.json({ ok: true, ...session.start() });

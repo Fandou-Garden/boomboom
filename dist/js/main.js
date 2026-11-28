@@ -2997,6 +2997,9 @@ async function boot() {
       121: { shape: 'assets/crater-121.png', brink: 'assets/craterbrink-121.png' },
       131: { shape: 'assets/crater-131.png', brink: 'assets/craterbrink-131.png' },
       411: { shape: 'assets/crater-411.png', brink: 'assets/craterbrink-411.png' },
+      // SOURCE: BallList.xml Crater 321/331 —— 黑白家电原版坑（bomb/321.bomb 116×88、bomb/331.bomb 132×100）。
+      321: { shape: 'assets/crater-321.png', brink: 'assets/craterbrink-321.png' },
+      331: { shape: 'assets/crater-331.png', brink: 'assets/craterbrink-331.png' },
     };
     const weaponIds = ['axe', 'bow', 'gun', 'goldgun', 'fire', 'cannon', 'wind', 'thunder', 'brick', 'fruit', 'scalpel', 'toilet', 'appliance'];
     const mapBackUrl = `assets/map-${currentMapId}-back.jpg`;
@@ -3043,6 +3046,8 @@ async function boot() {
     // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
     projectileImages['carry'] = carryImage;
     Object.assign(projectileImages, powImages);
+    // 黑白家电四态外观仅在房间缩略图上区分；战斗中四态统一使用默认持武图
+    // weapon-appliance.png 与弹丸图 projectile-appliance.png，弹道/伤害/爆炸/坑洞完全一致。
     terrain = loadedTerrain;
     renderer = new Renderer({
       canvas: els.canvas,

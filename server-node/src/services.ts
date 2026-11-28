@@ -121,7 +121,7 @@ export class GameStore {
     return all(this.db,
       `SELECT id, weapon_id, label, level, attack, attack_precise, base_attack,
               version, equipped, template_id, base_weapon_id, variant,
-              rule_version, template_level
+              rule_version, template_level, appearance
        FROM weapon_instances WHERE player_id = ? ORDER BY weapon_id`, config.playerId);
   }
 
@@ -133,7 +133,7 @@ export class GameStore {
   private equippedWeapon(): any {
     const row = one(this.db,
       `SELECT id, weapon_id, label, level, attack, attack_precise, base_attack,
-              version, template_id, base_weapon_id, variant, rule_version
+              version, template_id, base_weapon_id, variant, rule_version, appearance
        FROM weapon_instances WHERE player_id = ? AND equipped = 1`, config.playerId);
     if (!row) throw new ApiError(500, 'no-equipped-weapon', '没有已装备的武器');
     return row;
@@ -220,6 +220,7 @@ export class GameStore {
         baseWeaponId: w.base_weapon_id ?? null,
         ruleVersion: w.rule_version || config.forge.ruleSource,
         templateLevel: Number(w.template_level ?? 2),
+        appearance: w.appearance || 'normal',
         angleMin: WEAPON_DEFS[this.ballisticsId(w)]?.angleMin ?? null,
         angleMax: WEAPON_DEFS[this.ballisticsId(w)]?.angleMax ?? null,
       })),
@@ -230,6 +231,7 @@ export class GameStore {
         baseAttack: this.baseAttackOf(equipped),
         variant: equipped.variant || 'normal', templateId: equipped.template_id ?? null,
         baseWeaponId: equipped.base_weapon_id ?? null,
+        appearance: equipped.appearance || 'normal',
       },
       wallet: this.wallet(),
       bot: {
@@ -317,6 +319,7 @@ export class GameStore {
           baseWeaponId: w.base_weapon_id ?? null,
           ruleVersion: w.rule_version || config.forge.ruleSource,
           templateLevel: Number(w.template_level ?? 2),
+          appearance: w.appearance || 'normal',
           maxLevel: config.forge.maxLevel,
           cost: atMax ? {
             ...cost, coins: 0, stones: 0, successRate: 0,
@@ -361,6 +364,26 @@ export class GameStore {
     return this.room();
   }
 
+  /** 黑白家电四态外观：只改渲染外观，不动等级/攻击/弹道/坑洞。 */
+  setWeaponAppearance(idRaw: unknown, appearanceRaw: unknown): any {
+    const id = String(idRaw ?? '');
+    const appearance = String(appearanceRaw ?? 'normal');
+    if (!['normal', 'v2', 'v3', 'v4'].includes(appearance)) {
+      throw new ApiError(400, 'bad-appearance', `未知外观：${appearance}`);
+    }
+    const row = one(this.db,
+      'SELECT id, weapon_id FROM weapon_instances WHERE id = ? AND player_id = ?', id, config.playerId);
+    if (!row) throw new ApiError(404, 'weapon-not-owned', '武器不属于当前玩家');
+    if ((row as any).weapon_id !== 'appliance') {
+      throw new ApiError(400, 'not-appliance', '只有黑白家电支持多外观');
+    }
+    transaction(this.db, () => {
+      run(this.db, 'UPDATE weapon_instances SET appearance = ?, updated_at = ? WHERE id = ?', appearance, nowMs(), id);
+    });
+    this.emit('room', this.room());
+    return this.room();
+  }
+
   // ---------------------------------------------------------------- 战斗生命周期
 
   /** 开局：冻结本局武器属性，写入战斗记录。返回给 BattleSession 的初始化参数。 */
@@ -378,6 +401,7 @@ export class GameStore {
             weaponDamageScale: 1 + config.forge.attackMultiplierPerLevel * Number(existing.weapon_level),
             botAttack: Number(existing.bot_attack), seed: Number(existing.seed), resumed: true,
             weaponLabel: null, variant: existing.variant || 'normal',
+            appearance: existing.appearance || 'normal',
           };
         }
       }
@@ -392,11 +416,11 @@ export class GameStore {
         `INSERT INTO battles
          (id, player_id, room_id, map_id, weapon_id, weapon_level, weapon_attack,
           weapon_attack_precise, bot_attack, seed, status, started_at,
-          weapon_instance_id, variant)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+          weapon_instance_id, variant, appearance)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
         battleId, config.playerId, current.id, current.map_id, ballisticsId,
         Number(w.level), Number(w.attack), Number(w.attack_precise ?? w.attack),
-        botAttack, seed, t, w.id, w.variant || 'normal');
+        botAttack, seed, t, w.id, w.variant || 'normal', w.appearance || 'normal');
       run(this.db,
         `UPDATE rooms SET status = 'battle', active_battle_id = ?, updated_at = ? WHERE player_id = ?`,
         battleId, t, config.playerId);
@@ -406,6 +430,7 @@ export class GameStore {
         weaponDamageScale: this.attackForLevel(this.baseAttackOf(w), Number(w.level)) / this.baseAttackOf(w),
         botAttack, seed, resumed: false,
         weaponLabel: w.label, variant: w.variant || 'normal',
+        appearance: w.appearance || 'normal',
       };
     });
   }
