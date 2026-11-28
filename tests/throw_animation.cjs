@@ -25,9 +25,25 @@ const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Conte
 const SHOTS = path.join(__dirname, 'screenshots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
-const SHOWTHROWS = [28, 29, 30];
-const THROWS = [31, 32, 33, 34, 35];
-const STAND = [0, 8, 9, 10];
+// 帧号不写死：人物图集换过多次（原版 3×13 男性 → 训练场女性），
+// 每次都改测试常量太脆。运行时从页面里已加载的 renderer 模块读 ACTOR_FRAMES，
+// 保证断言跟当前图集同步。
+async function readFrames(page) {
+  return page.evaluate(async () => {
+    const res = performance.getEntriesByType('resource').map((e) => e.name);
+    const url = res.find((u) => /\/js\/renderer\.js(\?|$)/.test(u));
+    if (!url) return null;
+    const m = await import(url);
+    return {
+      stand: m.ACTOR_FRAMES.stand,
+      show: m.ACTOR_FRAMES.show,
+      showgun: m.ACTOR_FRAMES.showgun,
+      showthrows: m.ACTOR_FRAMES.showthrows,
+      throws: m.ACTOR_FRAMES.throws,
+      hit: m.ACTOR_FRAMES.hit,
+    };
+  });
+}
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -128,9 +144,16 @@ async function fireUp(page) {
     };
   });
 
-  await page.goto(`${URL}&fresh=${Date.now()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
-  await sleep(1500);
+  const boot = async () => {
+    await page.goto(`${URL}&fresh=${Date.now()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
+    await sleep(1500);
+  };
+
+  await boot();
+  const F = await readFrames(page);
+  check('读到当前图集帧表', !!F && F.stand.length > 0,
+    `stand=${F?.stand} showthrows=${F?.showthrows} throws=${F?.throws} showgun=${F?.showgun}`);
 
   // ---------------------------------------------------------------- 极·黑白家电
   const picked = await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('appliance'));
@@ -141,14 +164,15 @@ async function fireUp(page) {
   let s = await snapshot(page);
   check('待机不显示武器', s.poses[0].weaponVisible === false && s.poses[0].weapon.visible === false,
     `frame=${s.poses[0].frame} weaponVisible=${s.poses[0].weaponVisible}`);
-  check('待机使用 STAND 帧', STAND.includes(s.poses[0].frame), `frame=${s.poses[0].frame}`);
+  check('待机使用 STAND 帧', F.stand.includes(s.poses[0].frame), `frame=${s.poses[0].frame}`);
 
   // 2) 蓄力：SHOWTHROWS + 武器在身后/后上方
   await fireDown(page);
   await sleep(900);
   s = await snapshot(page);
   const chargePose = s.poses[0];
-  check('蓄力时人物播 SHOWTHROWS(28/29/30)', SHOWTHROWS.includes(chargePose.frame), `frame=${chargePose.frame}`);
+  check('蓄力时人物播 SHOWTHROWS 帧', F.showthrows.includes(chargePose.frame),
+    `frame=${chargePose.frame} showthrows=${F.showthrows.join('/')}`);
   check('蓄力时武器可见', chargePose.weaponVisible === true && chargePose.weapon.visible === true);
   check('蓄力时武器在人物身后（局部 x<0）', chargePose.weapon.x < 0, `x=${chargePose.weapon.x.toFixed(1)}`);
   check('蓄力时武器在后上方（局部 y<=-60）', chargePose.weapon.y <= -60, `y=${chargePose.weapon.y.toFixed(1)}`);
@@ -162,21 +186,26 @@ async function fireUp(page) {
     `count=${pxCharge?.count} centroid=${pxCharge?.centroid?.toFixed(1)} maxX=${pxCharge?.maxX?.toFixed(1)}`);
 
   // 3) 出手：THROWS 动作 + 武器从后肩甩出
+  //    出手动画只有 280ms（慢放后约 2.3s 墙钟），必须带等待地连续采样，
+  //    否则只能在第一帧取值，永远看不到脱手。
   await fireUp(page);
   const seen = { throwsFrames: new Set(), swing: 0, forward: false, released: false, shotAlive: false };
-  for (let i = 0; i < 14; i += 1) {
+  for (let i = 0; i < 45; i += 1) {
     const f = await snapshot(page);
     const p = f.poses[0];
-    if (THROWS.includes(p.frame)) seen.throwsFrames.add(p.frame);
+    if (F.throws.includes(p.frame)) seen.throwsFrames.add(p.frame);
     if (p.weapon.swing > seen.swing) seen.swing = p.weapon.swing;
     if (p.weapon.visible && p.weapon.x > 0) seen.forward = true;
     if (p.weapon.released) seen.released = true;
     if (f.shots > 0) seen.shotAlive = true;
     if (i === 0) await page.screenshot({ path: path.join(SHOTS, 'appliance-02-throw.png') });
+    if (seen.released && seen.shotAlive && seen.forward) break;
+    await sleep(55);
   }
-  check('出手时人物播 THROWS(31..35)', seen.throwsFrames.size >= 2, `frames=${[...seen.throwsFrames].join(',')}`);
+  check('出手时人物播 THROWS 帧', seen.throwsFrames.size >= 2,
+    `frames=${[...seen.throwsFrames].join(',')} throws=${F.throws.join('/')}`);
   check('出手时武器从后肩向前甩出', seen.forward === true, `maxSwing=${seen.swing.toFixed(2)}`);
-  check('松手后武器脱离人物', seen.released === true);
+  check('松手后武器脱离人物', seen.released === true, `maxSwing=${seen.swing.toFixed(2)}`);
   check('脱离后由炮弹实体接管', seen.shotAlive === true);
 
   await sleep(800);
@@ -188,13 +217,17 @@ async function fireUp(page) {
   check('非蓄力/出手阶段玩家不持握武器', playerWeaponWhileEnemy === false);
 
   // ---------------------------------------------------------------- 枪炮类对照
+  // 引擎规则：玩家开过炮后不允许再换武器（selectWeapon 直接返回 false），
+  // 所以对照场景要重开一局。
+  await boot();
   await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('gun'));
   await sleep(600);
   await fireDown(page);
   await sleep(900);
   s = await snapshot(page);
   const gunPose = s.poses[0];
-  check('枪炮类仍为举枪（SHOWGUN 19/20/21）', [19, 20, 21].includes(gunPose.frame), `frame=${gunPose.frame}`);
+  check('枪炮类仍为举枪（SHOWGUN 帧）', F.showgun.includes(gunPose.frame),
+    `frame=${gunPose.frame} showgun=${F.showgun.join('/')}`);
   check('枪炮类武器仍在人物身前', gunPose.holdStyle === 'gun' && gunPose.weapon.style === 'gun',
     `holdStyle=${gunPose.holdStyle}`);
   await page.screenshot({ path: path.join(SHOTS, 'appliance-03-gun-compare.png') });
