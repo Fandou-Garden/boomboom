@@ -1,17 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=33';
-import { loadImage, Terrain } from './terrain.js?v=33';
-import { RemoteMatch } from './net-client.js?v=33';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=33';
-import { Camera, projectPoint } from './camera.js?v=33';
-import { InputController } from './input.js?v=33';
-import { solvePerfect } from './ai.js?v=33';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=33';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=33';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=33';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=33';
-import { dataApi } from './data-api.js?v=33';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=34';
-import { WEAPON_ORDER } from './engine/constants.js?v=33';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=35';
+import { loadImage, Terrain } from './terrain.js?v=35';
+import { RemoteMatch } from './net-client.js?v=35';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=35';
+import { Camera, projectPoint } from './camera.js?v=35';
+import { InputController } from './input.js?v=35';
+import { solvePerfect } from './ai.js?v=35';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=35';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=35';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=35';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=35';
+import { dataApi } from './data-api.js?v=35';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=35';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=35';
+import { BALL_ASSETS } from './ball-assets.js?v=35';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -1359,7 +1360,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=33' : 'assets/ui/icon-gold.png?v=33';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=35' : 'assets/ui/icon-gold.png?v=35';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1411,15 +1412,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=33" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=35" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=33" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=33" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=35" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=35" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=33" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=35" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=33' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=35' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1548,7 +1549,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=33" alt=""><img src="assets/ui/num-1.png?v=33" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=35" alt=""><img src="assets/ui/num-1.png?v=35" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1559,8 +1560,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=33" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=33" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=35" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=35" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -1771,6 +1772,34 @@ function canUsePlayerUi() {
     && els.rotateNotice.hidden
     && els.weaponPicker.hidden
     && !game.charging;
+}
+
+/**
+ * 装载原版命中爆炸序列。
+ *
+ * SOURCE: SimpleBomb.as → BallManager.createBlastOutMovie(blastOutID)
+ * → bomb/bullet/bullet<BombPartical>.swf 的 blastOutMovie<BombPartical>。
+ * 每组 51 帧、原始 24fps，按 BallList 的 BombPartical 321/331/381/391 分组。
+ */
+async function loadExplosionSheets(target) {
+  target.images.explosions = target.images.explosions || {};
+  const entries = Object.entries(BALL_ASSETS.explosions || {});
+  for (const [id, meta] of entries) {
+    const frames = await Promise.all(Array.from({ length: meta.frames }, (_, i) => {
+      const name = `f${String(i + 1).padStart(3, '0')}.png`;
+      return loadImage(`${meta.dir}/${name}`).catch(() => null);
+    }));
+    const ready = frames.filter(Boolean);
+    if (!ready.length) continue;
+    const first = ready[0];
+    target.images.explosions[id] = {
+      frames: ready,
+      fps: meta.fps || 24,
+      width: first.naturalWidth || first.width,
+      height: first.naturalHeight || first.height,
+      scale: 0.85,
+    };
+  }
 }
 
 function buildWeaponPicker() {
@@ -2447,6 +2476,12 @@ function exposeTestApi() {
       });
     },
     recommendation: () => game?.recommendation() ?? null,
+    /** 测试钩子：当前正在播放的原版命中爆炸（blastOutMovie）实例。 */
+    booms: () => (game?.effects?.booms || []).map((b) => ({ art: b.art, age: b.age })),
+    /** 测试钩子：已装载的爆炸帧数（按 BombPartical 分组）。 */
+    explosionFrames: () => Object.fromEntries(
+      Object.entries(renderer?.images?.explosions || {}).map(([k, v]) => [k, v.frames?.length || 0]),
+    ),
     chargeForceAt: (seconds) => game?.forceForElapsed(seconds) ?? null,
     force: () => game?.force ?? null,
     charging: () => !!game?.charging,
@@ -2774,7 +2809,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=33`).then((res) => {
+    () => fetch(`${urls.collision}?v=35`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3006,8 +3041,10 @@ async function boot() {
     if (minimapTitle) minimapTitle.textContent = currentMap.name;
     // Progress is reported per resolved resource so the bar reflects real work
     // instead of a fake timer.
-    const LOAD_STEPS = 8;
+    const LOAD_STEPS = 10;
     let loadDone = 0;
+    let armImages = {};
+    let shootImages = {};
     const tick = (value) => {
       loadDone += 1;
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84, `正在装载战场资源 ${loadDone}/${LOAD_STEPS}`);
@@ -3023,7 +3060,31 @@ async function boot() {
         craterArtUrls,
       }).then(tick),
       Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/weapon-${id}.png`)])).then(Object.fromEntries).then(tick),
-      Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/projectile-${id}.png`)])).then(Object.fromEntries).then(tick),
+      // 飞行炮弹 = BallList 的 bullet<ID>（普通）与 bullet<SpecialID>（大招），
+      // 由 boom_img 的 blastout<ID>.swf 导出；绝不是武器图标。
+      Promise.all(weaponIds.map(async (id) => {
+        const def = WEAPON_DEFS[id];
+        const [normal, special] = await Promise.all([
+          loadImage(def.projectileArt),
+          loadImage(def.specialProjectileArt),
+        ]);
+        return [[id, normal], [`${id}::pow`, special]];
+      })).then((pairs) => Object.fromEntries(pairs.flat())).then(tick),
+      // 手持武器 = arm/<Pic>/1/<dir>/game.png 的 13×3 贴图集，与人物帧对齐。
+      Promise.all(weaponIds.map(async (id) => {
+        const def = WEAPON_DEFS[id];
+        const [hold0, hold1] = await Promise.all(def.hold.map((src) => loadImage(src)));
+        return [id, [hold0, hold1]];
+      })).then(Object.fromEntries).then((arms) => { armImages = arms; return arms; }).then(tick),
+      // 出手特效 = 同包的 shootMovie<ID>（原版开炮/脱手动作贴图）。
+      Promise.all(weaponIds.map(async (id) => {
+        const def = WEAPON_DEFS[id];
+        const [normal, special] = await Promise.all([
+          loadImage(BALL_ASSETS.balls[def.ballId].shootMovie.file),
+          loadImage(BALL_ASSETS.balls[def.specialBallId].shootMovie.file),
+        ]);
+        return [[id, normal], [`${id}::pow`, special]];
+      })).then((pairs) => Object.fromEntries(pairs.flat())).then((shoot) => { shootImages = shoot; return shoot; }).then(tick),
       // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
       loadImage('assets/projectile-carry.png').then(tick),
     ]);
@@ -3035,9 +3096,12 @@ async function boot() {
     renderer = new Renderer({
       canvas: els.canvas,
       terrain,
-      images: { back, playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages },
+      images: { back, playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages, arms: armImages, shoot: shootImages },
     });
     minimapBase = buildMinimapBase(back, terrain.sourceImage);
+    // 原版命中爆炸（blastOutMovie<BombPartical>，24fps × 51 帧）在后台装载，
+    // 不阻塞首屏；装载完成前仍由粒子/闪光提供反馈，不会出现空白帧。
+    void loadExplosionSheets(renderer);
     camera = new Camera();
     const lowPower = window.matchMedia?.('(pointer: coarse)').matches
       || Math.min(window.innerWidth, window.innerHeight) < 520;

@@ -17,7 +17,7 @@
  *    界面 / 素材 / 动画 / 音效来自原版，强化算法不是原版强化算法；
  *    1/2 号强化石槽、3 神恩符槽、4 幸运符槽在单机规则下置灰禁用。
  */
-import { dataApi } from './data-api.js?v=33';
+import { dataApi } from './data-api.js?v=35';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -49,18 +49,21 @@ function stoneTotal(wallet) {
   return (wallet?.items || []).reduce((sum, i) => sum + Number(i.quantity || 0), 0);
 }
 
-/** dist/assets/weapon-*.png 中确实存在的图标；翻牌奖励武器无对应图，只显示文字。 */
+/**
+ * 运行时仅有的八把武器（四个形态 × 两个家族），图标来自
+ * boom_img/inetpub/wwwroot/Resource/image/arm/<Pic>/1/icon.png（78×78）。
+ * 旧武器与翻牌奖励武器不会出现在这里。
+ */
 const ROOM_WEAPON_ICONS = new Set([
-  'brick', 'appliance',
+  'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
+  'sbrick-1', 'sbrick-2', 'sbrick-3', 'sbrick-4',
 ]);
 
-/** 黑白家电四态外观：normal 对应 television（默认）、v2/v3/v4 对应 television2/3/4。 */
-const APPEARANCE_FORMS = [
-  { key: 'normal', label: '普通', pic: 'television' },
-  { key: 'v2', label: '形态二', pic: 'television2' },
-  { key: 'v3', label: '形态三', pic: 'television3' },
-  { key: 'v4', label: '形态四', pic: 'television4' },
-];
+/** 形态标签：八项都是独立武器，不再是「同一把武器换外观」。 */
+const FORM_LABEL = {
+  'stelevision-1': '普通形态', 'stelevision-2': '形态Ⅱ', 'stelevision-3': '形态Ⅲ', 'stelevision-4': '形态Ⅳ',
+  'sbrick-1': '普通形态', 'sbrick-2': '形态Ⅱ', 'sbrick-3': '形态Ⅲ', 'sbrick-4': '形态Ⅳ',
+};
 
 /** 有原版 samll_map.png 的地图 id（Gunny/Resource/v1.1/image/map/{id}/samll_map.png）。 */
 const ROOM_MAP_SMALL = new Set(['1002', '1157', '1049', '10000']);
@@ -68,14 +71,11 @@ function mapThumbOf(id) {
   const key = String(id ?? '');
   return ROOM_MAP_SMALL.has(key) ? `assets/room/map-${key}-small.png` : '';
 }
-/** 房间武器格图标：黑白家电用原版 image/arm/television/00.png（78×78），其余用战斗武器图。 */
+/** 房间武器格图标：服务端下发的原版 icon.png 路径；没有该武器图就不显示。 */
 function weaponIconOf(w) {
   const id = String(w?.weaponId || '');
-  // 极武器实例 / 旧存档迁移来的实例都用 baseWeaponId 指向基础武器外观。
-  const base = String(w?.baseWeaponId || '');
-  const key = ROOM_WEAPON_ICONS.has(base) ? base : id;
-  if (key === 'appliance') return 'assets/room/arm-television.png';
-  return ROOM_WEAPON_ICONS.has(key) ? `assets/weapon-${key}.png` : '';
+  if (w?.icon) return w.icon;
+  return ROOM_WEAPON_ICONS.has(id) ? `assets/weapon-${id}.png` : '';
 }
 
 /** 顶部钱包 chip 始终显示服务端余额（刷新/重启后一致）。 */
@@ -270,22 +270,22 @@ function buildLayer() {
         <div class="ddt-forge-rule-top" id="ddtForgeRuleTop"></div>
         <div class="ddt-forge-body">
           <div class="ddt-strength-stage" id="ddtStrengthStage">
-            <img class="ddt-strength-bg" src="assets/forge/store-strength-bg.jpg?v=34" alt="原版强化台背景" draggable="false">
+            <img class="ddt-strength-bg" src="assets/forge/store-strength-bg.jpg?v=35" alt="原版强化台背景" draggable="false">
             <div class="ddt-strength-cells" id="ddtStrengthCells"></div>
             <div class="ddt-success-rate" id="ddtSuccessRate"></div>
             <button class="ddt-strength-btn" type="button" data-action="strengthen" id="ddtStrengthBtn"
                     aria-label="确认强化" title="确认强化（原版 store.StrengthBtn）">
-              <img src="assets/forge/btn-strength.png?v=34" alt="">
+              <img src="assets/forge/btn-strength.png?v=35" alt="">
             </button>
             <div class="ddt-forge-result-art" id="ddtForgeResultArt" hidden></div>
           </div>
           <aside class="ddt-forge-side">
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-equip.png?v=34" alt="">装备栏（点击放入 5 号槽）</h3>
+              <h3><img src="assets/forge/tab-equip.png?v=35" alt="">装备栏（点击放入 5 号槽）</h3>
               <div class="ddt-forge-weapons" id="ddtForgeWeapons"></div>
             </div>
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-prop.png?v=34" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
+              <h3><img src="assets/forge/tab-prop.png?v=35" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
               <div class="ddt-forge-bag" id="ddtForgeBag"></div>
             </div>
             <div class="ddt-forge-col ddt-forge-detail">
@@ -365,8 +365,8 @@ function renderRoom(room) {
   $('ddtPlayerName').textContent = room.playerName || '本地玩家';
 
   $('ddtWallet').innerHTML = `
-    <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=33" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
-    <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=33" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
+    <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=35" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
+    <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=35" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
 
   $('ddtEquipped').innerHTML = `
     <div class="ddt-label">当前武器</div>
@@ -403,33 +403,14 @@ function renderRoom(room) {
               data-action="weapon" data-weapon="${esc(w.id)}"
               title="${esc(w.label)} 强化 +${w.level}" aria-label="装备 ${esc(w.label)}">
         ${icon ? `<img src="${icon}?v=37" alt="">` : ''}
-        <span>${esc(w.label)}</span><small>+${w.level}</small></button>`;
+        <span>${esc(w.label)}</span>
+        <small>${esc(FORM_LABEL[w.weaponId] || '')} · 普通 ${esc(w.normalBallId ?? '')} / 大招 ${esc(w.specialBallId ?? '')}</small></button>`;
     }).join('')}</div>`;
 
-  // 黑白家电四态外观：装备该武器时显示四张可点击缩略图（普通 / 形态二 / 形态三 / 形态四），
-  // 点击即切换房间预览。外观写入独立的 appearance 字段，不影响等级 / 攻击 / 弹道 / 坑洞。
-  const applianceW = room.weapons.find((w) => w.weaponId === 'appliance');
+  // 四种形态已是四把独立武器（各自的 TemplateID / 普通弹 / 大招弹），
+  // 房间不再提供「切换外观」，直接点武器卡片即可。
   const appPanel = $('ddtAppearancePanel');
-  if (appPanel) {
-    const activeForm = applianceW?.appearance || 'normal';
-    if (applianceW && applianceW.equipped) {
-      appPanel.hidden = false;
-      appPanel.innerHTML = `
-        <div class="ddt-appearance-title">极·黑白家电外观</div>
-        <div class="ddt-appearance-row">
-          ${APPEARANCE_FORMS.map((f) => `
-            <button class="ddt-appearance ${activeForm === f.key ? 'is-active' : ''}" type="button"
-                    data-action="appearance" data-weapon="${esc(applianceW.id)}" data-appearance="${f.key}"
-                    title="${f.label}" aria-label="切换${f.label}外观">
-              <img src="assets/weapon-appliance/thumb-${f.key}.png?v=36" alt="${f.label}" draggable="false">
-              <span>${f.label}</span>
-            </button>`).join('')}
-        </div>`;
-    } else {
-      appPanel.hidden = true;
-      appPanel.innerHTML = '';
-    }
-  }
+  if (appPanel) { appPanel.hidden = true; appPanel.innerHTML = ''; }
 
   const continueBtn = state.layer.querySelector('[data-action="continue-cards"]');
   if (continueBtn) {
@@ -494,7 +475,7 @@ function renderSlots(forge) {
       inner = `<span class="ddt-slot-weapon">${esc(w?.label || '装备')}<small>+${w?.level ?? 0}</small></span>`;
     } else if (val) {
       const item = get(val);
-      if (item) inner = `<img src="${esc(item.icon)}?v=34" alt=""><span>${esc(item.name)}</span>`;
+      if (item) inner = `<img src="${esc(item.icon)}?v=35" alt=""><span>${esc(item.name)}</span>`;
     }
     const cls = ['ddt-slot', val ? 'is-filled' : '',
       state.activeSlot === s.index ? 'is-active' : '',
@@ -506,7 +487,7 @@ function renderSlots(forge) {
         data-accept="${s.kind}" ${s.enabled ? '' : 'disabled aria-disabled="true"'}
         style="--sx:${s.x}px;--sy:${s.y}px" title="${esc(title)}"
         aria-label="${esc(s.label)}${val ? '（已放入，点击移除）' : (s.enabled ? '（点击选中后可放入道具）' : '（已禁用）')}">
-        <img class="ddt-slot-frame" src="assets/forge/${s.frame}?v=34" alt="" draggable="false">
+        <img class="ddt-slot-frame" src="assets/forge/${s.frame}?v=35" alt="" draggable="false">
         <span class="ddt-slot-content">${inner}</span>
         <span class="ddt-slot-tag">${esc(s.enabled ? s.label : `${s.label}（禁用）`)}</span>
       </button>`;
@@ -524,7 +505,7 @@ function renderBag(forge) {
             data-action="forge-bag-item" data-item="${esc(i.itemKey)}" data-kind="${esc(i.kind)}"
             draggable="${ok ? 'true' : 'false'}" ${ok ? '' : 'disabled'}
             title="${esc(i.name)} · TemplateID ${i.templateId ?? '—'} · ${esc(i.kind)}${why ? ` · ${esc(why)}` : ''}">
-      <img src="${esc(i.icon)}?v=34" alt="" draggable="false"><b>${fmt(i.quantity)}</b>
+      <img src="${esc(i.icon)}?v=35" alt="" draggable="false"><b>${fmt(i.quantity)}</b>
       <small>${ok ? esc(i.name) : (i.kind === 'compose-stone' ? '合成石' : '无需使用')}</small>
     </button>`;
   }).join('');
@@ -533,7 +514,7 @@ function renderBag(forge) {
 function renderSuccessRate(forge, weapon) {
   const placed = state.forgeSlots[0] ? 1 : 0;
   $('ddtSuccessRate').innerHTML = `
-    <img src="assets/forge/rate-label.png?v=34" alt="">
+    <img src="assets/forge/rate-label.png?v=35" alt="">
     <div class="ddt-rate-body"><span>成功率</span><b>100%</b>
       <small>每次 1 颗真强化石 · 金币 ${fmt(weapon?.cost?.coins || 0)} · 已放入 ${placed}/1</small></div>`;
 }
@@ -633,10 +614,6 @@ async function onLayerClick(event) {
     }
     if (action === 'weapon') {
       renderRoom(await dataApi.equipWeapon(target.dataset.weapon));
-      return;
-    }
-    if (action === 'appearance') {
-      renderRoom(await dataApi.setWeaponAppearance(target.dataset.weapon, target.dataset.appearance));
       return;
     }
     if (action === 'open-forge') {
@@ -744,7 +721,7 @@ async function doStrengthen(button) {
     const art = $('ddtForgeResultArt');
     if (art) {
       art.hidden = false;
-      art.style.backgroundImage = 'url("assets/forge/result-success.png?v=34")';
+      art.style.backgroundImage = 'url("assets/forge/result-success.png?v=35")';
       window.clearTimeout(state.forgeResult);
       state.forgeResult = window.setTimeout(() => { art.hidden = true; }, 1600);
     }
@@ -843,11 +820,11 @@ function cardHtml(card) {
     <button class="result-card ${card.revealed ? 'is-flipped' : ''}" type="button"
             data-card="${card.index}" aria-label="第 ${card.index + 1} 张卡">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=33" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=35" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=33" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=33" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=35" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=35" alt="" draggable="false">
           <span class="ddt-card-prize"></span>
         </span>
       </span>
@@ -859,8 +836,8 @@ function fillPrize(cardEl, reward) {
   if (!slot || !reward) return;
   const isCoin = reward.kind === 'coin';
   slot.innerHTML = `
-    ${isCoin ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=33" alt="Gold" draggable="false">' : ''}
-    <img class="card-icon" src="${esc(reward.icon)}?v=33" alt="" draggable="false">
+    ${isCoin ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=35" alt="Gold" draggable="false">' : ''}
+    <img class="card-icon" src="${esc(reward.icon)}?v=35" alt="" draggable="false">
     <b>+${fmt(reward.amount)}</b><small>${esc(reward.label)}</small>`;
 }
 
@@ -1006,11 +983,10 @@ function createHooks() {
     isServerMode: () => dataApi.isServer(),
     getWallet: () => dataApi.getCachedWallet(),
     get currentBattleId() { return state.currentBattleId; },
-    /** 黑白家电四态外观：战斗页据此选择持武/弹丸图（normal/v2/v3/v4）。 */
-    get battleAppearance() {
-      const eq = state.room?.equipped;
-      return (eq && eq.weaponId === 'appliance') ? (eq.appearance || 'normal') : 'normal';
-    },
+    /** 兼容旧钩子：形态已是独立武器，战斗页直接读 equipped.weaponId。 */
+    get battleAppearance() { return 'normal'; },
+    /** 本局实际武器键（服务端冻结后的八项之一）。 */
+    get battleWeaponId() { return state.room?.equipped?.weaponId || 'sbrick-1'; },
     renderServerCards,
     returnToRoom,
     reopenSettlement,

@@ -5,9 +5,9 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=33';
-import { solveForceForAngle } from './ai.js?v=33';
-import { muzzlePoint } from './physics.js?v=33';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=35';
+import { solveForceForAngle } from './ai.js?v=35';
+import { muzzlePoint } from './physics.js?v=35';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const FIRE_ANIM_SECONDS = 0.28;
@@ -16,7 +16,7 @@ const SHOT_EXTRAPOLATE_MAX = 0.06;
 const ACTOR_SMOOTH_TAU = 22;
 
 function emptyEffects() {
-  return { particles: [], floats: [], muzzle: [], heal: [], shake: 0, flash: 0 };
+  return { particles: [], floats: [], muzzle: [], heal: [], booms: [], shake: 0, flash: 0 };
 }
 
 function signTo(fromX, toX) {
@@ -379,11 +379,17 @@ export class RemoteMatch {
     const muzzle = muzzlePoint(actor, data.angle, direction);
     this.effects.muzzle.push({
       x: muzzle.x, y: muzzle.y, angle: data.angle, direction, life: 0.2, maxLife: 0.2,
+      weapon: actor.weapon, pow: !!data.pow,
     });
     this.effects.shake = Math.max(this.effects.shake, 3);
   }
 
   _spawnImpact(data) {
+    // 爆炸动画按命中弹的 BombPartical 选择：Crater 与 BombPartical 在原版
+    // BallList 中同源（321/331/381/391），炮弹落地/命中才播放，飞出战场不播。
+    if (data && data.type !== 'out' && data.craterArt) {
+      this.effects.booms.push({ x: data.x, y: data.y, art: String(data.craterArt), age: 0 });
+    }
     const count = this.lowPower ? 12 : 26;
     for (let i = 0; i < count; i += 1) {
       const angle = Math.random() * Math.PI * 2;
@@ -520,6 +526,9 @@ export class RemoteMatch {
     e.muzzle = e.muzzle.filter((m) => m.life > 0);
     for (const h of e.heal) h.life -= dt;
     e.heal = e.heal.filter((h) => h.life > 0);
+    // 原版命中爆炸 blastOutMovie<BombPartical> 是 24fps × 51 帧 ≈ 2.1s。
+    for (const b of e.booms) b.age += dt;
+    e.booms = e.booms.filter((b) => b.age < 2.2);
     e.shake *= Math.exp(-5.5 * dt);
     e.flash = Math.max(0, e.flash - dt * 1.8);
   }

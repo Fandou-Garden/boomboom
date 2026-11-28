@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=33';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=33';
-import { projectPoint } from './camera.js?v=33';
-import { WEAPON_DEFS } from './engine/constants.js?v=33';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=35';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=35';
+import { projectPoint } from './camera.js?v=35';
+import { WEAPON_DEFS } from './engine/constants.js?v=35';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -184,6 +184,7 @@ export class Renderer {
     this._drawMuzzle(ctx, game);
     this._drawHeal(ctx, game);
     this._drawParticles(ctx, game.effects.particles);
+    this._drawBooms(ctx, game);
 
     ctx.restore();
 
@@ -647,7 +648,7 @@ export class Renderer {
     // （ActionType 0）在原版里就是这样挂在身后的：先画武器，再画人物，
     // 人物永远压住武器，武器不会盖住脸和身体。
     if (weaponVisible && holdStyle === 'throw') {
-      this._drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim);
+      this._drawHeldSheet(ctx, actor, frame, visualX, visualY, slope, direction, walkWave);
     }
 
     // Prone combat avatar from the original 3×13 GameCharacter sheet. The
@@ -670,29 +671,7 @@ export class Renderer {
     // SOURCE: GamePlayer adds weaponMovie after the body, so the held weapon is
     // in front. It is only visible for SHOWGUN/SHOT, never during STAND.
     if (weaponVisible && holdStyle === 'gun') {
-      const grip = weaponGripPoint(
-        { ...actor, x: visualX, y: visualY, slope: actor.falling ? 0 : actor.slope },
-        direction,
-        COMBAT,
-      );
-      ctx.save();
-      ctx.translate(grip.x, grip.y);
-      ctx.scale(direction, 1);
-      ctx.rotate(-(aim - COMBAT.weaponArtAngle) * Math.PI / 180);
-      ctx.imageSmoothingEnabled = false;
-      const ws = COMBAT.weaponDrawScale;
-      const weaponImage = this.images.weapons?.[actor.weapon]
-        || this.images.weapons?.['sbrick-1']
-        || this.images.weapon;
-      ctx.globalAlpha = 0.98;
-      ctx.drawImage(
-        weaponImage,
-        -COMBAT.weaponPivotX * ws,
-        -COMBAT.weaponPivotY * ws,
-        78 * ws,
-        78 * ws,
-      );
-      ctx.restore();
+      this._drawHeldSheet(ctx, actor, frame, visualX, visualY, slope, direction, walkWave);
     }
 
     if (actor.flash > 0 && this._glowSprite) {
@@ -728,36 +707,35 @@ export class Renderer {
   // 出手时（ShootBombAction 的 THROWS 动作）武器从后肩甩到脱手位置；原版在
   // THROWS 播完后才生成 SimpleBomb，所以这里让武器在出手动画后段脱离人物，
   // 剩下的交给已有的炮弹实体，武器不会长期挂在人物身上。
-  _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {
-    const weaponImage = this.images.weapons?.[actor.weapon]
-      || this.images.weapons?.['sbrick-1']
-      || this.images.weapon;
-    if (!weaponImage) return;
-
-    const pose = this._weaponPose(game, actor);
-    if (!pose.visible || pose.released) return;
-
-    const eased = pose.swing * pose.swing * (3 - 2 * pose.swing);
-    // 蓄力时武器后仰（准备投掷），脱手时转到发射方向。
-    const carryAngle = COMBAT.weaponCarryAngle;
-    const releaseAngle = -(aim - COMBAT.weaponArtAngle) * Math.PI / 180;
-    const rot = carryAngle + (releaseAngle - carryAngle) * eased;
-
-    const ws = COMBAT.weaponDrawScale;
-    const half = 39 * ws;
+  // SOURCE: arm/<Pic>/1/<dir>/game.png —— 原版把「角色 + 手持武器」导出成
+  // 与人物图集完全同构的 13×3 × 114×95 贴图集，武器帧与人物帧一一对齐。
+  // 因此这里不再自己算武器锚点/旋转，而是用与身体完全相同的变换绘制同一
+  // 帧索引：注册点天然正确，1/0 与 1/1 两套朝向也都按原版选择。
+  _drawHeldSheet(ctx, actor, frame, visualX, visualY, slope, direction, walkWave = 0) {
+    const arms = this.images.arms?.[actor.weapon];
+    if (!arms) return false;
+    // 原版 arm/<Pic>/1/0/game.png 对这两个家族是空壳（1/1 才有持武器像素），
+    // 所以不能按朝向各取一张：优先用有内容的那张，另一朝向靠 scale(direction)
+    // 镜像，保证武器与人物始终同向、同帧对齐。
+    const sheet = arms[1] || arms[0];
+    if (!sheet) return false;
+    const sx = (frame % 13) * COMBAT.characterFrameWidth;
+    const sy = Math.floor(frame / 13) * COMBAT.characterFrameHeight;
     ctx.save();
     ctx.translate(visualX, visualY);
-    ctx.rotate(slope);
+    ctx.rotate(slope + walkWave * 0.012);
     ctx.scale(direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
-    ctx.translate(pose.x, pose.y);
-    ctx.rotate(rot);
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 0.98;
-    // 武器贴图以中心对齐锚点：原版的武器影片锚点在人物后肩外侧，
-    // 用中心对齐才不会把武器压在人物的头脸上。
-    ctx.drawImage(weaponImage, -half, -half, 78 * ws, 78 * ws);
+    ctx.drawImage(
+      sheet,
+      sx, sy, COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
+      -COMBAT.characterFrameWidth / 2, -COMBAT.characterAnchorY,
+      COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
+    );
     ctx.restore();
+    return true;
   }
 
   _drawActorLabels(ctx, game, view) {
@@ -906,20 +884,18 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // 保留的两把武器（司马砸缸 / 极·黑白家电）的大招沿用各自普通弹体，
-    // 但必杀弹仍是原版 Special 弹（弹道、爆炸与坑洞形状不同）；
-    // carry 弹是纸飞机。
-    const POW_PROJECTILES = {};
-    const ammoKey = shot.carry ? 'carry'
-      : (shot.pow && POW_PROJECTILES[shot.weapon]) ? POW_PROJECTILES[shot.weapon]
-      : shot.weapon;
-    const image = this.images.projectiles?.[ammoKey] || this.images.projectiles?.[shot.weapon] || this.images.shell;
-    // Draw shells at a uniform fraction of their ORIGINAL art instead of
-    // stretching every weapon to a fixed ~70 px. The old rule blew small
-    // shells (e.g. 27 px cannon / 轰天) up to 64–78 px and looked oversized.
+    // 大招用各自的 Special 弹体（BallList Special → bullet<ID>），
+    // 与普通弹是两份不同资源，不能共用一张图。
+    const ammoKey = shot.carry ? 'carry' : (shot.pow ? `${shot.weapon}::pow` : shot.weapon);
+    const image = this.images.projectiles?.[ammoKey]
+      || this.images.projectiles?.[shot.weapon]
+      || this.images.shell;
+    // 原版按 bullet<ID> 的原始像素尺寸绘制：形态Ⅱ/Ⅲ/Ⅳ 的弹体本来就比
+    // 普通形态大（例如 324 是 94×56、321 是 44×49），不统一拉伸。
     const natW = image.naturalWidth || image.width || 32;
     const natH = image.naturalHeight || image.height || 32;
-    const AMMO_SCALE = 0.82, AMMO_MAX = 52, AMMO_MIN = 24;
+    const AMMO_SCALE = 1;
+    const AMMO_MAX = 120, AMMO_MIN = 20;
     let drawW = natW * AMMO_SCALE;
     let drawH = natH * AMMO_SCALE;
     const longest = Math.max(drawW, drawH);
@@ -936,9 +912,52 @@ export class Renderer {
     ctx.restore();
   }
 
+  // SOURCE: SimpleBomb.as → BallManager.createBlastOutMovie(info.Template.blastOutID)
+  // → bomb/bullet/bullet<BombPartical>.swf 的 blastOutMovie<BombPartical>。
+  // 命中爆炸是 51 帧原版动画（24fps），不是程序化粒子圆圈。
+  _drawBooms(ctx, game) {
+    const booms = game.effects?.booms;
+    if (!booms || !booms.length) return;
+    for (const b of booms) {
+      const sheet = this.images.explosions?.[b.art];
+      if (!sheet || !sheet.frames?.length) continue;
+      const fps = sheet.fps || 24;
+      const idx = Math.min(sheet.frames.length - 1, Math.floor(b.age * fps));
+      const img = sheet.frames[Math.max(0, idx)];
+      if (!img) continue;
+      const scale = sheet.scale ?? 0.9;
+      const w = (sheet.width || img.width) * scale;
+      const h = (sheet.height || img.height) * scale;
+      ctx.save();
+      // 最后一帧淡出，避免 51 帧播放完突然消失。
+      const left = sheet.frames.length - idx;
+      ctx.globalAlpha = left <= 3 ? Math.max(0, left / 3) : 1;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(img, b.x - w / 2, b.y - h / 2, w, h);
+      ctx.restore();
+    }
+  }
+
   _drawMuzzle(ctx, game) {
     for (const m of game.effects.muzzle) {
       const alpha = m.life / m.maxLife;
+      // SOURCE: PrepareShootAction → BallManager.createShootMovieMovie(currentBomb)
+      // → blastout<ID>.swf 的 shootMovie<ID>。原版出手特效，大招用 Special 弹的那份。
+      const key = m.pow ? `${m.weapon}::pow` : m.weapon;
+      const shoot = this.images.shoot?.[key] || this.images.shoot?.[m.weapon];
+      if (shoot) {
+        const w = shoot.naturalWidth || shoot.width;
+        const h = shoot.naturalHeight || shoot.height;
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.scale(m.direction, 1);
+        ctx.rotate(-m.angle * Math.PI / 180);
+        ctx.globalAlpha = Math.min(1, alpha * 1.7);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(shoot, -w * 0.12, -h / 2, w, h);
+        ctx.restore();
+        continue;
+      }
       ctx.save();
       ctx.translate(m.x, m.y);
       ctx.scale(m.direction, 1);
