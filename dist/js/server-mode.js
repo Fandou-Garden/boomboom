@@ -17,7 +17,7 @@
  *    界面 / 素材 / 动画 / 音效来自原版，强化算法不是原版强化算法；
  *    1/2 号强化石槽、3 神恩符槽、4 幸运符槽在单机规则下置灰禁用。
  */
-import { dataApi } from './data-api.js?v=42';
+import { dataApi } from './data-api.js?v=43';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -105,7 +105,7 @@ function buildLayer() {
       <div class="room-shell"></div>
       <!-- 左上角客户端版本号：房间层盖住了战斗界面的 #buildVersion，这里单独
            复刻一份，与站点版同一版本号，进房/战斗中始终可见。 -->
-      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v3.0.3</span>
+      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v3.0.4</span>
 
       <!-- 左侧 2×2 玩家位（room.xml: asset.room.roomBg 408×425；
            MatchRoomView.initTileList SimpleTileList(2) + 4×RoomPlayerItem） -->
@@ -273,22 +273,22 @@ function buildLayer() {
         <div class="ddt-forge-rule-top" id="ddtForgeRuleTop"></div>
         <div class="ddt-forge-body">
           <div class="ddt-strength-stage" id="ddtStrengthStage">
-            <img class="ddt-strength-bg" src="assets/forge/store-strength-bg.jpg?v=42" alt="原版强化台背景" draggable="false">
+            <img class="ddt-strength-bg" src="assets/forge/store-strength-bg.jpg?v=43" alt="原版强化台背景" draggable="false">
             <div class="ddt-strength-cells" id="ddtStrengthCells"></div>
             <div class="ddt-success-rate" id="ddtSuccessRate"></div>
             <button class="ddt-strength-btn" type="button" data-action="strengthen" id="ddtStrengthBtn"
                     aria-label="确认强化" title="确认强化（原版 store.StrengthBtn）">
-              <img src="assets/forge/btn-strength.png?v=42" alt="">
+              <img src="assets/forge/btn-strength.png?v=43" alt="">
             </button>
             <div class="ddt-forge-result-art" id="ddtForgeResultArt" hidden></div>
           </div>
           <aside class="ddt-forge-side">
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-equip.png?v=42" alt="">装备栏（点击放入 5 号槽）</h3>
+              <h3><img src="assets/forge/tab-equip.png?v=43" alt="">装备栏（点击放入 5 号槽）</h3>
               <div class="ddt-forge-weapons" id="ddtForgeWeapons"></div>
             </div>
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-prop.png?v=42" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
+              <h3><img src="assets/forge/tab-prop.png?v=43" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
               <div class="ddt-forge-bag" id="ddtForgeBag"></div>
             </div>
             <div class="ddt-forge-col ddt-forge-detail">
@@ -368,8 +368,8 @@ function renderRoom(room) {
   $('ddtPlayerName').textContent = room.playerName || '本地玩家';
 
   $('ddtWallet').innerHTML = `
-    <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=42" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
-    <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=42" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
+    <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=43" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
+    <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=43" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
 
   $('ddtEquipped').innerHTML = `
     <div class="ddt-label">当前武器</div>
@@ -478,7 +478,7 @@ function renderSlots(forge) {
       inner = `<span class="ddt-slot-weapon">${esc(w?.label || '装备')}<small>+${w?.level ?? 0}</small></span>`;
     } else if (val) {
       const item = get(val);
-      if (item) inner = `<img src="${esc(item.icon)}?v=42" alt=""><span>${esc(item.name)}</span>`;
+      if (item) inner = `<img src="${esc(item.icon)}?v=43" alt=""><span>${esc(item.name)}</span>`;
     }
     const cls = ['ddt-slot', val ? 'is-filled' : '',
       state.activeSlot === s.index ? 'is-active' : '',
@@ -490,7 +490,7 @@ function renderSlots(forge) {
         data-accept="${s.kind}" ${s.enabled ? '' : 'disabled aria-disabled="true"'}
         style="--sx:${s.x}px;--sy:${s.y}px" title="${esc(title)}"
         aria-label="${esc(s.label)}${val ? '（已放入，点击移除）' : (s.enabled ? '（点击选中后可放入道具）' : '（已禁用）')}">
-        <img class="ddt-slot-frame" src="assets/forge/${s.frame}?v=42" alt="" draggable="false">
+        <img class="ddt-slot-frame" src="assets/forge/${s.frame}?v=43" alt="" draggable="false">
         <span class="ddt-slot-content">${inner}</span>
         <span class="ddt-slot-tag">${esc(s.enabled ? s.label : `${s.label}（禁用）`)}</span>
       </button>`;
@@ -508,7 +508,7 @@ function renderBag(forge) {
             data-action="forge-bag-item" data-item="${esc(i.itemKey)}" data-kind="${esc(i.kind)}"
             draggable="${ok ? 'true' : 'false'}" ${ok ? '' : 'disabled'}
             title="${esc(i.name)} · TemplateID ${i.templateId ?? '—'} · ${esc(i.kind)}${why ? ` · ${esc(why)}` : ''}">
-      <img src="${esc(i.icon)}?v=42" alt="" draggable="false"><b>${fmt(i.quantity)}</b>
+      <img src="${esc(i.icon)}?v=43" alt="" draggable="false"><b>${fmt(i.quantity)}</b>
       <small>${ok ? esc(i.name) : (i.kind === 'compose-stone' ? '合成石' : '无需使用')}</small>
     </button>`;
   }).join('');
@@ -517,7 +517,7 @@ function renderBag(forge) {
 function renderSuccessRate(forge, weapon) {
   const placed = state.forgeSlots[0] ? 1 : 0;
   $('ddtSuccessRate').innerHTML = `
-    <img src="assets/forge/rate-label.png?v=42" alt="">
+    <img src="assets/forge/rate-label.png?v=43" alt="">
     <div class="ddt-rate-body"><span>成功率</span><b>100%</b>
       <small>每次 1 颗真强化石 · 金币 ${fmt(weapon?.cost?.coins || 0)} · 已放入 ${placed}/1</small></div>`;
 }
@@ -724,7 +724,7 @@ async function doStrengthen(button) {
     const art = $('ddtForgeResultArt');
     if (art) {
       art.hidden = false;
-      art.style.backgroundImage = 'url("assets/forge/result-success.png?v=42")';
+      art.style.backgroundImage = 'url("assets/forge/result-success.png?v=43")';
       window.clearTimeout(state.forgeResult);
       state.forgeResult = window.setTimeout(() => { art.hidden = true; }, 1600);
     }
@@ -823,11 +823,11 @@ function cardHtml(card) {
     <button class="result-card ${card.revealed ? 'is-flipped' : ''}" type="button"
             data-card="${card.index}" aria-label="第 ${card.index + 1} 张卡">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=42" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=43" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=42" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=42" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=43" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=43" alt="" draggable="false">
           <span class="ddt-card-prize"></span>
         </span>
       </span>
@@ -839,8 +839,8 @@ function fillPrize(cardEl, reward) {
   if (!slot || !reward) return;
   const isCoin = reward.kind === 'coin';
   slot.innerHTML = `
-    ${isCoin ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=42" alt="Gold" draggable="false">' : ''}
-    <img class="card-icon" src="${esc(reward.icon)}?v=42" alt="" draggable="false">
+    ${isCoin ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=43" alt="Gold" draggable="false">' : ''}
+    <img class="card-icon" src="${esc(reward.icon)}?v=43" alt="" draggable="false">
     <b>+${fmt(reward.amount)}</b><small>${esc(reward.label)}</small>`;
 }
 

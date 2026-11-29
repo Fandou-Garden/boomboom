@@ -14,15 +14,29 @@ import {
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=42';
-import { nextWind } from './physics.js?v=42';
-import { GoRand } from './rng.js?v=42';
-import { chooseShotForWeapon, triangularNoise } from './ai.js?v=42';
+} from './constants.js?v=43';
+import { nextWind } from './physics.js?v=43';
+import { GoRand } from './rng.js?v=43';
+import { chooseShotForWeapon, triangularNoise } from './ai.js?v=43';
 import {
   beginTurnLocked, finishResolveLocked, fireLocked, healLocked, updateFlightLocked,
-} from './actions.js?v=42';
-import { buildSnapshot } from './snapshot.js?v=42';
-import { aiPlanJson } from './json.js?v=42';
+} from './actions.js?v=43';
+import { buildSnapshot } from './snapshot.js?v=43';
+import { aiPlanJson } from './json.js?v=43';
+
+// 朝向的唯一权威：每个角色永远「面向对手」。
+// 原版 GameLiving 的 direction 由左右键显式转身（__turnLeft/__turnRight），
+// 但本作的左右键只用于移动，没有独立转身键，弹道方向也由双方 x 决定
+// （fireLocked / muzzlePoint / _drawAimGuide）。所以 facing 必须由对手位置
+// 派生并在每帧同步；走路、蓄力、瞄准、出手、飞行、结算期间都不能残留
+// 上一次移动的方向，否则人物会背对敌人、并在开火瞬间突然镜像。
+function facingToward(actor, opponent) {
+  const dx = opponent.x - actor.x;
+  // 两人受最小间距约束，正常不会重合；x 恰好相等时保留上次朝向，
+  // 避免浮点抖动造成逐帧左右翻转。
+  if (Math.abs(dx) < 1) return Math.sign(actor.facing) || 1;
+  return dx > 0 ? 1 : -1;
+}
 
 function makeActor(overrides) {
   return {
@@ -149,6 +163,8 @@ export class Match {
     ];
     this.actors[0].slope = this.terrain.slopeAt(this.actors[0].x, this.actors[0].y, 22);
     this.actors[1].slope = this.terrain.slopeAt(this.actors[1].x, this.actors[1].y, 22);
+    // 开局立即按 spawn 位置定朝向，不等第一帧 update。
+    this.syncFacingLocked();
 
     // SOURCE BaseGame leaves map wind and m_nextWind at 0.
     this.wind = 0;
@@ -526,6 +542,17 @@ export class Match {
         a.slope = this.terrain.slopeAt(a.x, a.y, 22);
       }
     }
+    // 每帧兜底：任何改变 x 的路径（走路、击退、debug 换位、换回合）都
+    // 立刻反映到朝向上，渲染层不需要也不允许自己按对手位置重算。
+    this.syncFacingLocked();
+  }
+
+  /** 唯一的 facing 写入口（开火/换回合的显式赋值只是同一结果的即时保障）。 */
+  syncFacingLocked() {
+    const [player, enemy] = this.actors;
+    if (!player || !enemy) return;
+    player.facing = facingToward(player, enemy);
+    enemy.facing = facingToward(enemy, player);
   }
 
   anyFallingLocked() {
@@ -569,7 +596,6 @@ export class Match {
     const nextX = clamp(a.x + direction * MOVE_STEP_X, 70, WORLD_WIDTH - 70);
     if (Math.abs(nextX - other.x) < ACTOR_WIDTH * 0.72) {
       a.walkDirection = 0;
-      a.facing = direction;
       return false;
     }
     const probeX = Math.trunc(nextX) + (15 + 2) * direction;
@@ -589,7 +615,6 @@ export class Match {
       a.grounded = true;
       a.slope = this.terrain.slopeAt(a.x, a.y, 22);
       a.walkDirection = direction;
-      a.facing = direction;
       a.walkTime += MOVE_STEP_X * 0.09;
       return true;
     }
@@ -601,7 +626,6 @@ export class Match {
     if (this.terrain.isSolid(Math.trunc(nextX) - 1, Math.trunc(a.y)) ||
         this.terrain.isSolid(Math.trunc(nextX) + 1, Math.trunc(a.y))) {
       a.walkDirection = 0;
-      a.facing = direction;
       return false;
     }
     // Walking off a ledge is allowed; gravity takes over next tick.
@@ -609,7 +633,6 @@ export class Match {
     const g = this.terrain.findGroundY(Math.trunc(nextX), Math.trunc(a.y) - MOVE_STEP_Y, this.terrain.height - 1);
     if (g.ok) {
       a.x = nextX;
-      a.facing = direction;
       a.walkTime += MOVE_STEP_X * 0.09;
       this.startFallingLocked(a);
       return true;
@@ -696,8 +719,7 @@ export class Match {
   endEnemyMoveLocked() {
     const e = this.actors[1];
     e.walkDirection = 0;
-    e.facing = -1;
-    if (e.x < this.actors[0].x) e.facing = 1;
+    // facing 由 syncFacingLocked() 每帧按对手位置派生，不在这里写死。
     e.slope = this.terrain.slopeAt(e.x, e.y, 22);
     this.aiMoveTarget = 0;
     if (this.aiSolver) {

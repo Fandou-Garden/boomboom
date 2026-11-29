@@ -15,9 +15,9 @@
  * mask. The match RNG never runs here: the main thread applies the aim error
  * itself, so the deterministic wind/AI random stream is unchanged.
  */
-import { loadTerrainFromBytes } from './engine/terrain.js?v=42';
-import { solveShotForWeapon } from './engine/ai.js?v=42';
-import { solveForceForAngle } from './ai.js?v=42';
+import { loadTerrainFromBytes } from './engine/terrain.js?v=43';
+import { solveShotForWeapon } from './engine/ai.js?v=43';
+import { solveForceForAngle } from './ai.js?v=43';
 
 let terrain = null;
 let applied = 0;

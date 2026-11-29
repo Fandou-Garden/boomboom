@@ -5,9 +5,9 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=42';
-import { solveForceForAngle } from './ai.js?v=42';
-import { muzzlePoint } from './physics.js?v=42';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=43';
+import { solveForceForAngle } from './ai.js?v=43';
+import { muzzlePoint } from './physics.js?v=43';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const FIRE_ANIM_SECONDS = 0.28;
@@ -375,7 +375,8 @@ export class RemoteMatch {
   _spawnMuzzle(data) {
     const actor = this.actors[data.actor];
     if (!actor) return;
-    const direction = signTo(actor.x, this.actors[1 - data.actor]?.x ?? actor.x);
+    // 枪口方向与人物朝向同源（服务端快照的 facing 已每帧面向对手）。
+    const direction = Math.sign(actor.facing) || signTo(actor.x, this.actors[1 - data.actor]?.x ?? actor.x);
     const muzzle = muzzlePoint(actor, data.angle, direction);
     this.effects.muzzle.push({
       x: muzzle.x, y: muzzle.y, angle: data.angle, direction, life: 0.2, maxLife: 0.2,
@@ -765,6 +766,13 @@ export class RemoteMatch {
       actor.vy = 0;
       actor.falling = false;
       actor.grounded = true;
+    }
+    // 换位后立刻让双方面向对手，不等下一帧快照；否则这一帧人物会与
+    // 瞄准线、炮口方向相反。服务端的 syncFacingLocked() 随后给出权威值。
+    const [p, e] = this.actors;
+    if (p && e) {
+      p.facing = e.x < p.x ? -1 : 1;
+      e.facing = p.x < e.x ? -1 : 1;
     }
     this._post({ type: 'debug_set_position', dir: actorIndex, x: safeX });
   }

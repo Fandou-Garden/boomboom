@@ -14,10 +14,10 @@ import {
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
   WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=42';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=42';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=42';
-import { makeImpact } from './json.js?v=42';
+} from './constants.js?v=43';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=43';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=43';
+import { makeImpact } from './json.js?v=43';
 
 export function fireLocked(m, index, angle, force) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
@@ -27,6 +27,8 @@ export function fireLocked(m, index, angle, force) {
   if (index === 0 && m.phase !== 'player') return false;
   if (index === 1 && m.phase !== 'enemy_aim' && m.phase !== 'enemy_move') return false;
 
+  // 弹道方向与 facing 同源：都取「面向对手」。facing 另由
+  // Match.syncFacingLocked() 每帧兜底，这里只是开火瞬间的即时保障。
   let direction = 1;
   if (target.x < a.x) direction = -1;
   a.facing = direction;
@@ -388,12 +390,8 @@ export function beginTurnLocked(m, index, rollWind) {
     m.refreshSupportLocked(a);
     if (a.alive && !a.falling) a.slope = m.terrain.slopeAt(a.x, a.y, 22);
   }
-  m.actors[0].facing = 1;
-  m.actors[1].facing = -1;
-  if (m.actors[1].x < m.actors[0].x) {
-    m.actors[0].facing = -1;
-    m.actors[1].facing = 1;
-  }
+  // 换回合时立刻按双方当前位置重算朝向，与 Match.syncFacingLocked() 同源。
+  m.syncFacingLocked?.();
   if (rollWind && !m.fixedWind) {
     const next = m.nextWind();
     m.wind = next.wind;

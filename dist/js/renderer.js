@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=42';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=42';
-import { projectPoint } from './camera.js?v=42';
-import { WEAPON_DEFS } from './engine/constants.js?v=42';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=43';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=43';
+import { projectPoint } from './camera.js?v=43';
+import { WEAPON_DEFS } from './engine/constants.js?v=43';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -606,11 +606,10 @@ export class Renderer {
       return;
     }
     const opponent = game.actors[1 - actor.index];
-    // 朝向一律用引擎权威的 actor.facing（±1），不再按对手位置逐帧重算。
-    // 之前站定 / 蓄力时用 sign(opponent.x - actor.x) 重算：只要敌我 x 接近、
-    // 对手被击退或浮点抖动让符号翻转，人物就会瞬间左右镜像，配合准备帧
-    // 切换看起来像「扔武器前乱动」。facing 只在移动、开火、换回合时由引擎
-    // 显式设置，站定 / 蓄力 / 出手期间保持稳定。
+    // 朝向只认引擎权威的 actor.facing（±1 = 面向对手）。facing 由
+    // Match.syncFacingLocked() 每帧从双方位置派生：走路、蓄力、出手、飞行、
+    // 结算都不会残留上一次移动的方向，也不会在开火瞬间突然镜像。
+    // 这里不再按对手位置逐帧重算，避免 x 接近或浮点抖动造成左右抖动。
     const direction = Math.sign(actor.facing) || Math.sign(opponent.x - actor.x) || 1;
     const theme = actor.index === 0 ? COLORS.player : COLORS.enemy;
     const aim = actor.index === 0 ? game.angle : (actor.aimAngle || game.enemyAimAngle || 45);
@@ -664,6 +663,11 @@ export class Renderer {
     ctx.save();
     ctx.translate(visualX, visualY);
     ctx.rotate(slope + walkWave * 0.012);
+    // 本作的人物图集来自训练场 female.png，默认就是朝右，所以
+    // scaleX = facing。原版 GameLiving.__dirChanged() 的 scaleX = -direction
+    // 对应的是另一套默认朝左的战斗套装图集；换了资源不能照抄那个负号。
+    // 人物与 _drawHeldSheet 的持武图集必须用同一个符号，否则武器会挂在
+    // 与身体相反的一侧。
     ctx.scale(direction, 1);
     ctx.scale(scale, scale);
     ctx.imageSmoothingEnabled = false;
@@ -732,6 +736,7 @@ export class Renderer {
     ctx.save();
     ctx.translate(visualX, visualY);
     ctx.rotate(slope + walkWave * 0.012);
+    // 与身体完全相同的水平翻转（GamePlayer: weaponMovie.scaleX = body.scaleX）。
     ctx.scale(direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
     ctx.imageSmoothingEnabled = false;
@@ -810,7 +815,8 @@ export class Renderer {
       x: actor.renderX ?? actor.x,
       y: actor.renderY ?? actor.y,
     };
-    const direction = Math.sign(game.enemy.x - actor.x) || 1;
+    // 与人物共用同一个 facing：瞄准线、炮口与弹道方向永远一致。
+    const direction = Math.sign(actor.facing) || Math.sign(game.enemy.x - actor.x) || 1;
     const angle = game.angle * Math.PI / 180;
     const muzzle = muzzlePoint(visualActor, game.angle, direction);
     const screenLength = game.charging ? 58 : 44;
