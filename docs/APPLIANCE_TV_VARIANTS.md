@@ -83,3 +83,61 @@
 - **做**：坑洞沿用原版 `321.bomb` / `331.bomb` 解码出的 `crater-321.png` / `crater-331.png` 与掩码；四态共用同一套弹道、伤害、爆炸、挖坑规则。
 - **不做**：四套 `show.png` 裁切、2× 清晰化战斗图集、四态持武/弹丸/爆炸差异、`game.png` 帧拆分与锚点接入、任何生成式重绘。
 - **不做**：不修改 Go 服务、不改物理与数值、不新增强化或武器等级系统。
+
+## 9. 战斗美术四态盘点（2026-11-30 实测核对）
+
+按 `TemplateAlllist.xml → bombconfig.xml → BallList.xml → SWF 内部符号` 链路核对。
+XML 为 zlib 压缩，解压后读取。所有路径均为本地 `boom_img/inetpub/wwwroot/Request`
+与 `Resource/image`，已导出到 `dist/assets/`。
+
+### 9.1 映射链（四态）
+
+| 形态 | TemplateID | Pic | 普攻 / 大招 Ball | 飞行粒子 | 爆炸 BombPartical | 坑 Crater |
+|---|---|---|---|---|---|---|
+| Ⅰ | 7014 / 7023 | `Stelevision` | 321 / 331 | 28 / 29 | 321 / 331 | 321 / 331 |
+| Ⅱ | 70141 / 70231 | `Stelevision2` | 322 / 332 | 48 / 49 | 321 / 331 | 321 / 331 |
+| Ⅲ | 70142 / 70232 | `Stelevision3` | 323 / 333 | 72 / 74 | 321 / 331 | 321 / 331 |
+| Ⅳ | 70143 / 70233 | `Stelevision4` | 324 / 334 | 73 / 75 | 321 / 331 | 321 / 331 |
+
+- `bombconfig.xml`：7014→Common 321/Special 331，70141→322/332，70142→323/333，70143→324/334（`70 2x` 换模板形态同值）。
+- `BallList.xml`：321–324 均 `ActionType=0`（投掷）、Radii 55、BombPartical **321**、Crater **321**；331–334 均 Radii 65、BombPartical **331**、Crater **331**。→ **四形态共享普攻爆炸 321 与大招爆炸 331**，不硬凑四份。
+- `WeaponBallManager` 换弹种（加伤 3212/3222…、多弹 3211/3221…、必杀Ⅱ 881/882…）的 BombPartical/Crater 同样落在 321/331，无需独立爆炸坑美术。
+
+### 9.2 FFDec 对 `blastout321.swf` 的符号核对（第一形态）
+
+`java -jar ffdec.jar -export sprite` 导出全部 sprite：
+
+| sprite 符号 | 帧数 | 角色 | 结论 |
+|---|---|---|---|
+| `blastOut321_fla.dianqikaipao_6` | 51 | 出手火花 | 开炮电花，非武器本体 |
+| `blastOut321_fla._1_5` | 11 | **武器本体** | 带 FrameLabel `start@0 / shot@3 / end@7`；f004–f006 是红色 CRT 电视本体，f007–f008 电花，其余残影/空帧 |
+| `shootMovie321` | 1 | 开炮闪光 | **单帧，不是武器本体**——不能拿它当蓄力时的背层武器 |
+| `bullet321` | 1 | 飞行弹体 | 脱手后独立弹体，与本体动画分离 |
+
+- 结论：真正的武器本体是 `blastOut321_fla._1_5`（11 帧，含 start/shot/end 标签），**`shootMovie321` 只有 1 帧火花**；房间 `icon.png`（78×78 紫底卡片）绝不进战斗。
+- 战斗背层另走原版 `arm/<Pic>/1/1/game.png`（1482×285，13×3×114×95 纯武器图集，红绿基础版家电本体，无紫卡），与角色同坐标/缩放/翻面绘制。
+
+### 9.3 逐项素材盘点（原始路径 / 符号 / 适用形态 / 验证）
+
+| 项目 | 原始路径 / 符号 | 适用形态 | 导出位置 | 验证 |
+|---|---|---|---|---|
+| 房间图标 | `arm/<Pic>/1/icon.png`（78×78 紫底卡） | ⅠⅡⅢⅣ 各一 | `assets/weapon-stelevision-{1..4}.png` | ✅ 存在（仅 HUD，不进战斗） |
+| 展示图 | `arm/<Pic>/1/0/show.png`（250×312） | ⅠⅡⅢⅣ 各一 | `assets/arm/stelevision-{n}-show.png` | ✅ 存在（房间预览） |
+| 背武/手持图集 | `arm/<Pic>/1/0/game.png` + `1/1/game.png`（1482×285） | ⅠⅡⅢⅣ 各一 | `assets/arm/stelevision-{n}-hold-{0,1}.png` | ✅ 存在，战斗背层用 `1/1` |
+| 蓄力准备/抡臂出手 | `blastout<Ball>_fla._<n>_5`（11/14 帧，start/shot/end） | ⅠⅡⅢⅣ 普攻+大招各一 | `assets/balls/weapon-32{n}/`、`weapon-33{n}/` | ✅ 321/331 帧标签已核对；四态帧齐全 |
+| 普攻飞行弹体 | `blastout32<n>.swf → bullet32<n>` | ⅠⅡⅢⅣ 各一 | `assets/balls/bullet-32{n}.png` | ✅ 存在 |
+| 大招飞行弹体 | `blastout33<n>.swf → bullet33<n>` | ⅠⅡⅢⅣ 各一 | `assets/balls/bullet-33{n}.png` | ✅ 存在 |
+| 出手火花 | `blastout<Ball> → dianqikaipao_6` | ⅠⅡⅢⅣ 普攻+大招各一 | `assets/balls/shoot-32{n}/`、`shoot-33{n}/` | ✅ 存在 |
+| 命中爆炸 | `bullet321/bullet331 → blastOutMovie321/331` | **四态共享**（普攻 321 / 大招 331） | `assets/balls/boom-321/`、`boom-331/` | ✅ 存在 |
+| 坑洞/坑边 | `bomb/321.bomb`、`331.bomb` → crater | **四态共享**（普攻 321 / 大招 331） | `assets/crater-321.png`、`craterbrink-321.png`、`crater-331.png`、`craterbrink-331.png` | ✅ 存在 |
+
+### 9.4 第一形态战斗验收（2026-11-30）
+
+`tests/appliance_form1.mjs`（server-node + `?test=1`，左右各一发）：
+
+- 待机：`appliance={pic:'television',frame:0,phase:'carry'}`，趴伏姿态背后露绿冰箱边缘；
+- 蓄力：`phase='carry'` 持续显示，家电本体贴背后、随人物翻面、无紫卡/无红色替代图/无重影；
+- 松手：`showthrows → throws → hidethrows` 连续帧序；
+- 脱手：`bullet321` 飞行弹体出现，收招回到 `carry` 背层；
+- 左右朝向各一发均 PASS，8 张截图留档 `tests/screenshots/appliance-form1-*`。
+- 结论：第一形态普攻美术已在 `642f25f` 达标（四态统一走 `_drawApplianceBack`、Pic 由 TemplateID 查得 `television`），本轮为验证确认，未改动战斗绘制逻辑。
