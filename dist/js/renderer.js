@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=44';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=44';
-import { projectPoint } from './camera.js?v=44';
-import { WEAPON_DEFS } from './engine/constants.js?v=44';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=45';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=45';
+import { projectPoint } from './camera.js?v=45';
+import { WEAPON_DEFS } from './engine/constants.js?v=45';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -14,12 +14,13 @@ export const ACTOR_FRAMES = {
   //   row1 col0..2 (13..15) 低伏持枪  col3..5 (16..18) 倒地受击  col6..10 (19..23) 站立序列
   //   row2 col0..9 (26..35) 站立序列：待机/行走/举臂投掷   col10 (36) 死亡灵魂（战斗由 Canvas 单独画灵魂，不用）
   // 平铺索引 = row*13 + col。
-  // 待机只用纯直立帧 26。
-  // 曾经写成 [26, 34, 35] 会让角色以 5fps 在三帧间循环，而 34/35 是「下蹲前倾」的
-  // 投掷预备姿态（与 26 的逐像素差约 49，而正常呼吸帧之间只有约 11），
-  // 站着不动时人物会周期性前倾再弹回，看起来像在反复甩胳膊。
-  stand: [26],
-  walk: [27, 28, 29],
+  // 待机 = row0 的趴伏帧。不做任何动作时人物必须整个人压在坑里、抱枪贴地
+  // 往前看（原版 STAND 就是这一组），前几版误用 row2 的 26（半起身、上身
+  // 立起）当待机，看起来像随时要出手。26/30/31 那批半起身帧只属于
+  // 准备/出手（SHOWGUN/SHOT），不能拿到待机用。
+  // 单帧循环避免行内表情帧（6..10）以 5fps 切换造成抖动。
+  stand: [0],
+  walk: [13, 14, 15],
   show: [30, 31],
   shot: [31, 32, 31],
   hit: [16, 17, 18, 16],
