@@ -9,7 +9,7 @@
  * 模式选择：服务端 DDT_MODE 环境变量决定 /api/server/config 是否可用；
  * URL ?mode=offline 可强制回退到站点版；window.__GUNNY_SERVER_MODE__ 可显式注入。
  */
-import { loadSave, claimReward, hasClaimed, resetSave } from './save.js?v=35';
+import { loadSave, claimReward, hasClaimed, resetSave } from './save.js?v=36';
 
 const params = new URLSearchParams(location.search);
 

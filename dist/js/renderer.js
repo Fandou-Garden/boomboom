@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=35';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=35';
-import { projectPoint } from './camera.js?v=35';
-import { WEAPON_DEFS } from './engine/constants.js?v=35';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=36';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=36';
+import { projectPoint } from './camera.js?v=36';
+import { WEAPON_DEFS } from './engine/constants.js?v=36';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -14,9 +14,11 @@ export const ACTOR_FRAMES = {
   //   row1 col0..2 (13..15) 低伏持枪  col3..5 (16..18) 倒地受击  col6..10 (19..23) 站立序列
   //   row2 col0..9 (26..35) 站立序列：待机/行走/举臂投掷   col10 (36) 死亡灵魂（战斗由 Canvas 单独画灵魂，不用）
   // 平铺索引 = row*13 + col。
-  // 待机只用纯站立/呼吸帧（26、34、35 均为直立待机姿态）。
-  // 帧 28 是投掷蓄力前倾，混入待机会让静止人物周期性前倾，故剔除。
-  stand: [26, 34, 35],
+  // 待机只用纯直立帧 26。
+  // 曾经写成 [26, 34, 35] 会让角色以 5fps 在三帧间循环，而 34/35 是「下蹲前倾」的
+  // 投掷预备姿态（与 26 的逐像素差约 49，而正常呼吸帧之间只有约 11），
+  // 站着不动时人物会周期性前倾再弹回，看起来像在反复甩胳膊。
+  stand: [26],
   walk: [27, 28, 29],
   show: [30, 31],
   shot: [31, 32, 31],
@@ -395,17 +397,20 @@ export class Renderer {
       const frames = this._fireFrames(game, actor);
       return frames[Math.floor(progress * frames.length)];
     }
-    if (actor.walkDirection) {
-      const phase = actor.walkPhase ?? actor.walkTime ?? 0;
-      return ACTOR_FRAMES.walk[Math.floor(phase * 7.2) % ACTOR_FRAMES.walk.length];
-    }
     // SOURCE: PrepareShootAction plays SHOWGUN / SHOWTHROWS while the weapon is
     // raised — 投掷类武器此刻挂在人物后肩上方，人物做的是准备投掷的动作。
     // 玩家蓄力用 chargeElapsed 驱动，单调推进后停在最后一帧，不会循环挥臂。
+    // 蓄力判断必须先于走路判断：按住发射键蓄力的同时哪怕 moveDir 尚未清零、
+    // 走路帧残留非零，人物也必须停在「准备投掷」姿态，否则会在举臂与迈步
+    // 之间来回跳（「扔武器前乱动」）。
     if (actor.index === 0 && game.charging) {
       const progress = clamp((game.chargeElapsed || 0) / 0.16, 0, 0.999);
       const frames = this._prepareFrames(game, actor);
       return frames[Math.floor(progress * frames.length)];
+    }
+    if (actor.walkDirection) {
+      const phase = actor.walkPhase ?? actor.walkTime ?? 0;
+      return ACTOR_FRAMES.walk[Math.floor(phase * 7.2) % ACTOR_FRAMES.walk.length];
     }
     // 敌方在 enemy_think / enemy_aim 阶段武器可见，但人物身体必须保持待机：
     // 武器由 _drawThrownWeapon 单独叠加在后肩，人物无需做投掷挥臂动作。
@@ -601,9 +606,12 @@ export class Renderer {
       return;
     }
     const opponent = game.actors[1 - actor.index];
-    const direction = actor.walkDirection
-      ? (Math.sign(actor.facing) || 1)
-      : (Math.sign(opponent.x - actor.x) || Math.sign(actor.facing) || 1);
+    // 朝向一律用引擎权威的 actor.facing（±1），不再按对手位置逐帧重算。
+    // 之前站定 / 蓄力时用 sign(opponent.x - actor.x) 重算：只要敌我 x 接近、
+    // 对手被击退或浮点抖动让符号翻转，人物就会瞬间左右镜像，配合准备帧
+    // 切换看起来像「扔武器前乱动」。facing 只在移动、开火、换回合时由引擎
+    // 显式设置，站定 / 蓄力 / 出手期间保持稳定。
+    const direction = Math.sign(actor.facing) || Math.sign(opponent.x - actor.x) || 1;
     const theme = actor.index === 0 ? COLORS.player : COLORS.enemy;
     const aim = actor.index === 0 ? game.angle : (actor.aimAngle || game.enemyAimAngle || 45);
     const slope = actor.falling ? 0 : (actor.slope || 0) * Math.PI / 180;

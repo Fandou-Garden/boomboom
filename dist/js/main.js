@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=35';
-import { loadImage, Terrain } from './terrain.js?v=35';
-import { RemoteMatch } from './net-client.js?v=35';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=35';
-import { Camera, projectPoint } from './camera.js?v=35';
-import { InputController } from './input.js?v=35';
-import { solvePerfect } from './ai.js?v=35';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=35';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=35';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=35';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=35';
-import { dataApi } from './data-api.js?v=35';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=35';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=35';
-import { BALL_ASSETS } from './ball-assets.js?v=35';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=36';
+import { loadImage, Terrain } from './terrain.js?v=36';
+import { RemoteMatch } from './net-client.js?v=36';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=36';
+import { Camera, projectPoint } from './camera.js?v=36';
+import { InputController } from './input.js?v=36';
+import { solvePerfect } from './ai.js?v=36';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=36';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=36';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=36';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=36';
+import { dataApi } from './data-api.js?v=36';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=36';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=36';
+import { BALL_ASSETS } from './ball-assets.js?v=36';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -1360,7 +1360,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=35' : 'assets/ui/icon-gold.png?v=35';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=36' : 'assets/ui/icon-gold.png?v=36';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1412,15 +1412,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=35" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=36" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=35" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=35" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=36" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=36" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=35" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=36" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=35' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=36' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1549,7 +1549,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=35" alt=""><img src="assets/ui/num-1.png?v=35" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=36" alt=""><img src="assets/ui/num-1.png?v=36" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1560,8 +1560,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=35" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=35" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=36" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=36" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -2809,7 +2809,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=35`).then((res) => {
+    () => fetch(`${urls.collision}?v=36`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -2976,6 +2976,11 @@ function hideLoadingScreen() {
 function prepareLoadingScreen() {
   const el = document.getElementById('loading');
   if (!el) return false;
+  // #loading 在 HTML 里默认带 is-hidden（进房不再先压一层加载画面）。
+  // 只有站点版（离线单机）会走到这里，此时才真正显示加载屏：它还要下载
+  // 地图与战斗素材，需要一条可见的进度反馈。
+  el.classList.remove('is-hidden');
+  el.classList.remove('is-leaving');
   loadUi.bar = document.getElementById('loadBar');
   loadUi.pct = document.getElementById('loadPct');
   loadUi.track = document.getElementById('loadBarTrack');
@@ -3011,7 +3016,22 @@ function prepareLoadingScreen() {
 async function boot() {
   try {
     setViewportVariables();
-    prepareLoadingScreen();
+    // 服务端版直接进房间：房间层自己带场景与音乐，不再先压一层「战斗加载」画面。
+    // 站点版（离线单机）保留加载屏，因为它还要下载地图与 WASM 资源。
+    if (dataApi.isServer()) {
+      document.getElementById('loading')?.classList.add('is-hidden');
+    } else {
+      prepareLoadingScreen();
+    }
+    // 首次手势解锁音频。以前依赖加载屏上的「点击开启音效」按钮，服务端版
+    // 不再显示加载屏，所以改成监听整页的第一次点击 / 按键（捕获阶段，一次性）。
+    const unlockOnGesture = () => {
+      unlockSound();
+      window.removeEventListener('pointerdown', unlockOnGesture, true);
+      window.removeEventListener('keydown', unlockOnGesture, true);
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, true);
+    window.addEventListener('keydown', unlockOnGesture, true);
     setLoadProgress(8, '正在读取战场清单');
     if (els.buildVersion) els.buildVersion.textContent = `v${BUILD_VERSION}`;
     const craterArtUrls = {

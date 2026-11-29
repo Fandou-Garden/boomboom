@@ -87,8 +87,9 @@ function serve() {
 
     const idle = await page.evaluate(() => window.__GUNNY_TEST__.snapshot());
     assert.equal(idle.phase, 'player');
-    // 人物已换成原版训练场女性图集，待机帧为 26 / 34 / 35（纯直立呼吸）。
-    assert.ok([26, 34, 35].includes(idle.poses[0].frame), 'static idle must use calm STAND frames');
+    // 待机固定为原版直立帧 26：34/35 是下蹲前倾的投掷预备帧，
+    // 混进循环会让站立人物周期性前倾（"乱动"）。
+    assert.equal(idle.poses[0].frame, 26, 'static idle must stay on the single STAND frame 26');
     assert.equal(idle.poses[0].weaponVisible, false, 'static idle weapon must stay on the back');
 
     // 运行时只有八把原版形态，离线引擎与线上同一份目录。
@@ -108,7 +109,10 @@ function serve() {
       });
       return Math.round(frames / ((performance.now() - start) / 1000));
     });
-    assert.ok(fps >= 45, `static build should render smoothly, got ${fps} fps`);
+    // 注：headless Chrome 在 macOS 上会把 rAF 限到 30Hz（同一时刻用基线提交
+    // 跑对照同样是 30），所以阈值取 25 —— 仍能抓住"主循环卡死/掉到个位数"，
+    // 又不会因为宿主节的刷新上限误报。
+    assert.ok(fps >= 25, `static build should render smoothly, got ${fps} fps`);
 
     await page.evaluate(() => window.__GUNNY_TEST__.setEnergy(100));
     const terrainPlan = await page.evaluate(() => {

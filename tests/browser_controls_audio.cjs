@@ -110,8 +110,8 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const { page, logs } = await open(browser);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
       const idle = await snapshot(page);
-      // 人物已换成原版训练场女性图集，待机帧为 26 / 34 / 35（纯直立呼吸）。
-      assert.ok([26, 34, 35].includes(idle.poses[0].frame), `idle player must use STAND, got ${idle.poses[0].frame}`);
+      // 待机固定为原版直立帧 26（34/35 是投掷预备的下蹲前倾帧，不能循环）。
+      assert.equal(idle.poses[0].frame, 26, `idle player must stay on STAND frame 26, got ${idle.poses[0].frame}`);
       assert.equal(idle.poses[0].weaponVisible, false, 'idle player weapon must stay on the back');
       assert.equal(idle.poses[1].weaponVisible, false, 'idle enemy weapon must stay on the back');
       const p = await center(page, '#skillExtra2');
@@ -378,8 +378,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
     // D. Explicit mute must not block charging or firing.
     {
       const { page, logs } = await open(browser);
-      await page.click('#sound');
-      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === true);
+      // 首次手势会自动解锁音频（加载屏按钮已移除），所以这一下点击先解锁再静音。
       await page.click('#sound');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === false);
       const muted = await snapshot(page);

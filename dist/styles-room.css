@@ -66,6 +66,24 @@
   text-shadow: 0 1px 0 #2b1606, 0 2px 3px rgba(0, 0, 0, .75);
 }
 
+/* 房间左上角客户端版本号：房间层盖住战斗界面的 #buildVersion，这里复刻一份，
+   与站点版同一 BUILD_VERSION，进房/战斗中始终可见。 */
+.ddt-build-version {
+  position: absolute;
+  left: 44px;
+  top: 10px;
+  padding: 2px 5px;
+  border: 1px solid rgba(255, 211, 106, 0.5);
+  border-radius: 4px;
+  background: rgba(60, 38, 6, 0.55);
+  color: #ffe29a;
+  font: 700 11px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
 /* 2×2 玩家位：RoomPlayerItem 170×190，SimpleTileList(2) hSpace=15 vSpace=1 */
 .room-seats {
   position: absolute;
