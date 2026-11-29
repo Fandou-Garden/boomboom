@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=41';
-import { loadImage, Terrain } from './terrain.js?v=41';
-import { RemoteMatch } from './net-client.js?v=41';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=41';
-import { Camera, projectPoint } from './camera.js?v=41';
-import { InputController } from './input.js?v=41';
-import { solvePerfect } from './ai.js?v=41';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=41';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=41';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=41';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=41';
-import { dataApi } from './data-api.js?v=41';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=41';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=41';
-import { BALL_ASSETS } from './ball-assets.js?v=41';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=42';
+import { loadImage, Terrain } from './terrain.js?v=42';
+import { RemoteMatch } from './net-client.js?v=42';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=42';
+import { Camera, projectPoint } from './camera.js?v=42';
+import { InputController } from './input.js?v=42';
+import { solvePerfect } from './ai.js?v=42';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=42';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=42';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=42';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=42';
+import { dataApi } from './data-api.js?v=42';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=42';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=42';
+import { BALL_ASSETS } from './ball-assets.js?v=42';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -27,7 +27,7 @@ const els = {
   windArrow: $('windArrow'), windValue: $('windValue'), windDir: $('windDir'), windBars: $('windBars'),
   minimap: $('minimap'), minimapWrap: $('minimapWrap'), minimapDistance: $('minimapDistance'),
   recenter: $('recenter'), elevationNote: $('elevationNote'), lastShot: $('lastShot'),
-  angle: $('angle'), angleNote: $('angleNote'),
+  angle: $('angle'), angleNote: $('angleNote'), joystick: $('joystick'),
   forcePct: $('forcePct'), forceRaw: $('forceRaw'), chargeTrack: $('chargeTrack'),
   chargeFill: $('chargeFill'), chargeThumb: $('chargeThumb'), powerText: $('powerText'),
   aimStatus: $('aimStatus'), recommendMarker: $('recommendMarker'), lastPowerMarker: $('lastPowerMarker'),
@@ -103,6 +103,8 @@ let resultCardTimer = 0;
 const deathClocks = new Map();
 let pendingResult = null;
 let lastTurnKey = '';
+// ArrowView.as: arrowClone_mc keeps the previous shot's angle line.
+let lastDialAngle = null;
 let portraitDismissed = false;
 let booted = false;
 let minimapDrag = null;
@@ -911,6 +913,11 @@ function syncUI() {
   if (uiCache.angle !== Math.round(game.angle)) {
     uiCache.angle = Math.round(game.angle);
     setText(els.angle, uiCache.angle);
+    // ArrowView.as: arrow.rotation follows gunAngle; the original bitmap
+    // handAsset is the red current-angle line only, so rotate it with the
+    // authoritative angle instead of drawing a new pointer.
+    els.joystick?.style.setProperty('--dial-angle', `${uiCache.angle}deg`);
+    els.joystick?.classList.toggle('is-coincident', lastDialAngle === uiCache.angle);
   }
   const note = angleNoteText();
   if (uiCache.note !== note) {
@@ -1221,6 +1228,8 @@ function handleEvent(type, data = {}) {
     sound.play(data.name, data.weapon, false, !!data.pow);
   } else if (type === 'reset') {
     lastTurnKey = '';
+    lastDialAngle = null;
+    els.joystick?.classList.remove('has-last-angle', 'is-coincident');
     clearTimeout(countdownIntroTimer);
     camera?.reset();
     camera?.clearPan();
@@ -1252,6 +1261,12 @@ function handleEvent(type, data = {}) {
     if (navigator.vibrate) navigator.vibrate(24);
   } else if (type === 'fire') {
     if (data.owner === 0) {
+      lastDialAngle = Math.round(game?.angle ?? 0);
+      if (els.joystick) {
+        els.joystick.style.setProperty('--dial-last-angle', `${lastDialAngle}deg`);
+        els.joystick.classList.add('has-last-angle');
+        els.joystick.classList.toggle('is-coincident', lastDialAngle === Math.round(game?.angle ?? 0));
+      }
       const weaponLabel = game?.weapons?.find((w) => w.id === data.weapon)?.label || '';
       const followup = data.followup
         ? ` · 同轨迹追加 ${Math.min((data.shell || 0) + 1, data.shells || 1)}/${data.shells || 1}`
@@ -1398,7 +1413,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=41' : 'assets/ui/icon-gold.png?v=41';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=42' : 'assets/ui/icon-gold.png?v=42';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1450,15 +1465,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=41" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=42" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=41" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=41" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=42" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=42" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=41" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=42" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=41' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=42' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1587,7 +1602,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=41" alt=""><img src="assets/ui/num-1.png?v=41" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=42" alt=""><img src="assets/ui/num-1.png?v=42" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1598,8 +1613,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=41" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=41" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=42" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=42" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -2867,7 +2882,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=41`).then((res) => {
+    () => fetch(`${urls.collision}?v=42`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3164,7 +3179,7 @@ async function boot() {
     // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
     // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=41')
+      void import('./recommendation-client.js?v=42')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: currentMapId,
           getCraters: () => terrain?.craters || [],

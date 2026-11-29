@@ -1997,3 +1997,262 @@ svg { display: block; }
   .ddt-strength-stage { max-width: 100%; }
   .ddt-portrait img { width: 90px; }
 }
+
+/* ---------------------------------------------------------------------------
+   Classic battle HUD skin. Every image below is an original bitmap exported
+   from boom_img/inetpub/wwwroot/gunny/ui/vietnam/swf/game.swf, mapped to the
+   ActionScript symbol that creates it. No redrawn or invented artwork here.
+
+   Angle dial .... game/view/arrow/ArrowBg.as   asset.game.angle.back,
+                   asset.game.angle.dail, asset.game.arrowSub
+                   game/view/arrow/ArrowSub.as  circleAsset, greenAsset,
+                   angle.halfround, arrowCloneAsset, handAsset,
+                   chonghexianAsset, arrowCenterAsset
+                   game/view/arrow/ArrowView.as  drawSector(0,0,55,0,90),
+                   arrow.rotation (current/previous angle lines)
+   Power ruler ... game/view/EnergyView.as      asset.game.power.back,
+                   rulingLightStripAsset, rulingGrayStripAsset, rulingAsset,
+                   rulingBtnAsset
+   Wind .......... game/view/VaneView.as        asset.game.vaneTitleAsset,
+                   asset.game.vanePreviousDirectionAsset
+   POW ........... game/view/tool/DanderBar.as  asset.game.dander.back,
+                   asset.game.dander.animate.back
+   Portrait/HP ... game/view/playerThumbnail/PlayerThumbnail.as,
+                   BloodItem.as                 smallplayer.back/fore,
+                   smallplayer.BloodBack/Fore
+   Prop cells .... game/view/prop/PropCell.as, WeaponPropBar.as
+                   prop.ItemBack, prop.ItemFore, prop.WeaponBack
+   INFO tab ...... game/view/DungeonInfoView.as     asset.game.missionInfoBgAsset
+   --------------------------------------------------------------------------- */
+
+/* --- 左下角原版角度盘：只换皮肤，四个方向键与角度拖动逻辑保持不变 --- */
+.joystick {
+  --dial-angle: 45deg;
+  --dial-last-angle: 45deg;
+  border-color: transparent;
+  background: radial-gradient(circle at 50% 50%, rgba(4, 10, 12, 0.88) 0 61%, rgba(4, 10, 12, 0.5) 100%);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.joystick::before { display: none; }
+.classic-dial {
+  position: absolute;
+  inset: 6%;
+  z-index: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.classic-dial img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: block;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}
+.dial-back { width: 100%; height: 100%; transform: translate(-50%, -50%); }
+.dial-sector {
+  width: 85.6%; height: 87.5%;
+  transform: translate(-50%, -50%);
+  -webkit-mask-image: conic-gradient(from 270deg, #000 0 90deg, transparent 90deg);
+  mask-image: conic-gradient(from 270deg, #000 0 90deg, transparent 90deg);
+  opacity: 0.8;
+}
+.dial-half { width: 94.2%; height: 94.2%; transform: translate(-50%, -50%); }
+.dial-dail { width: 84.6%; height: 84.6%; transform: translate(-50%, -50%); }
+.dial-center { width: 10.6%; height: 10.6%; transform: translate(-50%, -50%); z-index: 4; }
+.dial-hand, .dial-clone, .dial-coincide {
+  height: 4px;
+  margin-top: -2px;
+  transform-origin: 0 50%;
+  transform: rotate(calc(-1 * var(--dial-angle, 45deg)));
+}
+.dial-hand { width: 49%; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85)); }
+.dial-clone {
+  width: 49%;
+  opacity: 0;
+  transform: rotate(calc(-1 * var(--dial-last-angle, 45deg)));
+}
+.joystick.has-last-angle .dial-clone { opacity: 0.7; }
+.dial-coincide { width: 64%; opacity: 0; }
+.joystick.is-coincident .dial-coincide { opacity: 0.95; }
+.joy-center {
+  z-index: 3;
+  justify-content: flex-end;
+  padding-bottom: 10%;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.joy-center > span, .joy-center small {
+  color: #b9f0a8;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.joy-center b { color: #f2fff4; text-shadow: 0 2px 7px rgba(0, 0, 0, 0.9); }
+.joy-center em { color: #c9e6d0; }
+
+/* --- 原版力度条：EnergyView 的金属刻度底、金红填充、浅红上一发、红三角游标 --- */
+.power-track {
+  height: 27px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: url("assets/hud-classic/power.back.png?v=42") center / 100% 100% no-repeat;
+}
+.power-track::before {
+  content: "";
+  position: absolute;
+  left: 1%; right: 1%; top: 38%; height: 42%;
+  background: url("assets/hud-classic/rulingAsset.png?v=42") center / 100% 100% no-repeat;
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 1;
+}
+.power-track::after {
+  content: "";
+  position: absolute;
+  left: 1%; width: var(--last, 0%); top: 20%; height: 18%;
+  background: url("assets/hud-classic/rulingGrayStripAsset.png?v=42") left / 100% 100% no-repeat;
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: 1;
+}
+.power-ticks { display: none; }
+.charge-fill {
+  inset: 40% auto 18% 1%;
+  border-radius: 0;
+  box-shadow: none;
+  background: url("assets/hud-classic/rulingLightStripAsset.png?v=42") left / 100% 100% no-repeat;
+}
+.charge-thumb {
+  top: -1px;
+  width: 13px;
+  height: 28px;
+  margin-left: -6.5px;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  background: url("assets/hud-classic/rulingBtnAsset.png?v=42") center / 100% 100% no-repeat;
+}
+.charge-thumb::before { display: none; }
+/* power.back already carries the original 10–100 graduation labels. */
+.power-scale { display: none; }
+
+/* --- 风力标题：VaneView 的 WIND 艺术字与上回合方向箭头 --- */
+.wind-pill::before {
+  content: "";
+  flex: 0 0 42px;
+  height: 18px;
+  margin-right: 2px;
+  background: url("assets/hud-classic/vaneTitleAsset.png?v=42") center / contain no-repeat;
+}
+.wind-pill small { display: none; }
+.wind-dir::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 11px;
+  margin-right: 2px;
+  vertical-align: -1px;
+  background: url("assets/hud-classic/vanePreviousDirectionAsset.png?v=42") center / contain no-repeat;
+}
+
+/* --- POW：DanderBar 的怒气环与 Pow 字样，保留原有充能进度与光晕动画 --- */
+.pow-button::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: 0;
+  border-radius: 50%;
+  background: url("assets/hud-classic/dander.back.png?v=42") center / 100% 100% no-repeat;
+  opacity: 0.78;
+  pointer-events: none;
+}
+.pow-button > * { position: relative; z-index: 1; }
+.pow-button .pow-label {
+  width: 34px;
+  height: 20px;
+  font-size: 0;
+  background: url("assets/hud-classic/dander.animate.back.png?v=42") center / contain no-repeat;
+}
+.pow-button .pow-pct { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+
+/* --- 顶部头像与血条：PlayerThumbnail / BloodItem 原版方框 --- */
+.portrait {
+  position: relative;
+  border-radius: 3px;
+  border-color: rgba(214, 226, 226, 0.55);
+  background:
+    url("assets/hud-classic/smallplayer.back.png?v=42") center / 100% 100% no-repeat,
+    rgba(2, 21, 29, 0.7);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.portrait::after {
+  content: "";
+  position: absolute;
+  right: 0; bottom: 0;
+  width: 14px; height: 10px;
+  background: url("assets/hud-classic/smallplayer.fore.png?v=42") center / contain no-repeat;
+}
+.hp-track {
+  height: 6px;
+  border-radius: 2px;
+  background: url("assets/hud-classic/smallplayer.BloodBack.png?v=42") center / 100% 100% no-repeat;
+  box-shadow: none;
+}
+.hp-track i, .enemy-card .hp-track i {
+  border-radius: 2px;
+  background: url("assets/hud-classic/smallplayer.BloodFore.png?v=42") left / 100% 100% no-repeat;
+  box-shadow: none;
+}
+
+/* --- 技能格：PropCell 的原版方框底与前景高光 --- */
+.skill-button::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 3px;
+  background:
+    url("assets/hud-classic/prop.ItemFore.png?v=42") center bottom / 80% 20% no-repeat,
+    url("assets/hud-classic/prop.ItemBack.png?v=42") center / 100% 100% no-repeat;
+  opacity: 0.62;
+  pointer-events: none;
+}
+.skill-button > * { position: relative; z-index: 1; }
+.carry-key { position: relative; }
+.carry-key::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  background: url("assets/hud-classic/prop.WeaponBack.png?v=42") center / 100% 100% no-repeat;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.carry-key > * { position: relative; z-index: 1; }
+
+/* --- INFO 竖标签与面板底：DungeonInfoView ---
+   health.back (ToolStripView) is deliberately not pasted behind the fire
+   buttons: the remake has no HP/MP strip at that position, and placing it
+   there would invent a panel the original never had. */
+.minimap-panel {
+  background:
+    url("assets/hud-classic/missionInfoBgAsset.png?v=42") top / 100% auto no-repeat,
+    linear-gradient(180deg, rgba(5, 31, 41, 0.86), rgba(4, 24, 33, 0.72));
+}
+.minimap-panel::before {
+  content: "";
+  position: absolute;
+  right: -12px;
+  top: 20px;
+  width: 11px;
+  height: 54px;
+  background: url("assets/hud-classic/missionInfoBtnAsset.png?v=42") center / contain no-repeat;
+  pointer-events: none;
+}
+
+@media (max-height: 440px) {
+  .power-track { height: 20px; }
+  .charge-thumb { height: 21px; }
+  .classic-dial { inset: 4%; }
+}
