@@ -280,7 +280,7 @@ export const AI = Object.freeze({
 export const VIEW = Object.freeze({
   // NEW world camera. The screen is only a viewport into WORLD.
   defaultMode: 'player',
-  modes: ['player', 'both', 'shot'],
+  modes: ['player', 'both', 'shot', 'impact'],
   // Turn framing: cover zoom × factor. The old 2.5 pushed the viewport to the
   // maxZoom ceiling on every device, so the shooter filled the screen and the
   // surrounding terrain was invisible. 1.25 lands the visible width near

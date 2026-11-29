@@ -711,12 +711,62 @@ function applyPlayerControls(dt) {
   if (aim) game.setAngle(aim * CONTROLS.angleSpeed * dt);
 }
 
+// 落点镜头的 volley 级状态。原版 PhysicalObjFocusAnimation.canReplace() 规定
+// 旧弹不能把焦点从新弹抢回来；网页版用 volleyId 区分一轮连发，用 slot 区分
+// 同一轮里的每一发，避免镜头在射手/弹体/落点之间来回跳。
+let cameraLastVolley = null;
+let cameraImpactVolley = null;
+let cameraFollowSlot = null;
+let cameraImpactKey = null;
+
+function shotInsideView(shot) {
+  if (!view || !shot) return false;
+  // 边缘留 120 世界像素余量：弹体刚从炮口出来、或即将飞出画面时都不算越界，
+  // 免得镜头在视野边缘反复切换模式。
+  const pad = 120;
+  return shot.x >= view.worldLeft - pad && shot.x <= view.worldLeft + view.viewW + pad
+    && shot.y >= view.worldTop - pad && shot.y <= view.worldTop + view.viewH + pad;
+}
+
 function effectiveCameraMode() {
   // Follow the shell while it flies; otherwise lock onto the actor whose turn
   // it is (game.turn is the authoritative index). The old 'both' midpoint
   // framing is gone because it never truly centred the shooter.
   if (!game) return 'player';
+  // 连发中间不经过 resolve，直接由一发命中切到下一发飞行，因此落点归属
+  // 靠坐标变化识别：新落点出现时记到当前 volley 名下。
+  const impact = game.lastImpact;
+  if (impact) {
+    const key = `${Math.round(impact.x)},${Math.round(impact.y)}`;
+    if (key !== cameraImpactKey) {
+      cameraImpactKey = key;
+      cameraImpactVolley = cameraLastVolley;
+    }
+  }
+  if (game.phase === 'player') {
+    cameraLastVolley = null;
+    cameraImpactVolley = null;
+    cameraFollowSlot = null;
+    cameraImpactKey = null;
+    return 'player';
+  }
   if (game.phase === 'flight' && game.shot) {
+    const volley = game.shot.volleyId ?? '';
+    const slot = `${volley}:${game.shot.slot ?? ''}`;
+    if (volley !== cameraLastVolley) {
+      cameraLastVolley = volley;
+      cameraImpactVolley = null;
+      cameraFollowSlot = null;
+    }
+    // 同点连发：上一发落点属于本轮时，后续各发继续留在落点看完爆炸和挖坑。
+    // 连发的出手动作不必把镜头拉回射手——两种位置通常同处一个视野，
+    // 拉回去反而造成来回跳。弹体飞出画面才锁到 shot 跟它，本发不再改回。
+    if (cameraImpactVolley === volley && game.lastImpact) {
+      if (cameraFollowSlot === slot) return 'shot';
+      if (shotInsideView(game.shot)) return 'impact';
+      cameraFollowSlot = slot;
+      return 'shot';
+    }
     // SOURCE: ShootBombAction.execute() — the bomb is only added to the map
     // after `body.actionPlaying()` is false, i.e. after THROWS/SHOT has fully
     // played. The web engine spawns the shell on charge_release, so without
@@ -726,6 +776,12 @@ function effectiveCameraMode() {
     // the camera to the shell; Camera smooth-damps the transition.
     if (game.actors?.some((actor) => (actor?.fireTimer || 0) > 0)) return 'player';
     return 'shot';
+  }
+  if (game.phase === 'resolve' && game.lastImpact) {
+    // SOURCE: SimpleBomb.moveTo 每帧重建 PhysicalObjFocusAnimation(_life=25)，
+    // 命中后保持落点一段时间，让爆炸和坑洞播完再离开。
+    cameraImpactVolley = cameraLastVolley;
+    return 'impact';
   }
   // After the final impact nobody is "active" any more: frame both graves so
   // the death presentation stays on screen until the result leaves the gate.
@@ -887,7 +943,7 @@ function frame(now) {
     shot: cameraShot,
     actors: game.actors,
     activeIndex: game.turn,
-    focusPoint: game.phase === 'resolve' && game.lastImpact ? game.lastImpact : null,
+    focusPoint: game.lastImpact || null,
     dt,
     reducedMotion,
   });

@@ -204,6 +204,16 @@ export class Camera {
       targetY = shot.y + shot.vy * VIEW.shotLookAheadSeconds;
       allowSky = true;
       allowWide = true;
+    } else if (mode === 'impact' && focusPoint) {
+      // SOURCE: PhysicalObjFocusAnimation (SimpleBomb.moveTo 每帧重建，_life=25)
+      // ——落点成为焦点后保持若干帧，让爆炸和挖坑播完。沿用 shot 的缩放，
+      // 弹体→落点交接时不会出现二次缩放泵动。
+      targetZoom = this.lockedShotZoom ?? clamp(base * 0.78, 0.3, 0.62);
+      const viewHAtZoom = height / targetZoom;
+      targetX = focusPoint.x;
+      targetY = focusPoint.y - viewHAtZoom * (VIEW.focusBottomFraction - 0.5);
+      allowSky = true;
+      allowWide = true;
     } else if (mode === 'both' && actors?.length) {
       // Game-over framing: include dead actors so their tombstones stay in
       // view. Filtering to the living zoomed past the grave the result screen
@@ -261,9 +271,10 @@ export class Camera {
       allowOverscanX = true;
     }
 
-    // Manual minimap drag affects only the camera. Flight always clears it so
-    // the camera can follow the shell without the HUD moving.
-    if (mode !== 'shot') {
+    // Manual minimap drag affects only the camera. Flight/impact always clear
+    // it so the camera can follow the shell or hold the crater without the HUD
+    // dragging the framing away.
+    if (mode !== 'shot' && mode !== 'impact') {
       targetX += this.manualX;
       targetY += this.manualY;
     }
@@ -302,7 +313,7 @@ export class Camera {
     reducedMotion = false,
   }) {
     if (mode !== this.mode) {
-      if (mode === 'shot') {
+      if (mode === 'shot' || mode === 'impact') {
         const base = baseZoomFor(width, height);
         this.lockedShotZoom = clamp(base * 0.78, 0.3, 0.62);
         this.clearPan();
