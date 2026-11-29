@@ -157,8 +157,10 @@ function flush(source) {
   }
   const snapshot = engine.snapshot();
   if (snapshot && snapshot !== 'null') {
-    const data = JSON.parse(snapshot);
-    emit(source, 'state', JSON.stringify({ seq: data.seq, type: 'state', data }));
+    // 直接在快照字符串外面拼一层信封：离线模式下这一段跑在浏览器主线程，
+    // 原来「snapshot() -> JSON.parse -> JSON.stringify」每 40ms 要给 9KB 的
+    // 状态做一次对象化再序列化，纯属额外分配与 GC 压力。客户端不读 seq。
+    emit(source, 'state', `{"type":"state","data":${snapshot}}`);
   }
   // Forward only the craters added since the last tick; the worker replays the
   // same carve calls against its own mask replica.

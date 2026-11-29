@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=45';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=45';
-import { projectPoint } from './camera.js?v=45';
-import { WEAPON_DEFS } from './engine/constants.js?v=45';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=46';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=46';
+import { projectPoint } from './camera.js?v=46';
+import { WEAPON_DEFS } from './engine/constants.js?v=46';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.

@@ -247,6 +247,9 @@ export const CONTROLS = Object.freeze({
   // NEW continuous hold controls.
   angleSpeed: 42,
   angleTapStep: 1,
+  // 调角连点在帧循环里每帧最多消化几档。卡顿恢复时把「排队的点击」摊到
+  // 多帧，既保留用户真实点击次数，也不会一帧跳好几度。
+  angleTapMaxPerFrame: 2,
   // SOURCE: EnergyView increments 20 force per frame and clamps at 2000.
   // The browser reads the same linear wall-clock ramp; there is no rebound.
   chargeSweepSeconds: 100 / 30,

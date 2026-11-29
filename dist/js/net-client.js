@@ -5,9 +5,9 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=45';
-import { solveForceForAngle } from './ai.js?v=45';
-import { muzzlePoint } from './physics.js?v=45';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=46';
+import { solveForceForAngle } from './ai.js?v=46';
+import { muzzlePoint } from './physics.js?v=46';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const FIRE_ANIM_SECONDS = 0.28;
@@ -110,6 +110,21 @@ export class RemoteMatch {
     }, 30000);
 
     this._source = null;
+    // 服务端每 40ms 推一份「完整」快照（实测 ~9KB，25 条/秒）。主线程被长任务
+    // 顶住时 SSE 消息只能在事件队列里排队，恢复后如果逐条 _applyState，就会把
+    // 卡顿期间的历史状态一口气补演一遍——这正是「恢复流畅后积压动作连续执行」
+    // 的来源。快照是幂等的全量状态，所以这里只留最新一份，交给帧循环每帧
+    // 最多应用一次：中间帧直接丢弃，不会回放历史。
+    this._pendingState = null;
+    this._stateReceived = 0;
+    this._stateApplied = 0;
+    this._stateSuperseded = 0;
+    this.netMs = 0;
+    // 战斗事件（命中/开炮/爆炸）有顺序语义，不能像快照一样丢弃，但必须限量
+    // 消费：一次卡顿积压 20 条事件时，不能让它们在同一次 rAF 里全部触发音效
+    // 和特效。每帧固定预算，超出部分留到后续帧，队列本身设上限兜底。
+    this._eventQueue = [];
+    this._eventsDropped = 0;
     this._connect();
   }
 
@@ -129,15 +144,22 @@ export class RemoteMatch {
       this.connectionError = '';
     });
     this._source.addEventListener('state', (event) => {
+      // 只覆盖、不排队：解析放在这里（轻），状态应用到帧循环里做（重）。
       try {
-        this._applyState(JSON.parse(event.data));
+        // 覆盖前先记一笔：这条被合并掉的历史快照不会再去驱动任何动作。
+        if (this._pendingState) this._stateSuperseded += 1;
+        this._pendingState = JSON.parse(event.data);
+        this._stateReceived += 1;
+        // 启动阶段（phase === 'loading'）主循环还没跑，boot 正 await ready()。
+        // 第一条快照必须立刻应用，否则合并策略会把 ready 拖到第一帧之后。
+        if (this.phase === 'loading') this._drainNetwork();
       } catch (error) {
         console.error('bad server state', error);
       }
     });
     this._source.addEventListener('game', (event) => {
       try {
-        this._applyGameEvent(JSON.parse(event.data));
+        this._enqueueGameEvent(JSON.parse(event.data));
       } catch (error) {
         console.error('bad server event', error);
       }
@@ -149,6 +171,44 @@ export class RemoteMatch {
         this._readyReject?.(new Error('无法连接战斗引擎：本地请先运行 npm start'));
       }
     });
+  }
+
+  /**
+   * 战斗事件入队（限量）。
+   * 'reset' 是地图/坑洞重置的唯一信号，任何时候都不能被挤掉；其余事件在队列
+   * 溢出时丢最旧的——它们只驱动一次性的音效与飘字，丢一条不影响权威状态。
+   */
+  _enqueueGameEvent(ev) {
+    if (!ev || typeof ev !== 'object') return;
+    const MAX = 60;
+    this._eventQueue.push(ev);
+    if (this._eventQueue.length <= MAX) return;
+    const idx = this._eventQueue.findIndex((e) => e.type !== 'reset');
+    if (idx >= 0) {
+      this._eventQueue.splice(idx, 1);
+      this._eventsDropped += 1;
+    }
+  }
+
+  /**
+   * 每帧的网络消费点：快照取最新一份、事件按配额取。
+   * 这是「输入状态快照，而不是动作队列」的落点——卡顿期间攒下的历史快照
+   * 在这里被自然合并成最后一帧，恢复后不会补演。
+   */
+  _drainNetwork() {
+    if (this._pendingState) {
+      const ev = this._pendingState;
+      this._pendingState = null;
+      this._stateApplied += 1;
+      this._applyState(ev);
+    }
+    // 每帧最多 2 条事件：一发炮弹的命中链路通常 1-3 条，正常帧内不会被迫等待。
+    let budget = 2;
+    while (budget > 0 && this._eventQueue.length) {
+      const ev = this._eventQueue.shift();
+      budget -= 1;
+      this._applyGameEvent(ev);
+    }
   }
 
   _applyState(ev) {
@@ -479,6 +539,11 @@ export class RemoteMatch {
 
   update(dt) {
     const now = performance.now();
+    // 先消费网络：正常情况下每帧一份快照；卡顿后会多份合并成一份。
+    // netMs 只给主循环的分段计时用，不参与任何游戏逻辑。
+    const tNet = performance.now();
+    this._drainNetwork();
+    this.netMs = performance.now() - tNet;
     this.visualTime += dt;
 
     const smooth = 1 - Math.exp(-ACTOR_SMOOTH_TAU * dt);

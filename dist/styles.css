@@ -2098,13 +2098,13 @@ svg { display: block; }
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  background: url("assets/hud-classic/power.back.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/power.back.png?v=46") center / 100% 100% no-repeat;
 }
 .power-track::before {
   content: "";
   position: absolute;
   left: 1%; right: 1%; top: 38%; height: 42%;
-  background: url("assets/hud-classic/rulingAsset.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/rulingAsset.png?v=46") center / 100% 100% no-repeat;
   opacity: 0.55;
   pointer-events: none;
   z-index: 1;
@@ -2113,7 +2113,7 @@ svg { display: block; }
   content: "";
   position: absolute;
   left: 1%; width: var(--last, 0%); top: 20%; height: 18%;
-  background: url("assets/hud-classic/rulingGrayStripAsset.png?v=45") left / 100% 100% no-repeat;
+  background: url("assets/hud-classic/rulingGrayStripAsset.png?v=46") left / 100% 100% no-repeat;
   opacity: 0.65;
   pointer-events: none;
   z-index: 1;
@@ -2123,7 +2123,7 @@ svg { display: block; }
   inset: 40% auto 18% 1%;
   border-radius: 0;
   box-shadow: none;
-  background: url("assets/hud-classic/rulingLightStripAsset.png?v=45") left / 100% 100% no-repeat;
+  background: url("assets/hud-classic/rulingLightStripAsset.png?v=46") left / 100% 100% no-repeat;
 }
 .charge-thumb {
   top: -1px;
@@ -2133,7 +2133,7 @@ svg { display: block; }
   border-radius: 0;
   box-shadow: none;
   transform: none;
-  background: url("assets/hud-classic/rulingBtnAsset.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/rulingBtnAsset.png?v=46") center / 100% 100% no-repeat;
 }
 .charge-thumb::before { display: none; }
 /* power.back already carries the original 10–100 graduation labels. */
@@ -2145,7 +2145,7 @@ svg { display: block; }
   flex: 0 0 42px;
   height: 18px;
   margin-right: 2px;
-  background: url("assets/hud-classic/vaneTitleAsset.png?v=45") center / contain no-repeat;
+  background: url("assets/hud-classic/vaneTitleAsset.png?v=46") center / contain no-repeat;
 }
 .wind-pill small { display: none; }
 .wind-dir::before {
@@ -2155,7 +2155,7 @@ svg { display: block; }
   height: 11px;
   margin-right: 2px;
   vertical-align: -1px;
-  background: url("assets/hud-classic/vanePreviousDirectionAsset.png?v=45") center / contain no-repeat;
+  background: url("assets/hud-classic/vanePreviousDirectionAsset.png?v=46") center / contain no-repeat;
 }
 
 /* --- POW：DanderBar 的怒气环与 Pow 字样，保留原有充能进度与光晕动画 --- */
@@ -2165,7 +2165,7 @@ svg { display: block; }
   inset: 2px;
   z-index: 0;
   border-radius: 50%;
-  background: url("assets/hud-classic/dander.back.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/dander.back.png?v=46") center / 100% 100% no-repeat;
   opacity: 0.78;
   pointer-events: none;
 }
@@ -2174,7 +2174,7 @@ svg { display: block; }
   width: 34px;
   height: 20px;
   font-size: 0;
-  background: url("assets/hud-classic/dander.animate.back.png?v=45") center / contain no-repeat;
+  background: url("assets/hud-classic/dander.animate.back.png?v=46") center / contain no-repeat;
 }
 .pow-button .pow-pct { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 
@@ -2184,7 +2184,7 @@ svg { display: block; }
   border-radius: 3px;
   border-color: rgba(214, 226, 226, 0.55);
   background:
-    url("assets/hud-classic/smallplayer.back.png?v=45") center / 100% 100% no-repeat,
+    url("assets/hud-classic/smallplayer.back.png?v=46") center / 100% 100% no-repeat,
     rgba(2, 21, 29, 0.7);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
 }
@@ -2193,17 +2193,17 @@ svg { display: block; }
   position: absolute;
   right: 0; bottom: 0;
   width: 14px; height: 10px;
-  background: url("assets/hud-classic/smallplayer.fore.png?v=45") center / contain no-repeat;
+  background: url("assets/hud-classic/smallplayer.fore.png?v=46") center / contain no-repeat;
 }
 .hp-track {
   height: 6px;
   border-radius: 2px;
-  background: url("assets/hud-classic/smallplayer.BloodBack.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/smallplayer.BloodBack.png?v=46") center / 100% 100% no-repeat;
   box-shadow: none;
 }
 .hp-track i, .enemy-card .hp-track i {
   border-radius: 2px;
-  background: url("assets/hud-classic/smallplayer.BloodFore.png?v=45") left / 100% 100% no-repeat;
+  background: url("assets/hud-classic/smallplayer.BloodFore.png?v=46") left / 100% 100% no-repeat;
   box-shadow: none;
 }
 
@@ -2214,8 +2214,8 @@ svg { display: block; }
   inset: 2px;
   border-radius: 3px;
   background:
-    url("assets/hud-classic/prop.ItemFore.png?v=45") center bottom / 80% 20% no-repeat,
-    url("assets/hud-classic/prop.ItemBack.png?v=45") center / 100% 100% no-repeat;
+    url("assets/hud-classic/prop.ItemFore.png?v=46") center bottom / 80% 20% no-repeat,
+    url("assets/hud-classic/prop.ItemBack.png?v=46") center / 100% 100% no-repeat;
   opacity: 0.62;
   pointer-events: none;
 }
@@ -2225,7 +2225,7 @@ svg { display: block; }
   content: "";
   position: absolute;
   inset: 2px;
-  background: url("assets/hud-classic/prop.WeaponBack.png?v=45") center / 100% 100% no-repeat;
+  background: url("assets/hud-classic/prop.WeaponBack.png?v=46") center / 100% 100% no-repeat;
   opacity: 0.55;
   pointer-events: none;
 }
@@ -2237,7 +2237,7 @@ svg { display: block; }
    there would invent a panel the original never had. */
 .minimap-panel {
   background:
-    url("assets/hud-classic/missionInfoBgAsset.png?v=45") top / 100% auto no-repeat,
+    url("assets/hud-classic/missionInfoBgAsset.png?v=46") top / 100% auto no-repeat,
     linear-gradient(180deg, rgba(5, 31, 41, 0.86), rgba(4, 24, 33, 0.72));
 }
 .minimap-panel::before {
@@ -2247,7 +2247,7 @@ svg { display: block; }
   top: 20px;
   width: 11px;
   height: 54px;
-  background: url("assets/hud-classic/missionInfoBtnAsset.png?v=45") center / contain no-repeat;
+  background: url("assets/hud-classic/missionInfoBtnAsset.png?v=46") center / contain no-repeat;
   pointer-events: none;
 }
 

@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=45';
-import { loadImage, Terrain } from './terrain.js?v=45';
-import { RemoteMatch } from './net-client.js?v=45';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=45';
-import { Camera, projectPoint } from './camera.js?v=45';
-import { InputController } from './input.js?v=45';
-import { solvePerfect } from './ai.js?v=45';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=45';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=45';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=45';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=45';
-import { dataApi } from './data-api.js?v=45';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=45';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=45';
-import { BALL_ASSETS } from './ball-assets.js?v=45';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=46';
+import { loadImage, Terrain } from './terrain.js?v=46';
+import { RemoteMatch } from './net-client.js?v=46';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=46';
+import { Camera, projectPoint } from './camera.js?v=46';
+import { InputController } from './input.js?v=46';
+import { solvePerfect } from './ai.js?v=46';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=46';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=46';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=46';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=46';
+import { dataApi } from './data-api.js?v=46';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=46';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=46';
+import { BALL_ASSETS } from './ball-assets.js?v=46';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -136,6 +136,15 @@ class SoundEngine {
     this.events = [];
     this.peak = 0;
     this.buffers = new Map();
+    // 一次性音效的并发上限：每次 play 都会建一个 BufferSource + Gain，连点
+    // 或连续命中时节点会无限增长（声音叠成一片、主线程也要多建节点）。超过
+    // 上限就不再新建，另外同名音效在 55ms 内重复触发只保留第一次。
+    this.maxVoices = 6;
+    this.activeVoices = 0;
+    this._voiceClosedAt = 0;
+    this._lastVoiceAt = new Map();
+    this.voiceDedupMs = 55;
+    this._duckedSounds = 0;
     this.sampleLoading = null;
     this.sampleError = '';
     // BGM: 原版按场景切换。房间 065 / 大厅 062 / 战斗按 LoadMapsItems.xml
@@ -505,6 +514,12 @@ class SoundEngine {
 
   _playBuffer(buffer, name) {
     if (!buffer || !this.ctx || !this.master) return false;
+    // 并发与去重：短时间重复的同名音效直接丢弃，节点数封顶。
+    const now = this.ctx.currentTime * 1000;
+    const last = this._lastVoiceAt.get(name) || -Infinity;
+    if (now - last < this.voiceDedupMs) return false;
+    if (this.activeVoices >= this.maxVoices) return false;
+    this._lastVoiceAt.set(name, now);
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     const volumes = {
@@ -516,6 +531,13 @@ class SoundEngine {
     source.buffer = buffer;
     gain.gain.value = volumes[name] ?? 0.8;
     source.connect(gain).connect(this.master);
+    // onended 释放计数并断开节点，避免短音效累积成几百个悬挂节点。
+    this.activeVoices += 1;
+    source.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      try { source.disconnect(); } catch { /* no-op */ }
+      try { gain.disconnect(); } catch { /* no-op */ }
+    };
     source.start();
     return true;
   }
@@ -673,12 +695,18 @@ function scheduleLayout() {
 function applyPlayerControls(dt) {
   if (!game || paused) return;
   if (game.phase !== 'player' || game.charging) {
+    // 蓄力/非玩家阶段不允许调角：清掉排队档数，否则松手后会补跳。
+    input?.clearAngleTaps?.();
     if (game.phase !== 'player') game.player.walkDirection = 0;
     return;
   }
   const direction = input?.getMoveDirection() || 0;
   if (direction) game.movePlayer(direction, dt);
   else game.stopMoving();
+  // 连点档数先按帧预算消化（每帧最多 2 档）。主线程卡住时浏览器会把点击
+  // 排进事件队列，一次性回调就会「补跳」好几度；这里摊到多帧，次数不丢。
+  const taps = input?.consumeAngleTaps?.(CONTROLS.angleTapMaxPerFrame) || 0;
+  if (taps) game.setAngle(taps * CONTROLS.angleTapStep);
   const aim = input?.getAimDirection() || 0;
   if (aim) game.setAngle(aim * CONTROLS.angleSpeed * dt);
 }
@@ -737,10 +765,87 @@ function maybeShowPendingResult() {
   showResult(data);
 }
 
+// ---- 帧内分段计时（性能日志 / 验收工具共用） --------------------------------
+// 只看 rAF 间隔无法判断「谁慢」：输入处理、游戏更新、渲染、DOM 同步在同一帧
+// 里。这里按阶段打点，保留最近 240 帧，`?perf=1` 时每 2 秒打一行汇总，
+// 测试脚本也可以直接读 window.__GUNNY_PERF__.snapshot()。
+const PERF_RING = 240;
+const perfStats = {
+  enabled: params.get('perf') === '1',
+  index: 0,
+  count: 0,
+  dt: new Float32Array(PERF_RING),
+  update: new Float32Array(PERF_RING),
+  render: new Float32Array(PERF_RING),
+  ui: new Float32Array(PERF_RING),
+  net: new Float32Array(PERF_RING),
+  total: new Float32Array(PERF_RING),
+  lastLogAt: 0,
+  dropped: 0,
+};
+
+function perfPush(dt, net, update, render, ui, total) {
+  const i = perfStats.index;
+  perfStats.dt[i] = dt;
+  perfStats.net[i] = net;
+  perfStats.update[i] = update;
+  perfStats.render[i] = render;
+  perfStats.ui[i] = ui;
+  perfStats.total[i] = total;
+  perfStats.index = (i + 1) % PERF_RING;
+  perfStats.count = Math.min(PERF_RING, perfStats.count + 1);
+}
+
+function perfQuantiles(array, count) {
+  if (!count) return null;
+  const values = Array.from(array.subarray(0, count)).sort((a, b) => a - b);
+  const at = (q) => Math.round(values[Math.min(count - 1, Math.floor(count * q))] * 100) / 100;
+  return { p50: at(0.5), p95: at(0.95), max: at(1) };
+}
+
+function perfSnapshot() {
+  const n = perfStats.count;
+  return {
+    frames: n,
+    dt: perfQuantiles(perfStats.dt, n),
+    net: perfQuantiles(perfStats.net, n),
+    update: perfQuantiles(perfStats.update, n),
+    render: perfQuantiles(perfStats.render, n),
+    ui: perfQuantiles(perfStats.ui, n),
+    total: perfQuantiles(perfStats.total, n),
+    longFrames: (() => {
+      let long = 0;
+      for (let i = 0; i < n; i += 1) if (perfStats.dt[i] > 0.05) long += 1;
+      return long;
+    })(),
+  };
+}
+
+function perfReset() {
+  perfStats.index = 0;
+  perfStats.count = 0;
+}
+
+function perfLog(now) {
+  if (!perfStats.enabled) return;
+  if (now - perfStats.lastLogAt < 2000) return;
+  perfStats.lastLogAt = now;
+  const s = perfSnapshot();
+  if (!s.frames) return;
+  console.log('[perf] frames=%d dt p95=%sms | net %sms update %sms render %sms ui %sms | frame %sms (p95) long=%d',
+    s.frames, s.dt?.p95, s.net?.p50, s.update?.p50, s.render?.p50, s.ui?.p50, s.total?.p95, s.longFrames);
+}
+
+window.__GUNNY_PERF__ = { snapshot: perfSnapshot, reset: perfReset };
+
 function frame(now) {
   if (!booted) return;
-  const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+  // dt 上限 50ms（≈3 个 60fps 帧）：卡顿或切后台回来时丢掉多余时间，宁可动画
+  // 慢一点，也不能用巨大的 dt 一帧补完积压动作（那正是「恢复后一口气演完」）。
+  const rawDt = Math.max(0, (now - lastFrame) / 1000);
+  const dt = Math.min(0.05, rawDt);
   lastFrame = now;
+  const tFrame = performance.now();
   paused = !els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden;
   // Advance the death clocks before the paused-scene early return so a menu
   // opened mid-animation cannot freeze the settlement gate forever.
@@ -760,6 +865,7 @@ function frame(now) {
     applyPlayerControls(dt);
     game.update(dt);
   }
+  const tUpdate = performance.now();
 
   const cameraShot = game.shot
     ? { ...game.shot, x: game.shot.renderX ?? game.shot.x, y: game.shot.renderY ?? game.shot.y }
@@ -790,7 +896,13 @@ function frame(now) {
       drawMinimap();
     }
   }
+  const tRender = performance.now();
   syncUI();
+  const tUi = performance.now();
+  // net = 本帧消费网络快照/事件的耗时（update 内部打点），其余按阶段分开记。
+  const netMs = game.netMs || 0;
+  perfPush(rawDt, netMs, Math.max(0, (tUpdate - tFrame) - netMs), tRender - tUpdate, tUi - tRender, tUi - tFrame);
+  perfLog(now);
   requestAnimationFrame(frame);
 }
 
@@ -941,7 +1053,8 @@ function syncUI() {
   const buttonFace = game.charging ? `${pct}%` : '发射';
   if (uiCache.fireLabel !== buttonFace) {
     uiCache.fireLabel = buttonFace;
-    els.fireLabel.innerHTML = buttonFace;
+    // textContent：蓄力时这里每帧都变，innerHTML 会触发一次 HTML 解析。
+    els.fireLabel.textContent = buttonFace;
   }
   if (uiCache.round !== game.round) {
     uiCache.round = game.round;
@@ -1414,7 +1527,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=45' : 'assets/ui/icon-gold.png?v=45';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=46' : 'assets/ui/icon-gold.png?v=46';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1466,15 +1579,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=45" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=46" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=45" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=45" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=46" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=46" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=45" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=46" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=45' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=46' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1603,7 +1716,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=45" alt=""><img src="assets/ui/num-1.png?v=45" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=46" alt=""><img src="assets/ui/num-1.png?v=46" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1614,8 +1727,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=45" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=45" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=46" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=46" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -1994,9 +2107,15 @@ function useCarryShortcut() {
   return false;
 }
 
+// 发射的一次性锁：松手后 0.5s 内不再接受新的蓄力，防止卡顿后连点把同一发
+// 变成多次提交（服务端也会拒，但客户端不该把无效操作发出去）。
+let fireLockUntil = 0;
+
 function beginPlayerCharge() {
   unlockSound();
   if (!game || game.phase !== 'player') return false;
+  if (game.charging) return false;
+  if (performance.now() < fireLockUntil) return false;
   if (input?.isMovementHeld()) {
     showToast('先松开移动键，再按住发射蓄力', { alert: true, duration: 2000 });
     return false;
@@ -2009,7 +2128,10 @@ function beginPlayerCharge() {
 function releasePlayerCharge() {
   if (!game?.charging) return false;
   const success = game.releaseCharge();
-  if (success) input?.cancelAll('shot');
+  if (success) {
+    fireLockUntil = performance.now() + 500;
+    input?.cancelAll('shot');
+  }
   lastFrame = performance.now();
   return success;
 }
@@ -2036,10 +2158,9 @@ function setupInput() {
     onCarryShortcut: useCarryShortcut,
     onHealShortcut: useHeal,
     onUserGesture: unlockSound,
-    onAngleTap: (delta) => {
-      if (!game || paused || game.phase !== 'player' || game.charging) return;
-      game.setAngle(delta * CONTROLS.angleTapStep);
-    },
+    // 调角连点已改为「input 排队 + 帧循环每帧限量消费」（见 applyPlayerControls），
+    // 这里不再直接改角度，否则卡顿恢复后仍会一次性补跳。
+    onAngleTap: () => {},
     onAngleScrub: (pixels) => {
       if (!game || paused || game.phase !== 'player' || game.charging) return;
       game.setAngle(pixels * CONTROLS.angleDragPerPixel);
@@ -2883,7 +3004,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=45`).then((res) => {
+    () => fetch(`${urls.collision}?v=46`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3180,7 +3301,7 @@ async function boot() {
     // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
     // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=45')
+      void import('./recommendation-client.js?v=46')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: currentMapId,
           getCraters: () => terrain?.craters || [],

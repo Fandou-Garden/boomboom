@@ -36,6 +36,14 @@ export class BattleSession {
   private lastTick = Date.now();
   private lastEventSeq = 0;
   private settled = false;
+  /**
+   * 上一份已经广播出去的快照 JSON。
+   * tick 是固定 40ms，但战斗里大部分时间是「什么都不变」（玩家思考、瞄准停顿、
+   * 飞行中的匀速段）。原来每 tick 无条件广播 ~9KB 全量快照，等于 25 条/秒的
+   * 净流量，并且客户端每条都要完整重建一次状态。这里只在内容真变了才发，
+   * 订阅时的首份快照仍由 subscribe() 立即补发。
+   */
+  private lastStateSignature: string | null = null;
 
   state: 'idle' | 'active' | 'finished' = 'idle';
   battleId: string | null = null;
@@ -104,6 +112,8 @@ export class BattleSession {
 
   private resetEventCursors(): void {
     this.lastEventSeq = 0;
+    // 新战斗/回房间后必须无条件重推一份，否则可能沿用上一局的 payload。
+    this.lastStateSignature = null;
     for (const sub of this.subs.values()) sub.lastSeq = 0;
   }
 
@@ -156,11 +166,23 @@ export class BattleSession {
     const statePayload = JSON.stringify({
       seq: this.host.match?.seq ?? 0, type: 'state', data: snap,
     });
+    // `time` / `animTime` / `countdown` 每 tick 都在走小数，却只有整秒（倒计时
+    // 显示）对前端有意义。拿它们当「状态变了」的判据等于没有过滤作用：待机时
+    // 也会 25 条/秒推 9KB 全量快照，客户端每帧重建一次状态。比较时把这三个
+    // 秒级字段抹平（countdown 取整），其余字段（位置 / 角度 / 蓄力 / 弹道 /
+    // HP / phase）都是真变化，照常广播。
+    const signature = statePayload
+      .replace(/"animTime":-?\d+(?:\.\d+)?/g, '"animTime":0')
+      .replace(/"time":-?\d+(?:\.\d+)?/g, '"time":0')
+      .replace(/"countdown":(-?\d+(?:\.\d+)?)/g, (_m, v) => `"countdown":${Math.ceil(Number(v))}`);
+    const changed = signature !== this.lastStateSignature;
+    if (changed) this.lastStateSignature = signature;
     for (const sub of this.subs.values()) {
       for (const ev of events) {
         if (ev.seq > sub.lastSeq) sub.send('game', JSON.stringify(ev));
       }
-      sub.send('state', statePayload);
+      // 内容没变就跳过：客户端拿到的仍是同一份权威快照，省掉解析与重建。
+      if (changed) sub.send('state', statePayload);
       sub.lastSeq = this.lastEventSeq;
     }
   }

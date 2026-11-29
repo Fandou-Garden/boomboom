@@ -56,6 +56,11 @@ export class InputController {
     this.angleDrag = null;
     this.firePointer = null;
     this.spaceDown = false;
+    // 调角的「档数」不直接落到角度上，而是先记成待应用的净档数，交给帧循环
+    // 每帧限量消费（consumeAngleTaps）。主线程卡住时浏览器会把连点排队，
+    // 恢复后如果逐条回调，角度会一次性跳好几度；合并成净档数后仍然是「用户
+    // 点了 N 下就 N 度」，只是分几帧走完，不会突然补跳。
+    this.pendingAngleTaps = 0;
     this._bound = false;
   }
 
@@ -74,7 +79,7 @@ export class InputController {
         if (event.detail !== 0) return;
         const action = button.dataset.hold;
         if (action === 'up' || action === 'down') {
-          this.onAngleTap(action === 'up' ? 1 : -1);
+          this._queueAngleTap(action === 'up' ? 1 : -1);
         }
       });
     }
@@ -120,7 +125,7 @@ export class InputController {
     this.activePointers.set(event.pointerId, { pointerType: 'hold', action });
     this._addSource(action, `p:${event.pointerId}`);
     button.classList.add('is-held');
-    if (action === 'up' || action === 'down') this.onAngleTap(action === 'up' ? 1 : -1);
+    if (action === 'up' || action === 'down') this._queueAngleTap(action === 'up' ? 1 : -1);
   }
 
   _firePointerDown(event) {
@@ -210,6 +215,32 @@ export class InputController {
     return (this.sources.get(action)?.size || 0) > 0;
   }
 
+  /** 记录一次调角连点（+1 上 / -1 下），由帧循环批量消费。 */
+  _queueAngleTap(dir) {
+    // 只保留净档数并做上限保护：极端连点也不会让队列无限长、更不会在卡顿
+    // 恢复后补跳几十度。±24 档 ≈ 单帧最多消化 2 档时的 12 帧，足够跟手。
+    const next = this.pendingAngleTaps + dir;
+    this.pendingAngleTaps = Math.max(-24, Math.min(24, next));
+  }
+
+  /**
+   * 取走本帧要应用的调角档数（带符号），单帧最多 maxSteps 档。
+   * 返回 0 表示没有待处理输入——卡顿后不会把历史点击一次性补完。
+   */
+  consumeAngleTaps(maxSteps = 2) {
+    if (!this.pendingAngleTaps) return 0;
+    const cap = Math.max(1, Math.floor(maxSteps));
+    const magnitude = Math.min(Math.abs(this.pendingAngleTaps), cap);
+    const step = Math.sign(this.pendingAngleTaps) * magnitude;
+    this.pendingAngleTaps -= step;
+    return step;
+  }
+
+  /** 清空待应用调角（阶段变化 / 蓄力中不允许调角时调用，避免之后补跳）。 */
+  clearAngleTaps() {
+    this.pendingAngleTaps = 0;
+  }
+
   getMoveDirection() {
     return (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0);
   }
@@ -275,7 +306,7 @@ export class InputController {
       const action = AIM_KEYS.get(event.key);
       event.preventDefault();
       this._addSource(action, `k:${event.key}`);
-      this.onAngleTap(action === 'up' ? 1 : -1);
+      this._queueAngleTap(action === 'up' ? 1 : -1);
     } else if (event.code === 'Space') {
       event.preventDefault();
       if (this.spaceDown) return;
@@ -316,6 +347,7 @@ export class InputController {
     this.firePointer = null;
     this.spaceDown = false;
     this.sources.clear();
+    this.pendingAngleTaps = 0;
     this.fireButton.classList.remove('is-held');
     for (const button of [...this.moveButtons, ...this.aimButtons]) button.classList.remove('is-held');
     if (hadCharge) this.onChargeCancel(reason);
