@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=49';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=49';
-import { projectPoint } from './camera.js?v=49';
-import { WEAPON_DEFS } from './engine/constants.js?v=49';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=50';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=50';
+import { projectPoint } from './camera.js?v=50';
+import { WEAPON_DEFS } from './engine/constants.js?v=50';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -304,10 +304,24 @@ export class Renderer {
     ctx.restore();
   }
 
+  // SOURCE: PrepareShootAction.doPrepareToShootAction() → ShootBombAction.prepare()
+  // 原版从 SHOWTHROWS（举臂准备）直接切到 THROWS（抡臂扔出），中间不回 STAND。
+  // 重制版走网络同步：客户端 releaseCharge() 本地立刻把 charging 置 false，
+  // 但 fireTimer 要等服务端快照回传，这一个 RTT 空档里 _frameForActor 会掉回
+  // stand、_weaponVisible 会隐藏武器，表现为「扔之前抖一下 / 武器闪一下」。
+  // net-client 已有 _releaseAt 本地时间戳（_applyState 用它保持 350ms 松手态），
+  // 这里复用同一窗口把准备姿态和武器撑住，直到 fireTimer 接管，衔接原版动作。
+  _releaseHolding(game, actor) {
+    if (actor.index !== 0) return false;
+    if (game.charging || (actor.fireTimer || 0) > 0) return false;
+    const releaseAt = game._releaseAt || 0;
+    return releaseAt > 0 && performance.now() < releaseAt + 350;
+  }
+
   _weaponVisible(game, actor) {
     if (!actor.alive) return false;
     if ((actor.fireTimer || 0) > 0) return true;
-    if (actor.index === 0) return !!game.charging;
+    if (actor.index === 0) return !!game.charging || this._releaseHolding(game, actor);
     return game.turn === 1 && ['enemy_think', 'enemy_aim'].includes(game.phase);
   }
 
@@ -428,6 +442,13 @@ export class Renderer {
       const progress = clamp((game.chargeElapsed || 0) / 0.16, 0, 0.999);
       const frames = this._prepareFrames(game, actor);
       return frames[Math.floor(progress * frames.length)];
+    }
+    // 松手到 fireTimer 到位之间的网络空档：本地 charging 已 false、服务端
+    // 出手帧还没回来。原版 SHOWTHROWS→THROWS 连续衔接不回 STAND，这里保持
+    // 准备末帧（举臂），避免人物先趴回 0 再弹回 34 的「扔之前乱动」。
+    if (this._releaseHolding(game, actor)) {
+      const frames = this._prepareFrames(game, actor);
+      return frames[frames.length - 1];
     }
     if (actor.walkDirection) {
       const phase = actor.walkPhase ?? actor.walkTime ?? 0;
