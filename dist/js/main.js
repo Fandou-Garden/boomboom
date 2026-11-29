@@ -43,6 +43,7 @@ const els = {
   skillBoost50: $('skillBoost50'), skillBoost40: $('skillBoost40'), skillBoost30: $('skillBoost30'),
   skillBoost20: $('skillBoost20'), skillBoost10: $('skillBoost10'),
   pow: $('pow'), powPct: $('powPct'),
+  carryButton: $('carryButton'),
   left: $('left'), right: $('right'), up: $('up'), down: $('down'),
   sound: $('sound'), timerToggle: $('timerToggle'), help: $('help'), fullscreen: $('fullscreen'), restart: $('restart'),
   modal: $('modal'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalAction: $('modalAction'), modalClose: $('modalClose'),
@@ -1274,7 +1275,10 @@ function syncUI() {
   // 飞行（传送弹）按钮：每回合一次，选中后下一发为纸飞机传送弹。
   if (els.carryButton) {
     const armed = !!game.carryArmed;
-    const canCarry = game.canCarry !== false && phase === 'player' && !game.charging;
+    // SOURCE: LocalPlayer.useFlyImp() sets flyEnabled=false right after the
+    // plane is armed — the F slot locks, it is not a cancel toggle. Mirror
+    // that by disabling the cell once armed, so a second tap cannot unselect.
+    const canCarry = game.canCarry !== false && phase === 'player' && !game.charging && !armed;
     const carryKey = `${armed}|${canCarry}`;
     if (uiCache.carry !== carryKey) {
       uiCache.carry = carryKey;
@@ -3331,7 +3335,9 @@ async function boot() {
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
       return value;
     };
-    const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, carryImage] = await Promise.all([
+    // 11 load steps; skip the arms/shoot/weaponMovie slots here — carryImage
+    // is the last (paper-plane teleport shell) image, not the 8th (arms) slot.
+    const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
       loadImage(mapBackUrl).then(tick),
       loadImage('assets/character-player-sheet.png').then(tick),
       loadImage('assets/character-enemy-sheet.png').then(tick),

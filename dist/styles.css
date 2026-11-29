@@ -1028,12 +1028,12 @@ svg { display: block; }
   box-shadow: 0 5px 16px rgba(0, 0, 0, 0.28), inset 0 0 11px rgba(88, 148, 255, 0.2);
   transition: transform 120ms ease, filter 160ms ease, border-color 160ms ease;
 }
-.carry-key svg { width: 52%; height: 52%; fill: none; }
-.carry-key .plane-top { fill: #dff1ff; stroke: #3f79a6; stroke-width: 1; stroke-linejoin: round; }
-.carry-key .plane-bottom { fill: #8fbfe0; stroke: #3f79a6; stroke-width: 1; stroke-linejoin: round; }
+/* SOURCE: corei.swf game.crazyTank.view.Prop2Asset (item 10016, Pic=2) —
+   the same export path used for skill-10001.png (Prop19Asset). */
+.carry-key .carry-icon { width: 52%; height: 52%; object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.4)); pointer-events: none; user-select: none; }
 .carry-key .carry-copy { font-size: clamp(9px, 1.2vw, 11px); font-weight: 800; letter-spacing: 0.06em; }
 .carry-key.is-armed { border-color: rgba(255, 209, 103, 0.95); background: linear-gradient(180deg, rgba(98, 68, 17, 0.9), rgba(37, 31, 15, 0.94)); box-shadow: 0 0 14px rgba(255, 194, 74, 0.4); }
-.carry-key.is-armed .plane-top { fill: #ffe9b0; }
+.carry-key.is-armed .carry-icon { filter: drop-shadow(0 0 5px rgba(255, 210, 110, 0.85)) brightness(1.12); }
 .carry-key:disabled { opacity: 0.4; cursor: default; }
 .carry-key[aria-pressed="true"] { color: #ffe09c; }
 
