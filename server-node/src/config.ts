@@ -48,7 +48,7 @@ function numEnv(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-const dataDir = process.env.DDT_DATA_DIR || path.join(REPO_ROOT, 'data');
+const dataDir = path.resolve(REPO_ROOT, process.env.DDT_DATA_DIR || 'data');
 
 /**
  * 旧 LOCAL_RULE 每级追加的固定攻击点数，仅用于 004 迁移反推「未强化基础伤害」。
@@ -56,10 +56,18 @@ const dataDir = process.env.DDT_DATA_DIR || path.join(REPO_ROOT, 'data');
  */
 export const LEGACY_ATTACK_PER_LEVEL = 25;
 
+/**
+ * 监听地址与端口：
+ * - 本地开发默认 127.0.0.1:8100，与历史脚本一致；
+ * - 托管环境只注入 PORT，此时必须绑定 0.0.0.0 才能被反向代理访问。
+ * DDT_HOST / DDT_PORT 仍优先生效，便于本地指定端口。
+ */
+const envPort = Number(process.env.PORT);
 export const config = {
-  host: process.env.DDT_HOST || '127.0.0.1',
-  port: intEnv('DDT_PORT', 8100),
-  distRoot: process.env.DDT_DIST_ROOT || path.join(REPO_ROOT, 'dist'),
+  host: process.env.DDT_HOST || (Number.isFinite(envPort) && envPort > 0 ? '0.0.0.0' : '127.0.0.1'),
+  port: intEnv('DDT_PORT', Number.isFinite(envPort) && envPort > 0 ? Math.trunc(envPort) : 8100),
+  // 相对路径按仓库根解析，托管环境下可直接写 DDT_DIST_ROOT=site。
+  distRoot: path.resolve(REPO_ROOT, process.env.DDT_DIST_ROOT || 'dist'),
   dataDir,
   dbPath: process.env.DDT_DB_PATH || path.join(dataDir, 'ddt.sqlite'),
   /** server 模式提供 /api/server/*；offline 时只保留现有 Go 契约（用于排障）。 */

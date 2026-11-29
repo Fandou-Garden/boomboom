@@ -9,6 +9,9 @@ tests/screenshots/
 .run/
 server-node/build/
 
+# 部署包（scripts/build-deploy.sh 生成，含 50MB+ 资源快照，不随代码提交）
+deploy/
+
 # 服务端存档与本地配置：数据库、备份、用户存档不得随代码更新被覆盖或提交
 data/
 *.sqlite

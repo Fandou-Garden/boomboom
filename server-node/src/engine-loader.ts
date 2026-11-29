@@ -7,9 +7,23 @@
  *
  * 用变量做动态 import 以避免 TypeScript 对带查询串的 JS 模块做静态解析。
  */
-const ENGINE_SPEC = '../../dist/js/engine/index.js?v=33';
-const CONSTANTS_SPEC = '../../dist/js/engine/constants.js?v=33';
-const MAPS_SPEC = '../../dist/js/maps.js?v=33';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/**
+ * 前端资源根目录：默认仓库内的 dist/，托管环境可用 DDT_DIST_ROOT 指定
+ * （相对路径按本文件位置解析，与 process.cwd() 无关）。
+ */
+const DIST_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../..',
+  process.env.DDT_DIST_ROOT || 'dist',
+);
+const distUrl = (rel: string): string => pathToFileURL(path.join(DIST_ROOT, rel)).href;
+
+const ENGINE_SPEC = `${distUrl('js/engine/index.js')}?v=35`;
+const CONSTANTS_SPEC = `${distUrl('js/engine/constants.js')}?v=35`;
+const MAPS_SPEC = `${distUrl('js/maps.js')}?v=35`;
 
 export interface EngineLike {
   match: any;
