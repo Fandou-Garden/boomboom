@@ -54,7 +54,10 @@ async function checkViewport(browser, base, name, viewport, mobile) {
     // 否则会读到 aria-valuenow=0 而 bar 还没有内联 width。
     return el && !el.classList.contains('is-hidden') && bar?.style.width && document.getElementById('loadPct');
   }, { timeout: 30000 });
-  await page.waitForFunction(() => document.querySelector('.load-manga')?.naturalWidth === 1024, { timeout: 15000 });
+  await page.waitForFunction(() => {
+    const image = document.querySelector('.load-manga');
+    return image?.naturalWidth === 1024 && image.classList.contains('is-ready');
+  }, { timeout: 15000 });
   const state = await page.evaluate(() => {
     const rect = (selector) => {
       const r = document.querySelector(selector).getBoundingClientRect();
