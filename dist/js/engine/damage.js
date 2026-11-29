@@ -16,7 +16,7 @@
  * 伤害计算与弹道、爆炸表现、地形破坏完全分离：这里只算数字，
  * 不碰弹道参数与坑洞参数。
  */
-import { BASE_HIT_DAMAGE, DAMAGE_RULE_VERSION, POW_DAMAGE_BONUS, SKILL_DEFS } from './constants.js?v=46';
+import { BASE_HIT_DAMAGE, DAMAGE_RULE_VERSION, POW_DAMAGE_BONUS, SKILL_DEFS } from './constants.js?v=47';
 
 export { DAMAGE_RULE_VERSION };
 

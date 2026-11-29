@@ -49,7 +49,10 @@ async function checkViewport(browser, base, name, viewport, mobile) {
   await page.goto(`${base}/?test=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => {
     const el = document.getElementById('loading');
-    return el && !el.classList.contains('is-hidden') && document.getElementById('loadPct');
+    const bar = document.getElementById('loadBar');
+    // 加载页现在从 HTML 解析完就可见，必须等进度控件被真实初始化后再断言，
+    // 否则会读到 aria-valuenow=0 而 bar 还没有内联 width。
+    return el && !el.classList.contains('is-hidden') && bar?.style.width && document.getElementById('loadPct');
   }, { timeout: 30000 });
   await page.waitForFunction(() => document.querySelector('.load-manga')?.naturalWidth === 1024, { timeout: 15000 });
   const state = await page.evaluate(() => {

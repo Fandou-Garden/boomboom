@@ -77,6 +77,16 @@ try {
     ? `${base}${base.includes('?') ? '&' : '?'}test=1`
     : `${base}/?test=1`;
   await page.goto(testUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  // 所有入口都先显示横屏加载页，等真实资源就绪自动淡出后才能点房间层。
+  const loadingSeen = await page.evaluate(() => {
+    const el = document.getElementById('loading');
+    return !!el && !el.classList.contains('is-hidden');
+  });
+  console.log(`loading screen visible on entry: ${loadingSeen}`);
+  await page.waitForFunction(() => {
+    const el = document.getElementById('loading');
+    return !el || el.classList.contains('is-hidden');
+  }, { timeout: 40000 });
   await page.waitForFunction(() => !!document.getElementById('ddtServerLayer'), { timeout: 30000 });
   await page.click('[data-action="start-battle"]');
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready && window.__GUNNY_TEST__.combatState()?.phase === 'player', { timeout: 60000 });

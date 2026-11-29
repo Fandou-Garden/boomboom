@@ -14,10 +14,10 @@ import {
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
   WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=46';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=46';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=46';
-import { makeImpact } from './json.js?v=46';
+} from './constants.js?v=47';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=47';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=47';
+import { makeImpact } from './json.js?v=47';
 
 export function fireLocked(m, index, angle, force) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
