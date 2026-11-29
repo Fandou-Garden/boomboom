@@ -11,8 +11,8 @@
  * BaseBomb.DigMap() removes a pre-authored crater shape. The browser keeps an
  * original Gunny crater bitmap as the base and adds seeded lobes.
  */
-import { WORLD, TERRAIN } from './config.js?v=43';
-import { buildExplosionShape, explosionSeed } from './explosion.js?v=43';
+import { WORLD, TERRAIN } from './config.js?v=44';
+import { buildExplosionShape, explosionSeed } from './explosion.js?v=44';
 
 export const SOLID_ALPHA_THRESHOLD = TERRAIN.solidAlphaThreshold;
 

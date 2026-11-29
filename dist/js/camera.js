@@ -11,8 +11,8 @@
  *
  * UI remains in the DOM outside this transform.
  */
-import { WORLD, VIEW } from './config.js?v=43';
-import { clamp } from './physics.js?v=43';
+import { WORLD, VIEW } from './config.js?v=44';
+import { clamp } from './physics.js?v=44';
 
 export function coverZoom(width, height) {
   return Math.max(1 / WORLD.width, width / WORLD.width, height / WORLD.height);

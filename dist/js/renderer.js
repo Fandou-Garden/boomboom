@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=43';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=43';
-import { projectPoint } from './camera.js?v=43';
-import { WEAPON_DEFS } from './engine/constants.js?v=43';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=44';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=44';
+import { projectPoint } from './camera.js?v=44';
+import { WEAPON_DEFS } from './engine/constants.js?v=44';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -29,6 +29,26 @@ export const ACTOR_FRAMES = {
 };
 const FIRE_ANIM_SECONDS = 0.28;
 const HURT_ANIM_SECONDS = 0.5;
+
+/**
+ * 人物/持武图集的水平翻转符号，唯一权威，三处人物绘制共用。
+ *
+ * 依据（不要凭「看起来朝哪边」再改）：
+ *  - dist/assets/character-player-sheet.png 是原版训练场 female.png 的
+ *    **逐帧水平镜像**（tests/ 里逐帧比对 flip(female) 差值为 0），所以本作图集
+ *    默认朝左，而不是上一版注释里写的「默认朝右」。
+ *  - 原版 GameLiving.__dirChanged(): direction > 0（面向右）时 movie.scaleX = -1，
+ *    direction < 0 时 = 1，即 scaleX = -direction。本作 actor.facing 与 direction
+ *    同义：+1 面向右、−1 面向左（见 Match.syncFacingLocked）。
+ *  - 因此视觉必须是 scaleX = -facing = ACTOR_VISUAL_FLIP * facing。
+ *
+ * 注意：这是**视觉翻转**，不是弹道方向。_drawAimGuide 的 direction、
+ * fireLocked / muzzlePoint、net-client 枪口特效都用 +facing，不能乘这个常量，
+ * 否则瞄准线与炮弹会跟着人物一起反过去。
+ * 之前写成 +facing 时，玩家在左、敌人在右，人物却朝左（用户手机实拍可复现）；
+ * 用 tests/facing_visual.mjs 做 A/B 渲染对照来锁定这个符号。
+ */
+const ACTOR_VISUAL_FLIP = -1;
 
 // One shared timeline for the whole death presentation. 倒地 -> 墓碑落下成形 ->
 // 灵魂升起 -> 停留一拍 -> 结算。main.js advances each actor's `tombAge` and only
@@ -450,7 +470,8 @@ export class Renderer {
       ctx.globalAlpha = 1 - ease * 0.4;
       ctx.translate(x + direction * ease * 12, y - ease * 5);
       ctx.rotate(direction * ease * 1.3);
-      ctx.scale(direction * scale, scale);
+      // 死亡倒地也必须用同一个视觉翻转，否则阵亡瞬间人物会突然镜像回来。
+      ctx.scale(ACTOR_VISUAL_FLIP * direction * scale, scale);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(
         sheet,
@@ -663,12 +684,10 @@ export class Renderer {
     ctx.save();
     ctx.translate(visualX, visualY);
     ctx.rotate(slope + walkWave * 0.012);
-    // 本作的人物图集来自训练场 female.png，默认就是朝右，所以
-    // scaleX = facing。原版 GameLiving.__dirChanged() 的 scaleX = -direction
-    // 对应的是另一套默认朝左的战斗套装图集；换了资源不能照抄那个负号。
-    // 人物与 _drawHeldSheet 的持武图集必须用同一个符号，否则武器会挂在
-    // 与身体相反的一侧。
-    ctx.scale(direction, 1);
+    // scaleX = -facing：本作图集默认朝左，面向右侧对手时必须水平翻转。
+    // 详见 ACTOR_VISUAL_FLIP 注释；人物与 _drawHeldSheet 的持武图集共用该符号，
+    // 否则武器会挂到与身体相反的一侧（GamePlayer: weaponMovie.scaleX = body.scaleX）。
+    ctx.scale(ACTOR_VISUAL_FLIP * direction, 1);
     ctx.scale(scale, scale);
     ctx.imageSmoothingEnabled = false;
     const sheet = actor.index === 0 ? this.images.playerSheet : this.images.enemySheet;
@@ -737,7 +756,7 @@ export class Renderer {
     ctx.translate(visualX, visualY);
     ctx.rotate(slope + walkWave * 0.012);
     // 与身体完全相同的水平翻转（GamePlayer: weaponMovie.scaleX = body.scaleX）。
-    ctx.scale(direction, 1);
+    ctx.scale(ACTOR_VISUAL_FLIP * direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 0.98;

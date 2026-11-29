@@ -36,7 +36,10 @@ app.use('/api', (_req, res) => {
 app.use(express.static(config.distRoot, {
   index: 'index.html',
   setHeaders(res, filePath) {
-    if (filePath.endsWith('.html') || filePath.endsWith('.webmanifest')) {
+    // 脚本/样式也不缓存：手机 Safari 会长期保留后台标签，网关也可能按路径
+    // 忽略 ?v= 查询串。只靠递增 ?v= 不足以保证每次发布都拿到新代码，
+    // 曾出现「线上已是新版、手机仍是旧渲染」的争议，这里从响应头彻底关掉。
+    if (/\.(html|js|css|webmanifest)$/.test(filePath)) {
       res.setHeader('Cache-Control', 'no-store');
     }
   },

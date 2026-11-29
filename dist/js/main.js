@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=43';
-import { loadImage, Terrain } from './terrain.js?v=43';
-import { RemoteMatch } from './net-client.js?v=43';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=43';
-import { Camera, projectPoint } from './camera.js?v=43';
-import { InputController } from './input.js?v=43';
-import { solvePerfect } from './ai.js?v=43';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=43';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=43';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=43';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=43';
-import { dataApi } from './data-api.js?v=43';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=43';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=43';
-import { BALL_ASSETS } from './ball-assets.js?v=43';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=44';
+import { loadImage, Terrain } from './terrain.js?v=44';
+import { RemoteMatch } from './net-client.js?v=44';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=44';
+import { Camera, projectPoint } from './camera.js?v=44';
+import { InputController } from './input.js?v=44';
+import { solvePerfect } from './ai.js?v=44';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=44';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=44';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=44';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=44';
+import { dataApi } from './data-api.js?v=44';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=44';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=44';
+import { BALL_ASSETS } from './ball-assets.js?v=44';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -1414,7 +1414,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=43' : 'assets/ui/icon-gold.png?v=43';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=44' : 'assets/ui/icon-gold.png?v=44';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1466,15 +1466,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=43" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=44" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=43" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=43" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=44" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=44" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=43" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=44" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=43' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=44' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1603,7 +1603,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=43" alt=""><img src="assets/ui/num-1.png?v=43" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=44" alt=""><img src="assets/ui/num-1.png?v=44" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1614,8 +1614,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=43" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=43" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=44" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=44" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -2883,7 +2883,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=43`).then((res) => {
+    () => fetch(`${urls.collision}?v=44`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3180,7 +3180,7 @@ async function boot() {
     // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
     // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=43')
+      void import('./recommendation-client.js?v=44')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: currentMapId,
           getCraters: () => terrain?.craters || [],
