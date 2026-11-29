@@ -695,7 +695,13 @@ export class RemoteMatch {
     if (uses <= 0) return false;
     const def = BATTLE.skillDefs[id];
     const cost = def?.staminaCost || 0;
-    if (Number.isFinite(this.stamina) && this.stamina < cost) return false;
+    if (Number.isFinite(this.stamina) && this.stamina < cost) {
+      // SOURCE: engine/match.js emits toast('体力不足：LABEL 需要 COST'). The
+      // server never sees this press, so mirror that feedback locally — a
+      // touch click must not silently do nothing when stamina is short.
+      this.onEvent('toast', { text: `体力不足：${def?.label || id} 需要 ${cost}`, alert: true });
+      return false;
+    }
     // Optimistic local update; the authoritative snapshot echoes the same maths.
     this.skillUses[id] = uses - 1;
     if (Number.isFinite(this.stamina)) this.stamina = Math.max(0, this.stamina - cost);

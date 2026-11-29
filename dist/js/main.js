@@ -962,7 +962,19 @@ function updateSkillButtons(phase) {
     button.classList.toggle('is-played', played > 0);
     button.setAttribute('aria-pressed', String(highlighted));
     const label = uses > 0 ? `剩 ${uses} 张` : '本回合已出完';
-    button.title = `${skillName(id) || id} · ${label}`;
+    // SOURCE: PropCell.info -> ToolPropInfo(showThew, valueType=Energy) ->
+    // ToolPropTip.update() shows ItemTemplateInfo.Property4 on hover. The web
+    // build has no hover on touch, so pin the real cost (the number the engine
+    // actually deducts) on the cell and include it in the accessible label.
+    const cost = BATTLE.skillDefs[id]?.staminaCost || 0;
+    const costEl = button.querySelector('.skill-cost');
+    if (costEl) costEl.textContent = cost ? String(cost) : '';
+    const staminaNow = Number.isFinite(game.stamina) ? game.stamina : null;
+    button.classList.toggle('is-unaffordable', cost > 0 && staminaNow != null && staminaNow < cost);
+    button.title = cost
+      ? `${skillName(id) || id} · 体力 ${cost} · ${label}`
+      : `${skillName(id) || id} · ${label}`;
+    button.setAttribute('aria-label', button.title);
   }
 }
 
@@ -2845,6 +2857,8 @@ function exposeTestApi() {
     audioDebug: () => sound.debug(),
     audioReset: () => sound.resetMeter(),
     audioEnable: () => sound.setEnabled(true),
+    // Live deduct config per skill slot (mirrors engine/match.js's cost read).
+    skillCosts: () => Object.fromEntries(SKILL_SLOTS.map((id) => [id, BATTLE.skillDefs[id]?.staminaCost || 0])),
     restart: restartMatch,
     modal: {
       close: closeModal,
