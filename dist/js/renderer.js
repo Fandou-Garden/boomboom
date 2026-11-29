@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=50';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=50';
-import { projectPoint } from './camera.js?v=50';
-import { WEAPON_DEFS } from './engine/constants.js?v=50';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=51';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=51';
+import { projectPoint } from './camera.js?v=51';
+import { WEAPON_DEFS } from './engine/constants.js?v=51';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -752,54 +752,64 @@ export class Renderer {
     ctx.restore();
   }
 
-  // SOURCE: GameCharacter.as — 投掷类武器（BallList ActionType == 0）在原版
-  // 挂在人物的「左后肩上方」：
-  //   weaponX = -_characterWidth/2 - 5 = -62
-  //   weaponY = -_characterHeight + 12 = -83
-  // GamePlayer 再让武器 MovieClip 随身体水平翻转，所以武器永远在人物背后，
-  // 而不是像枪炮类那样举到人物正面遮住身体。
-  //
-  // 出手时（ShootBombAction 的 THROWS 动作）武器从后肩甩到脱手位置；原版在
-  // THROWS 播完后才生成 SimpleBomb，所以这里让武器在出手动画后段脱离人物，
-  // 剩下的交给已有的炮弹实体，武器不会长期挂在人物身上。
-  //
-  // 该函数在 9be1a23（改用 arm/*-hold-1.png 持武图集）时被误删，导致投掷类
-  // 武器退化成「举在身前不动」。这里按原版行为恢复：用独立 78×78 武器贴图
-  // 走 _weaponPose 的 swing 几何——蓄力时后仰挂后肩，出手时抡到炮口再脱手。
+  // SOURCE: GamePlayer.set weaponMovie / GameCharacter.as
+  //   武器本体 MovieClip = createShootMovieMovie(ballId) 内部的 fla._<形态>_5，
+  //   挂点 weaponX/Y=-62/-83（人物左后肩），随 body.scaleX 水平翻转。
+  //   PrepareShootAction 播 "start"（蓄力举臂）、ShootBombAction 播 "shot"
+  //   （甩出电花）再生成 SimpleBomb、收尾 "end"。
+  // 战斗素材与 UI 图标严格分离：arm/Stelevision*/1/icon.png 是武器栏紫底卡片，
+  // 只留在 HUD；这里一律用原版 fla._<形态>_5 的逐帧图（images.weaponMovies）。
+  // 找不到帧就直接不画（报缺），绝不回退到卡片或别的武器图标。
+  _weaponMovieKey(game, actor) {
+    const pow = actor.index === 0
+      ? !!game.powSelected || !!(game.shot && game.shot.owner === 0 && game.shot.pow)
+      : !!(game.shot && game.shot.owner === actor.index && game.shot.pow);
+    return pow ? `${actor.weapon}::pow` : actor.weapon;
+  }
+
   _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {
-    const weaponImage = this.images.weapons?.[actor.weapon]
-      || this.images.weapons?.['sbrick-1']
-      || this.images.weapon;
-    if (!weaponImage) return;
+    const wm = this.images.weaponMovies?.[this._weaponMovieKey(game, actor)];
+    if (!wm?.frames?.length) return;
+    const frames = wm.frames;
+    const shot = wm.shot ?? 3;
+    const end = wm.end ?? frames.length - 1;
 
     const pose = this._weaponPose(game, actor);
     if (!pose.visible || pose.released) return;
 
     const eased = pose.swing * pose.swing * (3 - 2 * pose.swing);
+    // 蓄力（swing=0）：停在 shot 标签帧 f004——武器本体最清晰、举臂待投。
+    // 出手（swing>0）：从 shot 帧向 end 帧推进（end 起是残影/空帧，不含武器
+    // 本体，交给已有的炮弹实体），所以只在 [shot, end-1] 之间选帧。
+    const idx = Math.min(end - 1, shot + Math.floor(eased * Math.max(1, end - shot - 1)));
+    const weaponImage = frames[Math.max(0, Math.min(frames.length - 1, idx))];
+    if (!weaponImage) return;
+
     // 蓄力时武器后仰（准备投掷），脱手时转到发射方向。
     const carryAngle = COMBAT.weaponCarryAngle;
     const releaseAngle = -(aim - COMBAT.weaponArtAngle) * Math.PI / 180;
     const rot = carryAngle + (releaseAngle - carryAngle) * eased;
 
-    const ws = COMBAT.weaponDrawScale;
-    const half = 39 * ws;
+    const natW = weaponImage.naturalWidth || weaponImage.width || 117;
+    const natH = weaponImage.naturalHeight || weaponImage.height || 97;
     ctx.save();
     ctx.translate(visualX, visualY);
     ctx.rotate(slope);
     // 这里用 direction（不是 ACTOR_VISUAL_FLIP*direction）：_weaponPose 的
     // 局部 x 以「人物正面为正」，weaponBackX=-46 表示背后；朝右(direction=1)
-    // 时 scale=+1 让 -46 落在屏幕左侧=人物背后。人物图集默认朝左需要翻转，
-    // 但武器是独立对称图，且 pose.x/y 已经是屏幕语义的局部偏移，再翻一次会
-    // 把背后武器甩到正面头顶（曾踩过这个坑）。
+    // 时 scale=+1 让 -46 落在屏幕左侧=人物背后（与人物翻转同步）。
     ctx.scale(direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
     ctx.translate(pose.x, pose.y);
     ctx.rotate(rot);
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 0.98;
-    // 武器贴图以中心对齐锚点：原版的武器影片锚点在人物后肩外侧，
-    // 用中心对齐才不会把武器压在人物的头脸上。
-    ctx.drawImage(weaponImage, -half, -half, 78 * ws, 78 * ws);
+    // 原版 fla._<形态>_5 的注册点是 PNG 左上角（GamePlayer 把 weaponMovie.x/y
+    // 设为 weaponX/Y=-62/-83，武器像素在该注册点右下 bbox 9..54/33..82）。
+    // 因此按注册点对齐（左上角）挂到 pose 锚点，而不是整图中心对齐——中心
+    // 对齐会把武器本体推到锚点外侧约半个画布，看起来「飘在头顶」。按原始
+    // 像素尺寸绘制（117×97，司马砸缸 14 帧态尺寸略有不同）。
+    ctx.drawImage(weaponImage, 0, 0, natW, natH);
     ctx.restore();
   }
 

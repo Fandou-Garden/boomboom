@@ -99,6 +99,44 @@ def ffdec_export(swf: Path, dest: Path) -> None:
         raise SystemExit(f"FFDec 导出失败：{swf}\n" + "\n".join(tail))
 
 
+def weapon_movie_labels(swf: Path) -> dict[str, int] | None:
+    """从 SWF 解析武器本体 sprite 的 start/shot/end 帧标签的 0 基帧号。
+
+    GamePlayer.setWeaponMoiveActionSyc 用 gotoAndPlay("start"/"shot"/"end")
+    驱动武器动画，帧边界因弹号而异（黑白家电 11 帧 end@7、司马砸缸 14 帧
+    end@9），不能硬编码。FFDec -dumpSWF 输出里，标签帧号 = 该标签前出现的
+    ShowFrame 个数；取同时含三个标签的那个 DefineSprite 块。
+    """
+    import re
+    proc = subprocess.run(["java", "-jar", FFDEC, "-dumpSWF", str(swf)],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    for i, line in enumerate(lines):
+        if "DefineSprite (chid:" not in line:
+            continue
+        j = i + 1
+        while j < len(lines) and "DefineSprite (chid:" not in lines[j]:
+            j += 1
+        block = lines[i:j]
+        seg = "\n".join(block)
+        if not all(f"name: {n}" in seg for n in ("start", "shot", "end")):
+            continue
+        frames = 0
+        labels: dict[str, int] = {}
+        for bl in block:
+            if "FrameLabel (name:" in bl:
+                m = re.search(r"name: (\w+)", bl)
+                if m and m.group(1) in ("start", "shot", "end") and m.group(1) not in labels:
+                    labels[m.group(1)] = frames
+            if "ShowFrame" in bl:
+                frames += 1
+        if all(n in labels for n in ("start", "shot", "end")):
+            return labels
+    return None
+
+
 def find_sprite(root: Path, needle: str) -> Path | None:
     """按导出符号名（不区分大小写）定位 sprite 目录。"""
     target = needle.lower()
@@ -157,10 +195,20 @@ def main() -> None:
             bullet_sprite = find_sprite(stage, f"bullet{ball_id}")
             shoot_sprite = find_sprite(stage, f"shootmovie{ball_id}")
             kaipao_sprite = None
+            # 武器本体动画 sprite：blastOut<ID>_fla._<形态>_5，带 start/shot/end
+            # 三个帧标签（对应 GamePlayer.setWeaponMoiveActionSyc 的调用）。这是
+            # 原版挂在人物后肩、蓄力举臂、出手甩出的武器本体，不是紫底武器栏
+            # icon.png，也不是 dianqikaipao（开炮火花）。FFDec 按帧导出后，
+            # start=f1、shot=f4、end=f8（SWF FrameLabel 边界，已用 -dumpSWF 核对）。
+            weapon_movie_sprite = None
             for d in sorted(stage.iterdir()):
-                if d.is_dir() and "kaipao" in d.name.lower():
+                if not d.is_dir():
+                    continue
+                low = d.name.lower()
+                if "kaipao" in low:
                     kaipao_sprite = d
-                    break
+                elif "fla._" in low:
+                    weapon_movie_sprite = d
 
             rec = {"swf": f"bomb/blastout/{swf.name}", "fps": swf_frame_rate(swf)}
             if bullet_sprite:
@@ -175,6 +223,25 @@ def main() -> None:
                 copy(fr[0], balls_out / f"shoot-{ball_id}.png")
                 rec["shootMovie"] = {"symbol": shoot_sprite.name.split("_", 3)[-1],
                                      "frames": len(fr), "file": f"assets/balls/shoot-{ball_id}.png"}
+            if weapon_movie_sprite:
+                fr = frames_of(weapon_movie_sprite)
+                wdir = balls_out / f"weapon-{ball_id}"
+                for i, p in enumerate(fr, 1):
+                    copy(p, wdir / f"f{i:03d}.png")
+                # 帧标签边界从 SWF 动态解析（黑白家电 end@7、司马砸缸 end@9），
+                # 0 基帧号 → 1 基 PNG 序号：start→f001、shot→f004、end→f00N。
+                # 全帧导出，运行时按阶段取区间；缺标签则报缺，不硬编码兜底。
+                labels = weapon_movie_labels(swf)
+                if labels:
+                    rec["weaponMovie"] = {
+                        "symbol": weapon_movie_sprite.name.split("_", 3)[-1],
+                        "frames": len(fr), "dir": f"assets/balls/weapon-{ball_id}",
+                        "start": labels["start"], "shot": labels["shot"], "end": labels["end"],
+                    }
+                else:
+                    manifest["missing"].append(f"weaponMovie labels(start/shot/end) in {swf.name}")
+            else:
+                manifest["missing"].append(f"weaponMovie(fla._?) in {swf.name}")
             if kaipao_sprite:
                 out_dir = balls_out / f"shoot-{ball_id}"
                 for i, p in enumerate(frames_of(kaipao_sprite), 1):
@@ -261,7 +328,8 @@ def main() -> None:
         "/** 由 scripts/extract_weapon_assets.py 生成，请勿手改。 */",
         "export const BALL_ASSETS = " + json.dumps({
             "balls": {k: {"fps": v.get("fps"), "bullet": v.get("bullet"), "shootMovie": v.get("shootMovie"),
-                          "shootEffect": v.get("shootEffect")} for k, v in manifest["balls"].items()},
+                          "weaponMovie": v.get("weaponMovie"), "shootEffect": v.get("shootEffect")}
+                      for k, v in manifest["balls"].items()},
             "explosions": manifest["explosions"],
             "craters": manifest["craters"],
             "missing": manifest["missing"],

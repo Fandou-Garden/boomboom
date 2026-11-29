@@ -13,6 +13,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-321.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._1_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-321",
+        "start": 0,
+        "shot": 3,
+        "end": 7
+      },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
         "frames": 51,
@@ -30,6 +38,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie331",
         "frames": 1,
         "file": "assets/balls/shoot-331.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._1_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-331",
+        "start": 0,
+        "shot": 3,
+        "end": 7
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -49,6 +65,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-322.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._2_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-322",
+        "start": 0,
+        "shot": 3,
+        "end": 7
+      },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
         "frames": 51,
@@ -66,6 +90,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie332",
         "frames": 1,
         "file": "assets/balls/shoot-332.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._2_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-332",
+        "start": 0,
+        "shot": 3,
+        "end": 7
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -85,6 +117,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-323.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._3_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-323",
+        "start": 0,
+        "shot": 3,
+        "end": 7
+      },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
         "frames": 51,
@@ -102,6 +142,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie333",
         "frames": 1,
         "file": "assets/balls/shoot-333.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._3_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-333",
+        "start": 0,
+        "shot": 3,
+        "end": 7
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -121,6 +169,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-324.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._4_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-324",
+        "start": 0,
+        "shot": 3,
+        "end": 7
+      },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
         "frames": 51,
@@ -138,6 +194,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie334",
         "frames": 1,
         "file": "assets/balls/shoot-334.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._4_5",
+        "frames": 11,
+        "dir": "assets/balls/weapon-334",
+        "start": 0,
+        "shot": 3,
+        "end": 7
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -157,6 +221,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-381.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._1_5",
+        "frames": 14,
+        "dir": "assets/balls/weapon-381",
+        "start": 0,
+        "shot": 3,
+        "end": 9
+      },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
         "frames": 51,
@@ -174,6 +246,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie391",
         "frames": 1,
         "file": "assets/balls/shoot-391.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._1_5",
+        "frames": 14,
+        "dir": "assets/balls/weapon-391",
+        "start": 0,
+        "shot": 3,
+        "end": 9
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -193,6 +273,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-382.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._2_5",
+        "frames": 14,
+        "dir": "assets/balls/weapon-382",
+        "start": 0,
+        "shot": 3,
+        "end": 9
+      },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
         "frames": 51,
@@ -210,6 +298,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie392",
         "frames": 1,
         "file": "assets/balls/shoot-392.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._2_5",
+        "frames": 13,
+        "dir": "assets/balls/weapon-392",
+        "start": 0,
+        "shot": 3,
+        "end": 8
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -229,6 +325,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-383.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._3_5",
+        "frames": 14,
+        "dir": "assets/balls/weapon-383",
+        "start": 0,
+        "shot": 3,
+        "end": 9
+      },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
         "frames": 51,
@@ -246,6 +350,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie393",
         "frames": 1,
         "file": "assets/balls/shoot-393.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._3_5",
+        "frames": 13,
+        "dir": "assets/balls/weapon-393",
+        "start": 0,
+        "shot": 3,
+        "end": 8
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -265,6 +377,14 @@ export const BALL_ASSETS = {
         "frames": 1,
         "file": "assets/balls/shoot-384.png"
       },
+      "weaponMovie": {
+        "symbol": "fla._4_5",
+        "frames": 14,
+        "dir": "assets/balls/weapon-384",
+        "start": 0,
+        "shot": 3,
+        "end": 9
+      },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
         "frames": 51,
@@ -282,6 +402,14 @@ export const BALL_ASSETS = {
         "symbol": "shootMovie394",
         "frames": 1,
         "file": "assets/balls/shoot-394.png"
+      },
+      "weaponMovie": {
+        "symbol": "fla._4_5",
+        "frames": 13,
+        "dir": "assets/balls/weapon-394",
+        "start": 0,
+        "shot": 3,
+        "end": 8
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",

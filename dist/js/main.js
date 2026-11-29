@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=50';
-import { loadImage, Terrain } from './terrain.js?v=50';
-import { RemoteMatch } from './net-client.js?v=50';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=50';
-import { Camera, projectPoint } from './camera.js?v=50';
-import { InputController } from './input.js?v=50';
-import { solvePerfect } from './ai.js?v=50';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=50';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=50';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=50';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=50';
-import { dataApi } from './data-api.js?v=50';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=50';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=50';
-import { BALL_ASSETS } from './ball-assets.js?v=50';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=51';
+import { loadImage, Terrain } from './terrain.js?v=51';
+import { RemoteMatch } from './net-client.js?v=51';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=51';
+import { Camera, projectPoint } from './camera.js?v=51';
+import { InputController } from './input.js?v=51';
+import { solvePerfect } from './ai.js?v=51';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=51';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=51';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=51';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=51';
+import { dataApi } from './data-api.js?v=51';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=51';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=51';
+import { BALL_ASSETS } from './ball-assets.js?v=51';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -1527,7 +1527,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=50' : 'assets/ui/icon-gold.png?v=50';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=51' : 'assets/ui/icon-gold.png?v=51';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1579,15 +1579,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=50" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=51" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=50" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=50" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=51" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=51" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=50" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=51" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=50' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=51' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1716,7 +1716,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=50" alt=""><img src="assets/ui/num-1.png?v=50" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=51" alt=""><img src="assets/ui/num-1.png?v=51" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1727,8 +1727,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=50" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=50" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=51" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=51" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -3004,7 +3004,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=50`).then((res) => {
+    () => fetch(`${urls.collision}?v=51`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3241,6 +3241,10 @@ async function boot() {
     let loadDone = 0;
     let armImages = {};
     let shootImages = {};
+    // 武器本体动画帧（blastOut<ID>_fla._<形态>_5）——原版挂在人物后肩、
+    // 蓄力举臂、出手甩出的那张 MovieClip。与武器栏紫底 card icon 完全分离：
+    // icon 只留在 HUD，战斗里一律画这里的原版帧。
+    let weaponMovieImages = {};
     const tick = (value) => {
       loadDone += 1;
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
@@ -3281,6 +3285,21 @@ async function boot() {
         ]);
         return [[id, normal], [`${id}::pow`, special]];
       })).then((pairs) => Object.fromEntries(pairs.flat())).then((shoot) => { shootImages = shoot; return shoot; }).then(tick),
+      // 武器本体动画帧 = shootMovie<ID> 内部的 fla._<形态>_5（带 start/shot/end
+      // 标签）。每弹号 11 帧（司马砸缸 14 帧），按 f001..fNNN 依次加载。
+      // 这是战斗里真正画的武器，绝不是武器栏 icon.png 的紫卡。
+      Promise.all(weaponIds.map(async (id) => {
+        const def = WEAPON_DEFS[id];
+        const loadFrames = (ballId) => {
+          const rec = BALL_ASSETS.balls[ballId]?.weaponMovie;
+          if (!rec) return Promise.resolve(null);
+          return Promise.all(Array.from({ length: rec.frames }, (_, i) =>
+            loadImage(`${rec.dir}/f${String(i + 1).padStart(3, '0')}.png`)))
+            .then((frames) => ({ frames, start: rec.start, shot: rec.shot, end: rec.end }));
+        };
+        const [normal, special] = await Promise.all([loadFrames(def.ballId), loadFrames(def.specialBallId)]);
+        return [[id, normal], [`${id}::pow`, special]];
+      })).then((pairs) => Object.fromEntries(pairs.flat())).then((wm) => { weaponMovieImages = wm; return wm; }).then(tick),
       // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
       loadImage('assets/projectile-carry.png').then(tick),
     ]);
@@ -3292,7 +3311,7 @@ async function boot() {
     renderer = new Renderer({
       canvas: els.canvas,
       terrain,
-      images: { back, playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages, arms: armImages, shoot: shootImages },
+      images: { back, playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages, arms: armImages, shoot: shootImages, weaponMovies: weaponMovieImages },
     });
     minimapBase = buildMinimapBase(back, terrain.sourceImage);
     // 原版命中爆炸（blastOutMovie<BombPartical>，24fps × 51 帧）在后台装载，
@@ -3306,7 +3325,7 @@ async function boot() {
     // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
     // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=50')
+      void import('./recommendation-client.js?v=51')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: currentMapId,
           getCraters: () => terrain?.craters || [],
