@@ -716,7 +716,17 @@ function effectiveCameraMode() {
   // it is (game.turn is the authoritative index). The old 'both' midpoint
   // framing is gone because it never truly centred the shooter.
   if (!game) return 'player';
-  if (game.phase === 'flight' && game.shot) return 'shot';
+  if (game.phase === 'flight' && game.shot) {
+    // SOURCE: ShootBombAction.execute() — the bomb is only added to the map
+    // after `body.actionPlaying()` is false, i.e. after THROWS/SHOT has fully
+    // played. The web engine spawns the shell on charge_release, so without
+    // this guard the camera jumped to the shell on the very first frame of
+    // the wind-up and the shooter + in-hand weapon left the screen.
+    // Keep the shooter framed until the action state reaches idle, then hand
+    // the camera to the shell; Camera smooth-damps the transition.
+    if (game.actors?.some((actor) => (actor?.fireTimer || 0) > 0)) return 'player';
+    return 'shot';
+  }
   // After the final impact nobody is "active" any more: frame both graves so
   // the death presentation stays on screen until the result leaves the gate.
   if (game.phase === 'over') return 'both';
