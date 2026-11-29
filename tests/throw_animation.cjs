@@ -13,7 +13,7 @@
  *   3. 松手后武器脱离人物，交给飞行炮弹实体
  *   4. 人物身体不被巨大武器遮挡（武器像素在人物身后一侧）
  *   5. 待机 / 移动 / 受击时不显示正面大武器
- *   6. 枪炮类武器（ActionType 1）保持原行为：武器举在身前随准星
+ *   6. 第二把原版投掷武器（司马砸缸）同样使用准备帧与 throw 持握
  */
 const puppeteer = require('puppeteer-core');
 const assert = require('node:assert/strict');
@@ -216,21 +216,24 @@ async function fireUp(page) {
   const playerWeaponWhileEnemy = s.poses[0].weapon.visible;
   check('非蓄力/出手阶段玩家不持握武器', playerWeaponWhileEnemy === false);
 
-  // ---------------------------------------------------------------- 枪炮类对照
+  // ------------------------------------------------ 第二把原版武器（司马砸缸）对照
+  // 八武器目录已下线所有枪炮类形态，运行时只有 stelevision-1..4 /
+  // sbrick-1..4 两种投掷武器；这里改测另一把仍在运行的原版武器，确认
+  // 蓄力准备帧与 throw 持握方式不因换武器而退化。
   // 引擎规则：玩家开过炮后不允许再换武器（selectWeapon 直接返回 false），
   // 所以对照场景要重开一局。
   await boot();
-  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('gun'));
+  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('sbrick-1'));
   await sleep(600);
   await fireDown(page);
   await sleep(900);
   s = await snapshot(page);
-  const gunPose = s.poses[0];
-  check('枪炮类仍为举枪（SHOWGUN 帧）', F.showgun.includes(gunPose.frame),
-    `frame=${gunPose.frame} showgun=${F.showgun.join('/')}`);
-  check('枪炮类武器仍在人物身前', gunPose.holdStyle === 'gun' && gunPose.weapon.style === 'gun',
-    `holdStyle=${gunPose.holdStyle}`);
-  await page.screenshot({ path: path.join(SHOTS, 'appliance-03-gun-compare.png') });
+  const brickPose = s.poses[0];
+  check('第二把投掷武器蓄力播准备帧', F.showthrows.includes(brickPose.frame),
+    `frame=${brickPose.frame} showthrows=${F.showthrows.join('/')}`);
+  check('第二把投掷武器仍为 throw 持握', brickPose.holdStyle === 'throw' && brickPose.weapon.style === 'throw',
+    `holdStyle=${brickPose.holdStyle}`);
+  await page.screenshot({ path: path.join(SHOTS, 'appliance-03-brick-compare.png') });
   await fireUp(page);
   await sleep(600);
 

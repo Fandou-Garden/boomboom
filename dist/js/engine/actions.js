@@ -14,10 +14,10 @@ import {
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
   WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=36';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=36';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=36';
-import { makeImpact } from './json.js?v=36';
+} from './constants.js?v=41';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=41';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=41';
+import { makeImpact } from './json.js?v=41';
 
 export function fireLocked(m, index, angle, force) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
@@ -147,7 +147,8 @@ export function fireLocked(m, index, angle, force) {
     m.stats.enemyShots += activeShots.length;
   }
 
-  if (pow) m.emit('sound', { name: 'pow' });
+  // POW 生效音 039 已在选中成功时由前端播放；这里只发炮弹自己的
+  // ShootSound，避免同一轮把道具音与开火音混用或重复播放。
   m.emit('sound', { name: 'fire', weapon: weapon.id, pow });
   const fireEvent = {
     actor: index, x: a.x, y: a.y, angle: baseAngle, force: safeForce,

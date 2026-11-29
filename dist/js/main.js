@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=36';
-import { loadImage, Terrain } from './terrain.js?v=36';
-import { RemoteMatch } from './net-client.js?v=36';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=36';
-import { Camera, projectPoint } from './camera.js?v=36';
-import { InputController } from './input.js?v=36';
-import { solvePerfect } from './ai.js?v=36';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=36';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=36';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=36';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=36';
-import { dataApi } from './data-api.js?v=36';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=36';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=36';
-import { BALL_ASSETS } from './ball-assets.js?v=36';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=41';
+import { loadImage, Terrain } from './terrain.js?v=41';
+import { RemoteMatch } from './net-client.js?v=41';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=41';
+import { Camera, projectPoint } from './camera.js?v=41';
+import { InputController } from './input.js?v=41';
+import { solvePerfect } from './ai.js?v=41';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=41';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=41';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=41';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=41';
+import { dataApi } from './data-api.js?v=41';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=41';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=41';
+import { BALL_ASSETS } from './ball-assets.js?v=41';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -159,12 +159,14 @@ class SoundEngine {
     //   useProp(); also PropShortCutView.as:90/97 (keys 1-8), WeaponPropBar.as:61,
     //   SoulPropBar.as:142, CustomPropBar.as:99. Skill cards AND POW selection
     //   therefore share this one ID — there is no separate "POW select" sound.
-    // 039 = GameLiving.as:1550 / GamePlayer.as:515 doUseItemAnimation(), i.e.
-    //   the prop actually taking effect (POW ball / item use), NOT the click.
+    // 039 = GamePlayer.__usingItem / __usingSpecialKill 后进入
+    //   doUseItemAnimation()：普通道具与特殊技能生效都在选中成功时播放。
+    //   MapView.spellKill() 的 097 是另一条技能动画，不能拿它替代 039。
     this.sampleMap = {
       select: '008',
       'skill-select': '008',
       'pow-select': '008',
+      'skill-use': '039',
       heal: '039',
       pow: '039',
       carry: '039',
@@ -286,9 +288,8 @@ class SoundEngine {
         this.sampleError = `${id}: ${error?.message || error}`;
       }
     };
-    // UI clicks must always use the original 008/039 samples — never the
-    // browser synth. Decode just those two first so the feedback is instant
-    // even while the 2 MB weapon/boom set is still streaming.
+    // UI clicks and prop effects must always use original samples — never the
+    // browser synth. Decode the small 008/039 set first for prompt feedback.
     this.uiSampleLoading = Promise.all(['008', '039'].map(loadOne));
     this.sampleLoading = Promise.all(Object.keys(this.sampleFiles).map(loadOne)).then(() => this.buffers.size);
     return this.sampleLoading;
@@ -505,7 +506,7 @@ class SoundEngine {
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     const volumes = {
-      fire: 0.95, explosion: 1, heal: 0.7, pow: 0.8, death: 0.9,
+      fire: 0.95, explosion: 1, heal: 0.7, pow: 0.8, carry: 0.8, death: 0.9,
       select: 0.55, 'skill-select': 0.55, 'pow-select': 0.55,
       'turn-self': 0.62, 'turn-enemy': 0.5, win: 0.7, lose: 0.7,
       '048': 0.75, '067': 0.6, '014': 0.55,
@@ -582,7 +583,7 @@ class SoundEngine {
     // which is exactly the fake "not from the source" audio. Wait for the
     // (tiny) UI decode instead, then stay silent if it truly failed.
     if (id && !buffer && !retried) {
-      const uiClick = ['select', 'skill-select', 'pow-select', 'pow', 'heal', 'carry', 'critical'].includes(name);
+      const uiClick = ['select', 'skill-select', 'skill-use', 'pow-select', 'pow', 'heal', 'carry', 'critical'].includes(name);
       const pending = uiClick ? this.uiSampleLoading : this.sampleLoading;
       if (pending) {
         Promise.resolve(pending).then(() => this.play(name, weapon, true, pow));
@@ -850,6 +851,42 @@ function updateSkillButtons(phase) {
   }
 }
 
+let powPulseAnimation = null;
+let powPulseGlow = null;
+function syncPowPulse(ready) {
+  const button = els.pow;
+  if (!button) return;
+  if (!ready) {
+    powPulseAnimation?.cancel();
+    powPulseAnimation = null;
+    powPulseGlow?.remove();
+    powPulseGlow = null;
+    button.style.removeProperty('animation');
+    button.style.removeProperty('filter');
+    return;
+  }
+  // Chrome Performance 同场景对照：滤镜/阴影动画会让手机 GPU 在 POW
+  // 选中附近停顿约 300ms。保留金光脉冲，但静态阴影只绘制一次，动画仅
+  // 改变独立光晕层的 opacity，由合成器插值，不再重绘按钮或做滤镜。
+  button.style.animation = 'none';
+  button.style.filter = 'none';
+  if (powPulseAnimation || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const glow = document.createElement('span');
+  glow.setAttribute('aria-hidden', 'true');
+  Object.assign(glow.style, {
+    position: 'absolute', inset: '-8px', borderRadius: '50%',
+    boxShadow: '0 0 25px rgba(255, 214, 100, 0.82)',
+    pointerEvents: 'none', opacity: '0.25',
+  });
+  button.append(glow);
+  powPulseGlow = glow;
+  powPulseAnimation = glow.animate([
+    { opacity: 0.25, offset: 0 },
+    { opacity: 0.9, offset: 0.5 },
+    { opacity: 0.25, offset: 1 },
+  ], { duration: 1800, iterations: Infinity, easing: 'ease-in-out' });
+}
+
 function syncUI() {
   if (!game) return;
   const p = game.player;
@@ -1029,6 +1066,7 @@ function syncUI() {
     els.pow.classList.toggle('is-ready', powReady);
     els.pow.classList.toggle('is-selected', game.powSelected);
     els.pow.setAttribute('aria-pressed', String(game.powSelected));
+    syncPowPulse(powReady);
     els.pow.setAttribute('aria-label', powReady || game.powSelected
       ? `POW 已充能 ${powPct}%，${game.powSelected ? '已选中，用蓝色主键发射' : '点击选择，不直接发射'}`
       : `POW 大招未充能，当前 ${powPct}%`);
@@ -1360,7 +1398,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=36' : 'assets/ui/icon-gold.png?v=36';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=41' : 'assets/ui/icon-gold.png?v=41';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1412,15 +1450,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=36" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=41" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=36" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=36" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=41" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=41" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=36" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=41" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=36' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=41' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1549,7 +1587,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=36" alt=""><img src="assets/ui/num-1.png?v=36" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=41" alt=""><img src="assets/ui/num-1.png?v=41" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1560,8 +1598,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=36" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=36" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=41" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=41" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -1880,6 +1918,10 @@ function useSkillSlot(index) {
     // before useProp(), so the click feedback is immediate rather than after the
     // engine echo. We mirror that timing here.
     sound.play('skill-select');
+    // LocalPlayer.usePropAtLive() -> GamePlayer.__usingItem()
+    // -> doUseItemAnimation(): 技能卡在选中成功时即生效，039 紧随其后；
+    // skill-select 引擎回声只更新 UI，不能再播一次。
+    sound.play('skill-use');
   }
   return success;
 }
@@ -1908,6 +1950,10 @@ function usePowShortcut() {
     // PropShortCutView / SoulPropBar) calls SoundManager.instance.play("008")
     // before useProp — so POW selection plays 008 immediately, not on echo.
     sound.play('pow-select');
+    // Player.isSpecialSkill=true -> GamePlayer.__usingSpecialKill()
+    // -> doUseItemAnimation()：039 在 POW 选中时播放，不在开炮时再响。
+    // 取消选中不进入这个生效分支。
+    if (game.powSelected) sound.play('pow');
   }
   return success;
 }
@@ -2342,6 +2388,18 @@ function actorScreenRect(actor) {
 function exposeTestApi() {
   if (!isTest) return;
   window.__GUNNY_TEST__ = {
+    // 性能录制专用的轻量状态：snapshot() 会同步求一次完整推荐，不能放在
+    // rAF 轮询里，否则测试探针本身就制造长任务并污染 Chrome Performance。
+    combatState() {
+      if (!game) return null;
+      return {
+        phase: game.phase,
+        winner: game.winner,
+        selectedSkill: game.selectedSkill,
+        powSelected: game.powSelected,
+        playerShots: game.stats?.playerShots || 0,
+      };
+    },
     snapshot() {
       if (!game) return null;
       const metrics = game.metrics();
@@ -2809,7 +2867,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=36`).then((res) => {
+    () => fetch(`${urls.collision}?v=41`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -2947,23 +3005,18 @@ function setupMapPicker() {
   });
 }
 
-/* ---------- 战斗加载过场 ----------
- * Shown between "确认进入战斗" (map picker / first boot) and the first battle
- * frame. It renders the chosen map backdrop, both fighters, the map name and a
- * real progress bar fed by the boot resource promises; it never sits on top of
- * gameplay because it is removed before the frame loop starts.
- * SOURCE: GameView.as / MapView.as build the battle stage from MapInfo before
- * the scene appears — this is the web equivalent of that staged entry. */
+/* ---------- 横屏加载过场 ----------
+ * 只呈现真实资源进度；提示原文固定，不加额外等待。
+ * 服务端版仍直接进房，站点版资源就绪后沿用既有过场隐藏。 */
 const loadUi = {
-  bar: null, pct: null, track: null, step: null, tip: null, audio: null,
+  bar: null, pct: null, track: null,
 };
 
-function setLoadProgress(percent, step) {
+function setLoadProgress(percent) {
   const p = Math.max(0, Math.min(100, Math.round(percent)));
   if (loadUi.bar) loadUi.bar.style.width = `${p}%`;
   if (loadUi.pct) loadUi.pct.textContent = `${p}%`;
   if (loadUi.track) loadUi.track.setAttribute('aria-valuenow', String(p));
-  if (step && loadUi.step) loadUi.step.textContent = step;
 }
 
 function hideLoadingScreen() {
@@ -2984,32 +3037,8 @@ function prepareLoadingScreen() {
   loadUi.bar = document.getElementById('loadBar');
   loadUi.pct = document.getElementById('loadPct');
   loadUi.track = document.getElementById('loadBarTrack');
-  loadUi.step = document.getElementById('loadStep');
-  loadUi.tip = document.getElementById('loadTip');
-  loadUi.audio = document.getElementById('loadAudioBtn');
-  const nameEl = document.getElementById('loadMapName');
-  const idEl = document.getElementById('loadMapId');
-  const backdrop = document.getElementById('loadBackdrop');
-  if (nameEl) nameEl.textContent = currentMap.name;
-  if (idEl) idEl.textContent = String(currentMap.id);
-  if (backdrop) backdrop.src = `assets/map-${currentMap.id}-back.jpg`;
-  if (loadUi.tip) {
-    loadUi.tip.textContent = `${currentMap.name} · ${currentMap.trait} · 可破坏地形`;
-  }
-  setLoadProgress(6, '正在准备战场');
-  // Audio still needs a gesture on a fresh page load. The original has no
-  // loading SoundID, so the button only unlocks the existing 1001 BGM.
-  if (loadUi.audio) {
-    loadUi.audio.hidden = sound.enabled;
-    loadUi.audio.addEventListener('click', async () => {
-      const ok = await sound.unlock();
-      if (ok) {
-        sound.enterBattleLoading();
-        loadUi.audio.hidden = true;
-        loadUi.audio.blur();
-      }
-    });
-  }
+  setLoadProgress(6);
+  // 音频由整页首次手势统一解锁，加载页不再额外堆放按钮。
   return true;
 }
 
@@ -3025,14 +3054,19 @@ async function boot() {
     }
     // 首次手势解锁音频。以前依赖加载屏上的「点击开启音效」按钮，服务端版
     // 不再显示加载屏，所以改成监听整页的第一次点击 / 按键（捕获阶段，一次性）。
-    const unlockOnGesture = () => {
+    const unlockOnGesture = (event) => {
+      // #sound 按钮自己负责解锁：捕获阶段若先解锁，按钮的 toggle 会读到
+      // 相反状态，第一次点「开启音效」反而变成静音。跳过它，保留监听等
+      // 下一次手势。
+      const target = event.target;
+      if (target instanceof Element && target.closest('#sound')) return;
       unlockSound();
       window.removeEventListener('pointerdown', unlockOnGesture, true);
       window.removeEventListener('keydown', unlockOnGesture, true);
     };
     window.addEventListener('pointerdown', unlockOnGesture, true);
     window.addEventListener('keydown', unlockOnGesture, true);
-    setLoadProgress(8, '正在读取战场清单');
+    setLoadProgress(8);
     if (els.buildVersion) els.buildVersion.textContent = `v${BUILD_VERSION}`;
     const craterArtUrls = {
       50: { shape: 'assets/crater-50.png', brink: 'assets/craterbrink-50.png' },
@@ -3067,7 +3101,7 @@ async function boot() {
     let shootImages = {};
     const tick = (value) => {
       loadDone += 1;
-      setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84, `正在装载战场资源 ${loadDone}/${LOAD_STEPS}`);
+      setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
       return value;
     };
     const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, carryImage] = await Promise.all([
@@ -3108,7 +3142,7 @@ async function boot() {
       // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
       loadImage('assets/projectile-carry.png').then(tick),
     ]);
-    setLoadProgress(94, '正在部署双方角色');
+    setLoadProgress(94);
     projectileImages['carry'] = carryImage;
     // 黑白家电四态外观仅在房间缩略图上区分；战斗中四态统一使用默认持武图
     // weapon-appliance.png 与弹丸图 projectile-appliance.png，弹道/伤害/爆炸/坑洞完全一致。
@@ -3127,6 +3161,16 @@ async function boot() {
       || Math.min(window.innerWidth, window.innerHeight) < 520;
     game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
     await game.ready();
+    // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
+    // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
+    if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
+      void import('./recommendation-client.js?v=41')
+        .then(({ startRecommendationWorker }) => startRecommendationWorker({
+          mapId: currentMapId,
+          getCraters: () => terrain?.craters || [],
+        }))
+        .catch((error) => console.warn('recommendation worker unavailable, keeping in-thread search', error));
+    }
     setupInput();
     setupEvents();
     setupMinimap();
@@ -3148,7 +3192,7 @@ async function boot() {
       openWeaponPicker({ force: true });
     }
     syncOrientationNotice();
-    setLoadProgress(100, '战场就绪');
+    setLoadProgress(100);
     paintWallet();
     // Lift the ducked loading BGM back to battle level, then fade the screen.
     sound.exitBattleLoading();

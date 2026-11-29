@@ -122,6 +122,13 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(selected.stats.playerShots, 0, 'selecting a skill must not fire');
       assert.equal((await audioEvents(page, 'fire')).length, 0, 'selection must not play fire');
       assert.equal((await audioEvents(page, 'pow')).length, 0, 'selection must not play POW');
+      await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
+      const skillSelect = await audioEvents(page, 'skill-select');
+      const skillUse = await audioEvents(page, 'skill-use');
+      assert.equal(skillSelect.length, 1, 'mouse skill selection must click once');
+      assert.equal(skillSelect[0].sample, '008', 'skill click must use RightPropBar Sound008');
+      assert.equal(skillUse.length, 1, 'mouse skill selection must apply the item sound once');
+      assert.equal(skillUse[0].sample, '039', 'skill activation must use doUseItemAnimation Sound039');
       assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'skillExtra2', 'skill button must release focus');
 
       await page.keyboard.down('Space');
@@ -176,6 +183,8 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(s.stats.playerShots, 0, 'number key must only select');
       assert.equal((await audioEvents(page, 'fire')).length, 0);
       assert.equal((await audioEvents(page, 'skill-select'))[0].sample, '008', 'selection must use original UI sound 008');
+      assert.equal((await audioEvents(page, 'skill-use')).length, 1, 'number-key skill activation must play once');
+      assert.equal((await audioEvents(page, 'skill-use'))[0].sample, '039', 'skill activation must use original Sound039');
 
       await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', {
         key: '2', code: 'Digit2', bubbles: true, repeat: true,
@@ -199,13 +208,17 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(s.phase, 'player', 'R must not fire');
       assert.equal(s.stats.playerShots, 0, 'R must not launch a shell');
       assert.equal((await audioEvents(page, 'fire')).length, 0, 'R selection must not play launch sound');
-      assert.equal((await audioEvents(page, 'pow')).length, 0, 'R selection must not play POW impact sound');
+      assert.equal((await audioEvents(page, 'pow')).length, 1, 'R selection must apply POW sound once');
+      assert.equal((await audioEvents(page, 'pow'))[0].sample, '039', 'POW activation must use original Sound039');
+      assert.equal((await audioEvents(page, 'pow-select')).at(-1).sample, '008', 'POW click must use original Sound008');
 
       await page.keyboard.press('r');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().powSelected === false);
       assert.equal((await snapshot(page)).stats.playerShots, 0, 'R cancel must not fire');
+      assert.equal((await audioEvents(page, 'pow')).length, 1, 'POW cancel must not replay activation sound');
       await page.keyboard.press('r');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().powSelected === true);
+      assert.equal((await audioEvents(page, 'pow')).length, 2, 'each successful POW selection must play once');
 
       // Skills are CARDS since the stamina rework: the scatter card played above
       // can no longer be toggled off (a second press would play another card).
@@ -224,11 +237,12 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
         api.setAngle(26);
         api.setEnergy(100);
       });
+      await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
       await page.keyboard.press('r');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().powSelected === true);
+      assert.equal((await audioEvents(page, 'pow')).length, 1, 'clean POW selection must activate Sound039 once');
       const plan = await page.evaluate(() => window.__GUNNY_TEST__.recommendation());
       assert.equal(plan.reachable, true, 'POW recommendation must verify');
-      await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
       await page.evaluate((p) => window.__GUNNY_TEST__.firePlayer(p.angle, p.force), plan);
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().stats.playerShots === 1, { timeout: 3000 });
       s = await snapshot(page);
@@ -242,7 +256,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       // SOURCE: bombconfig Special 弹 391 —— 司马砸缸大招 Amount=1（单发），
       // 所以一次大招只有一次发射音，且用的是 Special ShootSound 113。
       assert.equal(fire.length, 1, 'sbrick POW volley (Amount=1) must emit one launch sound');
-      assert.equal(pow.length, 1, 'POW activation must emit item sound once');
+      assert.equal(pow.length, 1, 'firing must not replay the selection-time POW sound');
       assert.equal(fire[0].sample, '113');
       assert.equal(pow[0].sample, '039');
       assert.ok(fire[0].peak > 0 && pow[0].peak > 0, 'source samples must produce audio');
@@ -281,7 +295,8 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       assert.equal(s.stats.playerShots, 1, 'R + Space must launch one shell');
       await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
       assert.equal((await audioEvents(page, 'fire')).length, 1);
-      assert.equal((await audioEvents(page, 'pow')).length, 1);
+      assert.equal((await audioEvents(page, 'pow')).length, 1, 'POW sound belongs to selection, not launch');
+      assert.equal((await audioEvents(page, 'pow'))[0].sample, '039');
       assert.equal(logs.length, 0, `B2 console: ${logs.join(' | ')}`);
       out.powByKeyboard = { shots: s.stats.playerShots, pow: s.playerVolley.pow };
       await page.close();
@@ -378,9 +393,12 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
     // D. Explicit mute must not block charging or firing.
     {
       const { page, logs } = await open(browser);
-      // 首次手势会自动解锁音频（加载屏按钮已移除），所以这一下点击先解锁再静音。
+      // 音效按钮必须自己管理解锁：首次点「开启音效」不能反过来静音。
       await page.click('#sound');
-      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === false);
+      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === true, { timeout: 5000 });
+      assert.equal((await snapshot(page)).audio.userMuted, false, 'first sound click must enable audio');
+      await page.click('#sound');
+      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === false, { timeout: 5000 });
       const muted = await snapshot(page);
       assert.equal(muted.audio.userMuted, true);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
@@ -490,6 +508,10 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       await page.touchscreen.tap(skill.x, skill.y);
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().selectedSkill === 'scatter');
       assert.equal((await audioEvents(page, 'fire')).length, 0, 'touch skill tap must not fire');
+      assert.equal((await audioEvents(page, 'skill-select')).length, 1, 'touch skill must click once');
+      assert.equal((await audioEvents(page, 'skill-select'))[0].sample, '008');
+      assert.equal((await audioEvents(page, 'skill-use')).length, 1, 'touch skill must activate once');
+      assert.equal((await audioEvents(page, 'skill-use'))[0].sample, '039');
       const fire = await center(page, '#fire');
       await page.touchscreen.touchStart(fire.x, fire.y);
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().charging === true, { timeout: 1200 });

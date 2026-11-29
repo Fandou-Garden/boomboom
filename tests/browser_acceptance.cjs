@@ -284,6 +284,10 @@ async function runViewport(browser, width, height) {
   assert.equal(afterPowClick.snapshot.powSelected, true, 'POW selection should arm');
   assert.equal(afterPowClick.snapshot.phase, 'player', 'POW click must never fire');
   assert.equal(afterPowClick.snapshot.stats.playerShots, shotsBeforePow, 'POW click must not launch a shell');
+  const powSelectionAudio = afterPowClick.snapshot.audio.events.filter((event) => event.name === 'pow');
+  assert.equal(powSelectionAudio.length, 1, 'POW selection must activate Sound039 once');
+  assert.equal(powSelectionAudio[0].sample, '039');
+  assert.ok(afterPowClick.snapshot.audio.events.some((event) => event.name === 'pow-select' && event.sample === '008'));
 
   await page.evaluate(() => window.__GUNNY_TEST__.audioReset());
   await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
@@ -298,22 +302,20 @@ async function runViewport(browser, width, height) {
   const audioNames = new Set(audioEvents.map((event) => event.name));
   // 6a7d302: the original Flash build has no standalone hit SoundID — the
   // explosion sample is the hit feedback, so the old synthesized chime is gone.
-  for (const name of ['fire', 'explosion', 'pow']) {
+  for (const name of ['fire', 'explosion']) {
     assert.ok(audioNames.has(name), `real battle must emit ${name} audio`);
     const event = [...audioEvents].reverse().find((item) => item.name === name && item.peak > 0.00001);
     assert.ok(event, `${name} must produce a non-zero audio waveform`);
   }
   // 极·司马砸缸 普通弹：ShootSound 116 / BombSound 107；大招 ShootSound 113 /
-  // BombSound 105；POW 出手仍复用道具音 039。
+  // BombSound 105；道具生效音 039 已在选中时播放，开火不得重复。
   assert.ok(afterCalibration.snapshot.audio.samples.includes('113'), 'sbrick pow fire sample 113 must decode');
   assert.ok(afterCalibration.snapshot.audio.samples.includes('105'), 'sbrick pow bomb sample 105 must decode');
-  assert.ok(afterCalibration.snapshot.audio.samples.includes('039'), 'original item/pow sample 039 must decode');
+  assert.equal(audioNames.has('pow'), false, 'POW launch must not replay selection-time Sound039');
   const fireEvent = [...audioEvents].reverse().find((event) => event.name === 'fire');
   const boomEvent = [...audioEvents].reverse().find((event) => event.name === 'explosion');
-  const powEvent = [...audioEvents].reverse().find((event) => event.name === 'pow');
   assert.equal(fireEvent.sample, '113', 'sbrick POW fire must play Special ShootSound 113');
   assert.equal(boomEvent.sample, '105', 'sbrick POW explosion must play Special BombSound 105');
-  assert.equal(powEvent.sample, '039', 'POW must reuse original item sound 039');
   const volleyAngle = afterCalibration.snapshot.playerVolley.angle;
   const volleyFrom = { ...afterCalibration.snapshot.playerVolley.from };
 

@@ -95,7 +95,12 @@ test('parity: POW fires the special ball with the fixed +50% damage', () => {
     setup: (m) => m.command({ type: 'pow', value: 100 }),
     angle: 22, force: 1125,
   });
-  assert.equal(r.seq, 11);
+  // 原版 039 是 doUseItemAnimation() 在「选中 POW / 技能生效」时播放，
+  // 不在开炮时再响；因此引擎只保留炮弹自己的 ShootSound + BombSound。
+  assert.equal(r.seq, 10);
+  assert.deepEqual(r.events, [
+    '5:pow-select', '6:sound', '7:fire', '8:sound', '9:impact', '10:volley-resolve',
+  ]);
   assert.equal(r.lastImpact.damage, 510);
   assert.equal(r.lastImpact.type, 'actor');
   assert.equal(r.lastImpact.shell, 0);

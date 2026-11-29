@@ -14,15 +14,15 @@ import {
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=36';
-import { nextWind } from './physics.js?v=36';
-import { GoRand } from './rng.js?v=36';
-import { chooseShotForWeapon, triangularNoise } from './ai.js?v=36';
+} from './constants.js?v=41';
+import { nextWind } from './physics.js?v=41';
+import { GoRand } from './rng.js?v=41';
+import { chooseShotForWeapon, triangularNoise } from './ai.js?v=41';
 import {
   beginTurnLocked, finishResolveLocked, fireLocked, healLocked, updateFlightLocked,
-} from './actions.js?v=36';
-import { buildSnapshot } from './snapshot.js?v=36';
-import { aiPlanJson } from './json.js?v=36';
+} from './actions.js?v=41';
+import { buildSnapshot } from './snapshot.js?v=41';
+import { aiPlanJson } from './json.js?v=41';
 
 function makeActor(overrides) {
   return {
