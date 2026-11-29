@@ -201,7 +201,7 @@ export const WEAPON_DEFS = {
     id: 'stelevision-1', family: 'stelevision', form: 1,
     label: '极·黑白家电（普通形态）', trait: '高角 · 四维均衡',
     source: 'Template 7023 · Pic Stelevision · Ball 321/331 · Crater 321/331',
-    templateId: 7023, pic: 'Stelevision', refineryLevel: 0,
+    templateId: 7023, originalTemplateId: 7014, pic: 'Stelevision', refineryLevel: 0,
     ballId: '321', specialBallId: '331', addWoundBallId: '3212', multiBallId: '3211', specialIIBallId: '881',
     projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
     weaponSprite: 'weapon-stelevision-1',
@@ -210,7 +210,7 @@ export const WEAPON_DEFS = {
     id: 'stelevision-2', family: 'stelevision', form: 2,
     label: '极·黑白家电（形态Ⅱ）', trait: '高角 · 四维均衡',
     source: 'Template 70231 · Pic Stelevision2 · Ball 322/332 · Crater 321/331',
-    templateId: 70231, pic: 'Stelevision2', refineryLevel: 1,
+    templateId: 70231, originalTemplateId: 70141, pic: 'Stelevision2', refineryLevel: 1,
     ballId: '322', specialBallId: '332', addWoundBallId: '3222', multiBallId: '3221', specialIIBallId: '882',
     projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
     weaponSprite: 'weapon-stelevision-2',
@@ -219,7 +219,7 @@ export const WEAPON_DEFS = {
     id: 'stelevision-3', family: 'stelevision', form: 3,
     label: '极·黑白家电（形态Ⅲ）', trait: '高角 · 四维均衡',
     source: 'Template 70232 · Pic Stelevision3 · Ball 323/333 · Crater 321/331',
-    templateId: 70232, pic: 'Stelevision3', refineryLevel: 2,
+    templateId: 70232, originalTemplateId: 70142, pic: 'Stelevision3', refineryLevel: 2,
     ballId: '323', specialBallId: '333', addWoundBallId: '3232', multiBallId: '3231', specialIIBallId: '883',
     projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
     weaponSprite: 'weapon-stelevision-3',
@@ -228,7 +228,7 @@ export const WEAPON_DEFS = {
     id: 'stelevision-4', family: 'stelevision', form: 4,
     label: '极·黑白家电（形态Ⅳ）', trait: '高角 · 四维均衡',
     source: 'Template 70233 · Pic Stelevision4 · Ball 324/334 · Crater 321/331',
-    templateId: 70233, pic: 'Stelevision4', refineryLevel: 3,
+    templateId: 70233, originalTemplateId: 70143, pic: 'Stelevision4', refineryLevel: 3,
     ballId: '324', specialBallId: '334', addWoundBallId: '3242', multiBallId: '3241', specialIIBallId: '884',
     projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
     weaponSprite: 'weapon-stelevision-4',
@@ -279,6 +279,21 @@ export const WEAPON_DEFS = {
 //   'throw' —— ActionType 0。武器挂在人物后肩上方（GameCharacter.weaponX/Y），
 //              准备时播 SHOWTHROWS(28,29,30)，出手时播 THROWS(31..35)。
 //   'gun'   —— ActionType 1。武器举在人物身前并随准星旋转，沿用原版 SHOWGUN。
+//
+// 黑白家电背层：原版 TemplateAlllist.xml 里 7014/70141/70142/70143 是同一把
+// VIP 电视的换模板形态，Pic 依次为 television/television2/television3/television4。
+// 本作八形态运行时另有 7023/70231/70232/70233 代号，与上面一一对应。
+// 战斗背层一律按 TemplateID 查 Pic，禁止按武器 key 猜，更不能把 7014 的
+// 红绿基础版套到 70141/70142 上。
+export const APPLIANCE_PIC_BY_TEMPLATE = Object.freeze({
+  7014: 'television', 70141: 'television2', 70142: 'television3', 70143: 'television4',
+  7023: 'television', 70231: 'television2', 70232: 'television3', 70233: 'television4',
+});
+
+export function appliancePicForTemplate(templateId) {
+  return APPLIANCE_PIC_BY_TEMPLATE[Number(templateId)] || null;
+}
+
 for (const id of Object.keys(WEAPON_DEFS)) {
   const w = WEAPON_DEFS[id];
   w.actionType = ballFor(w.ballId).actionType;
@@ -291,6 +306,8 @@ for (const id of Object.keys(WEAPON_DEFS)) {
   w.icon = `assets/weapon-${id}.png`;
   w.hold = [`assets/arm/${id}-hold-0.png`, `assets/arm/${id}-hold-1.png`];
   w.show = `assets/arm/${id}-show.png`;
+  // 战斗背层 Pic 只由 TemplateID 决定（见 APPLIANCE_PIC_BY_TEMPLATE）。
+  w.armPic = appliancePicForTemplate(w.originalTemplateId ?? w.templateId);
   // 飞行炮弹是 BallID 对应的 bullet<ID>，不是武器图标；大招用自己的 Special 弹。
   w.projectileArt = `assets/balls/bullet-${w.ballId}.png`;
   w.specialProjectileArt = `assets/balls/bullet-${w.specialBallId}.png`;

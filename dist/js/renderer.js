@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=51';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=51';
-import { projectPoint } from './camera.js?v=51';
-import { WEAPON_DEFS } from './engine/constants.js?v=51';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=52';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=52';
+import { projectPoint } from './camera.js?v=52';
+import { WEAPON_DEFS, appliancePicForTemplate } from './engine/constants.js?v=52';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -28,6 +28,17 @@ export const ACTOR_FRAMES = {
   showthrows: [33, 34, 34],
   throws: [34, 35],
 };
+
+// 黑白家电战斗背层（arm/<Pic>/1/1/game.png，13×3 × 114×95）用的是原版
+// GameCharacter.as 的帧号，和上面女性训练场人物图集的帧号不是同一套。
+// SHOWTHROWS → THROWS → HIDETHROWS 必须照源码顺序走，不能拿蓄力开始当投掷。
+const APPLIANCE_FRAMES = Object.freeze({
+  carry: 0,                              // STAND 0：银灰家电背在身后
+  showThrows: [28, 29, 30, 30, 30],       // GameCharacter.SHOWTHROWS
+  throws: [31, 32, 33, 34],               // GameCharacter.THROWS 前四帧
+  hideThrows: 35,                         // GameCharacter.HIDETHROWS = THROWS 末帧
+});
+const APPLIANCE_RELEASE_SECONDS = 0.35;
 const FIRE_ANIM_SECONDS = 0.28;
 const HURT_ANIM_SECONDS = 0.5;
 
@@ -326,12 +337,54 @@ export class Renderer {
   }
 
   poseForActor(game, actor) {
+    const appliance = this._appliancePose(game, actor);
     return {
       frame: this._frameForActor(game, actor),
       weaponVisible: this._weaponVisible(game, actor),
       holdStyle: this._holdStyle(game, actor),
       weapon: this._weaponPose(game, actor),
+      // 不把 HTMLImageElement 塞进测试快照，避免 Puppeteer 序列化失败。
+      appliance: appliance ? { pic: appliance.pic, frame: appliance.frame, phase: appliance.phase } : null,
     };
+  }
+
+  // 黑白家电专用：按当前武器 TemplateID 查到的原版战斗背层。
+  // 返回 null 表示这不是黑白家电（或素材缺失），渲染层维持原有投掷逻辑。
+  // 帧序：待机/瞄准/蓄力 → carry(0)；松手 → SHOWTHROWS → THROWS →
+  // HIDETHROWS；收招 → 回到 carry。蓄力期间绝不隐藏、绝不提前播投掷。
+  _appliancePose(game, actor) {
+    const local = WEAPON_DEFS[actor.weapon] || null;
+    const runtime = this._weaponDef(game, actor) || local;
+    if ((local?.family || runtime?.family) !== 'stelevision') return null;
+    const templateId = runtime?.originalTemplateId ?? runtime?.templateId
+      ?? local?.originalTemplateId ?? local?.templateId;
+    const pic = appliancePicForTemplate(templateId) || local?.armPic || null;
+    if (!pic) return null;
+    const sheet = this.images.applianceBack?.[pic] || this.images.arms?.[actor.weapon]?.[1];
+    if (!sheet) return null;
+
+    let frame = APPLIANCE_FRAMES.carry;
+    let phase = 'carry';
+    if ((actor.fireTimer || 0) > 0) {
+      const p = clamp(1 - actor.fireTimer / FIRE_ANIM_SECONDS, 0, 0.999);
+      if (p >= 0.8) {
+        frame = APPLIANCE_FRAMES.hideThrows;
+        phase = 'hidethrows';
+      } else {
+        frame = APPLIANCE_FRAMES.throws[
+          Math.floor(p / 0.8 * APPLIANCE_FRAMES.throws.length)
+        ];
+        phase = 'throws';
+      }
+    } else if (this._releaseHolding(game, actor)) {
+      const elapsed = performance.now() - (game._releaseAt || 0);
+      const p = clamp(elapsed / (APPLIANCE_RELEASE_SECONDS * 1000), 0, 0.999);
+      frame = APPLIANCE_FRAMES.showThrows[
+        Math.floor(p * APPLIANCE_FRAMES.showThrows.length)
+      ];
+      phase = 'showthrows';
+    }
+    return { pic, frame, phase, sheet };
   }
 
   // 持握武器的几何（人物局部坐标，x 向人物正面为正，y 向上为负）。
@@ -692,15 +745,21 @@ export class Renderer {
 
     const weaponVisible = actor.alive && this._weaponVisible(game, actor);
     const holdStyle = this._holdStyle(game, actor);
+    const appliance = this._appliancePose(game, actor);
 
     // SOURCE: PrepareShootAction / ShootBombAction — 投掷类（ActionType 0）
     // 蓄力时武器挂在 GameCharacter.weaponX/Y（左后肩上方），出手时随 THROWS
-    // 动作从后肩抡到炮口再脱手。必须用独立的 78×78 武器图按 _weaponPose 的
-    // swing 几何绘制，不能用「角色+武器」持武图集：那张 arm/*-hold-1.png
-    // 的每一帧武器都抱在身前且完全静止，画出来就是「把家电举着不动」，
-    // 丢掉了原版真正的抡臂甩出（9be1a23 改成持武图集时引入的回归）。
-    if (weaponVisible && holdStyle === 'throw') {
+    // 动作从后肩抡到炮口再脱手。黑白家电改用原版 arm/<Pic>/1/1/game.png
+    // 背层逐帧（含 SHOWTHROWS→THROWS→HIDETHROWS），不再叠 shootMovie 的
+    // 红色替代帧；司马砸缸等其他投掷武器维持原来的武器 MovieClip 逻辑。
+    if (weaponVisible && holdStyle === 'throw' && !appliance) {
       this._drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim);
+    }
+
+    // 原版战斗背层是「纯武器」贴图集，与人物同坐标、同缩放、同水平翻转，
+    // 不随瞄准角度单独旋转。必须先画武器、再画人物，才能压出「背在身后」。
+    if (appliance) {
+      this._drawApplianceBack(ctx, appliance, visualX, visualY, slope, walkWave, direction);
     }
 
     // Prone combat avatar from the original 3×13 GameCharacter sheet. The
@@ -765,6 +824,30 @@ export class Renderer {
       ? !!game.powSelected || !!(game.shot && game.shot.owner === 0 && game.shot.pow)
       : !!(game.shot && game.shot.owner === actor.index && game.shot.pow);
     return pow ? `${actor.weapon}::pow` : actor.weapon;
+  }
+
+  // 用原版 arm/<Pic>/1/1/game.png 的一整格（114×95，含透明边距）绘制背层。
+  // 变换与人物完全一致：同一 visualX/Y、同一 slope + walkWave、同一
+  // ACTOR_VISUAL_FLIP * direction 水平翻转、同一 characterScale；没有瞄准角
+  // 旋转、没有额外锚点补偿，因此家电会跟着人物翻面而不是跟着炮口转。
+  _drawApplianceBack(ctx, appliance, visualX, visualY, slope, walkWave, direction) {
+    const { sheet, frame } = appliance;
+    const sx = (frame % 13) * COMBAT.characterFrameWidth;
+    const sy = Math.floor(frame / 13) * COMBAT.characterFrameHeight;
+    ctx.save();
+    ctx.translate(visualX, visualY);
+    ctx.rotate(slope + walkWave * 0.012);
+    ctx.scale(ACTOR_VISUAL_FLIP * direction, 1);
+    ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 0.98;
+    ctx.drawImage(
+      sheet,
+      sx, sy, COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
+      -COMBAT.characterFrameWidth / 2, -COMBAT.characterAnchorY,
+      COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
+    );
+    ctx.restore();
   }
 
   _drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, aim) {

@@ -18,7 +18,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-import { WEAPON_DEFS, BALL_DEFS, WEAPON_ORDER } from '../dist/js/engine/constants.js';
+import { WEAPON_DEFS, BALL_DEFS, WEAPON_ORDER, appliancePicForTemplate } from '../dist/js/engine/constants.js';
 import { BALL_ASSETS } from '../dist/js/ball-assets.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,6 +61,24 @@ test('八把武器的每个美术引用都存在且大小写完全一致', () =>
     }
   }
   assert.deepEqual(missing, [], `缺失资源：\n${missing.join('\n')}`);
+});
+
+test('黑白家电背层按 TemplateID 查 Pic，不套 7014 基础版', () => {
+  assert.equal(appliancePicForTemplate(70141), 'television2', '70141 → television2');
+  assert.equal(appliancePicForTemplate(70142), 'television3', '70142 → television3');
+  assert.equal(appliancePicForTemplate(7014), 'television', '7014 → 红绿基础版 television');
+  assert.notEqual(appliancePicForTemplate(70141), appliancePicForTemplate(7014));
+  assert.equal(WEAPON_DEFS['stelevision-2'].armPic, 'television2');
+  assert.equal(WEAPON_DEFS['stelevision-3'].armPic, 'television3');
+  // 导出的 1/1 game.png 必须是原版 1482×285（13×3 × 114×95），
+  // 且不能是 icon/show 那类单帧图。
+  for (const id of ['stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4']) {
+    const file = path.join(DIST, WEAPON_DEFS[id].hold[1]);
+    const header = readFileSync(file).subarray(0, 24);
+    assert.equal(header.subarray(1, 4).toString('ascii'), 'PNG', `${id} 必须是 PNG`);
+    assert.equal(header.readUInt32BE(16), 1482, `${id} 背层宽度`);
+    assert.equal(header.readUInt32BE(20), 285, `${id} 背层高度`);
+  }
 });
 
 test('飞行炮弹用真正的 bullet<ID> 位图，不是武器图标', () => {

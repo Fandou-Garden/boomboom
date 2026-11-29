@@ -150,11 +150,11 @@ try {
   fs.writeFileSync(path.join(OUT, `facing-${LABEL}-summary.json`), JSON.stringify(results, null, 2));
 
   // 引擎的 facing 只是数值；人物到底朝着哪边还取决于渲染层的水平翻转符号。
-  // 这里锁死符号与三处人物绘制（正常 / 持武 / 倒地），避免以后再被改回去。
+  // 这里锁死符号与四处绘制（正常 / 持武 / 黑白家电背层 / 倒地），避免以后再被改回去。
   const renderer = fs.readFileSync(path.join(ROOT, 'dist', 'js', 'renderer.js'), 'utf8');
   assert.match(renderer, /const ACTOR_VISUAL_FLIP = -1;/, '人物图集默认朝左，视觉翻转必须是 -facing');
-  assert.equal((renderer.match(/ctx\.scale\(ACTOR_VISUAL_FLIP \* direction/g) || []).length, 3,
-    '人物、持武图、倒地动画三处必须共用同一个翻转符号');
+  assert.equal((renderer.match(/ctx\.scale\(ACTOR_VISUAL_FLIP \* direction/g) || []).length, 4,
+    '人物、持武图、黑白家电背层、倒地动画四处必须共用同一个翻转符号');
 
   // 回归断言：facing 恒等于「面向对手」，且与弹道 vx 同号。
   const face = (row, id) => row.actors.find((a) => a.id === id).facing;
