@@ -76,6 +76,15 @@ let camera = null;
 let game = null;
 let input = null;
 let minimapBase = null;
+// 两阶段启动：页面加载只取「共享资源」（角色/武器/弹丸/坑洞图），地图的
+// 前景/背景/碰撞等完整资源等到玩家明确进入战斗时才加载。这里的变量保存
+// 阶段1结果，供阶段2（enterBattle）构造 Renderer 时复用。
+let sharedImages = null;
+let sharedCraterArtUrls = null;
+let armImages = {};
+let applianceBackImages = {};
+let shootImages = {};
+let weaponMovieImages = {};
 // Small-map backing store. The world is projected with ONE uniform scale
 // (canvas height / world height), so the viewport frame aspect always equals
 // the main canvas viewport aspect. Horizontal letterboxing is filled with the
@@ -108,6 +117,10 @@ let lastTurnKey = '';
 let lastDialAngle = null;
 let portraitDismissed = false;
 let booted = false;
+/** 是否已进入战斗（enterBattle 完成）。选图/房间阶段为 false，frame 不跑战斗循环。 */
+let battleActive = false;
+/** 当前进入战斗使用的地图 id（区别于 URL 里 ?map= 的默认值）。 */
+let battleMapId = null;
 let minimapDrag = null;
 let selectedWeaponId = 'sbrick-1';
 let weaponPickerBuilt = false;
@@ -2784,6 +2797,14 @@ function exposeTestApi() {
     mapLoad: (id) => startMapLoad(id),
     openMapPicker: () => openMapPicker(),
     closeMapPicker: () => closeMapPicker(),
+    /** 第二项验收：进入战斗才加载完整地图资源。 */
+    enterBattle: (id) => enterBattle(id),
+    battleState: () => ({
+      active: battleActive, entering: battleEntering, mapId: battleMapId,
+      error: window.__GUNNY_BATTLE_ERROR__ || '', retry: !!battleRetry,
+      terrainLoaded: !!terrain, rendererLoaded: !!renderer, gameReady: !!game,
+    }),
+    retryBattle: () => battleRetry?.(),
     // SOURCE: SimpleBomb.BombImp emits damage + critical separately. This
     // test-only hook replays one WASM event and lets the browser rendering of
     // a critical / the result cards be asserted deterministically.
@@ -3193,10 +3214,101 @@ function closeMapPicker() {
   lastFrame = performance.now();
 }
 
-function goToMap(mapId) {
-  const url = new URL(location.href);
-  url.searchParams.set('map', mapId);
-  location.href = url.toString();
+/** 是否正在进入战斗（防止「进入战场」/「开始战斗」连点重复加载）。 */
+let battleEntering = false;
+/** 进入战斗失败后的重试回调（由失败的那次 enterBattle 注入）。 */
+let battleRetry = null;
+
+/**
+ * 玩家明确进入战斗时才加载选中地图的完整资源：前景 fore.webp、背景 back.jpg、
+ * 碰撞 map.gz（本地引擎）、以及战斗所需地图配置。资源全部就绪、game.ready() 后
+ * 才启动帧循环与开局计时。失败保留重试入口，不静默吞错。
+ *
+ * 房间的「开始战斗」与离线的「进入战场」都走这里；不再用 ?map= 整页重载，
+ * 避免重载时提前拉取默认地图或上一次选中的地图。URL 的 ?map= 仍同步到选中
+ * 地图（replaceState，不重载），让 standalone-api 的碰撞加载读到正确 id。
+ */
+async function enterBattle(mapId, { wantWeaponPicker = false } = {}) {
+  if (battleActive || battleEntering) return true;
+  battleEntering = true;
+  battleRetry = () => enterBattle(mapId, { wantWeaponPicker });
+  const id = String(mapId);
+  battleMapId = id;
+  const t0 = performance.now();
+  try {
+    prepareLoadingScreen();
+    setLoadProgress(6);
+    closeMapPicker();
+    // 同步 URL 但不重载：standalone-api 的 boot() 会从 ?map= 读碰撞数据文件。
+    const url = new URL(location.href);
+    url.searchParams.set('map', id);
+    history.replaceState(null, '', url.toString());
+
+    // foreground（可挖地形）+ 原版坑洞图；background；碰撞 map.gz 由
+    // RemoteMatch→standalone-api 在构造时按需加载，三者都只针对选中的 id。
+    const [back, loadedTerrain] = await Promise.all([
+      loadImage(`assets/map-${id}-back.jpg`),
+      Terrain.load({ foregroundUrl: `assets/map-${id}-fore.webp`, craterArtUrls: sharedCraterArtUrls }),
+    ]);
+    setLoadProgress(72);
+    terrain = loadedTerrain;
+    renderer = new Renderer({
+      canvas: els.canvas,
+      terrain,
+      images: { back, ...sharedImages },
+    });
+    minimapBase = buildMinimapBase(back, terrain.sourceImage);
+    void loadExplosionSheets(renderer);
+    camera = new Camera();
+    const lowPower = window.matchMedia?.('(pointer: coarse)').matches
+      || Math.min(window.innerWidth, window.innerHeight) < 520;
+    setLoadProgress(86);
+    game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
+    // 碰撞数据解压 + 引擎初始化 + 首帧快照，全部就绪后才开局。
+    await game.ready();
+    setLoadProgress(96);
+
+    // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
+    if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
+      void import('./recommendation-client.js?v=53')
+        .then(({ startRecommendationWorker }) => startRecommendationWorker({
+          mapId: id,
+          getCraters: () => terrain?.craters || [],
+        }))
+        .catch((error) => console.warn('recommendation worker unavailable, keeping in-thread search', error));
+    }
+
+    const minimapTitle = document.querySelector('.minimap-title');
+    if (minimapTitle) minimapTitle.textContent = getMap(id)?.name || '';
+    battleActive = true;
+    booted = true;
+    measureLayout();
+    selectedWeaponId = game.weapon || selectedWeaponId;
+    setLoadProgress(100);
+    sound.exitBattleLoading();
+    window.setTimeout(hideLoadingScreen, 220);
+    lastFrame = performance.now();
+    requestAnimationFrame(frame);
+    if (wantWeaponPicker) openWeaponPicker({ force: true });
+    if (window.__GUNNY_BATTLE_LOAD_MS__) window.__GUNNY_BATTLE_LOAD_MS__(Math.round(performance.now() - t0));
+    return true;
+  } catch (error) {
+    window.__GUNNY_BATTLE_ERROR__ = error?.stack || String(error);
+    console.error('进入战斗失败', error);
+    hideLoadingScreen();
+    showToast(`地图 ${getMap(id)?.name || id} 加载失败，请重试`, { alert: true, duration: 5000 });
+    // 失败后 game 可能处于半初始化状态，清掉以便重试时干净重建。
+    game = null;
+    terrain = null;
+    renderer = null;
+    camera = null;
+    minimapBase = null;
+    battleActive = false;
+    booted = false;
+    return false;
+  } finally {
+    battleEntering = false;
+  }
 }
 
 function setupMapPicker() {
@@ -3210,8 +3322,8 @@ function setupMapPicker() {
     paintMapPicker();
   });
   els.mapConfirm.addEventListener('click', () => {
-    // 进入战场 = 明确的战斗意图，沿用 ?map= 让两套引擎拿到干净地形。
-    goToMap(selectedMapId);
+    // 「进入战场」= 明确的战斗意图，此时才加载选中地图的完整资源。
+    void enterBattle(selectedMapId);
   });
   els.mapButton?.addEventListener('click', (event) => {
     if (event.detail === 0) return;
@@ -3306,40 +3418,34 @@ async function boot() {
     // 2026-11-29：运行时只保留八个武器形态 —— 极·黑白家电×4 与 极·司马砸缸×4。
     // 每个武器独立的持武图与弹丸图按 weaponKey 加载，其余武器不再加载。
     const weaponIds = WEAPON_ORDER;
-    const mapBackUrl = `assets/map-${currentMapId}-back.jpg`;
-    // 无损 WebP（逐像素一致，见 tests/verify_map_parity.py 的 PNG 原图），
-    // 比同内容 PNG 小约 25%。
-    const mapForeUrl = `assets/map-${currentMapId}-fore.webp`;
     // Reflect the chosen map in the minimap header (was hard-coded "亚特兰蒂斯").
+    // 真正的地图资源（fore/back/collision）延后到 enterBattle，阶段1只加载
+    // 与地图无关的共享资源，避免打开选图/房间时提前拉取默认地图。
     const minimapTitle = document.querySelector('.minimap-title');
     if (minimapTitle) minimapTitle.textContent = currentMap.name;
+    sharedCraterArtUrls = craterArtUrls;
     // Progress is reported per resolved resource so the bar reflects real work
-    // instead of a fake timer.
-    const LOAD_STEPS = 11;
+    // instead of a fake timer. 阶段1共 9 步（原 11 步去掉地图 back + Terrain）。
+    const LOAD_STEPS = 9;
     let loadDone = 0;
-    let armImages = {};
-    let applianceBackImages = {};
-    let shootImages = {};
     // 武器本体动画帧（blastOut<ID>_fla._<形态>_5）——原版挂在人物后肩、
     // 蓄力举臂、出手甩出的那张 MovieClip。与武器栏紫底 card icon 完全分离：
     // icon 只留在 HUD，战斗里一律画这里的原版帧。
-    let weaponMovieImages = {};
+    armImages = {};
+    applianceBackImages = {};
+    shootImages = {};
+    weaponMovieImages = {};
     const tick = (value) => {
       loadDone += 1;
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
       return value;
     };
-    // 11 load steps; skip the arms/shoot/weaponMovie slots here — carryImage
+    // 9 load steps; skip the arms/shoot/weaponMovie slots here — carryImage
     // is the last (paper-plane teleport shell) image, not the 8th (arms) slot.
-    const [back, playerSheet, enemySheet, shell, loadedTerrain, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
-      loadImage(mapBackUrl).then(tick),
+    const [playerSheet, enemySheet, shell, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
       loadImage('assets/character-player-sheet.png').then(tick),
       loadImage('assets/character-enemy-sheet.png').then(tick),
       loadImage('assets/shell-bomb.png').then(tick),
-      Terrain.load({
-        foregroundUrl: mapForeUrl,
-        craterArtUrls,
-      }).then(tick),
       Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/weapon-${id}.png`)])).then(Object.fromEntries).then(tick),
       // 飞行炮弹 = BallList 的 bullet<ID>（普通）与 bullet<SpecialID>（大招），
       // 由 boom_img 的 blastout<ID>.swf 导出；绝不是武器图标。
@@ -3396,67 +3502,47 @@ async function boot() {
       // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
       loadImage('assets/projectile-carry.png').then(tick),
     ]);
-    setLoadProgress(94);
+    setLoadProgress(92);
     projectileImages['carry'] = carryImage;
     // 四形态的战斗背层按 TemplateID 查 Pic 后单独索引；弹道/伤害/爆炸/坑洞
     // 完全沿用既有规则，这里只决定「背上画哪张原版家电」。
-    terrain = loadedTerrain;
-    renderer = new Renderer({
-      canvas: els.canvas,
-      terrain,
-      images: { back, playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages, arms: armImages, applianceBack: applianceBackImages, shoot: shootImages, weaponMovies: weaponMovieImages },
-    });
-    minimapBase = buildMinimapBase(back, terrain.sourceImage);
-    // 原版命中爆炸（blastOutMovie<BombPartical>，24fps × 51 帧）在后台装载，
-    // 不阻塞首屏；装载完成前仍由粒子/闪光提供反馈，不会出现空白帧。
-    void loadExplosionSheets(renderer);
-    camera = new Camera();
-    const lowPower = window.matchMedia?.('(pointer: coarse)').matches
-      || Math.min(window.innerWidth, window.innerHeight) < 520;
-    game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
-    await game.ready();
-    // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
-    // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
-    if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=53')
-        .then(({ startRecommendationWorker }) => startRecommendationWorker({
-          mapId: currentMapId,
-          getCraters: () => terrain?.craters || [],
-        }))
-        .catch((error) => console.warn('recommendation worker unavailable, keeping in-thread search', error));
-    }
+    // 阶段1只缓存共享资源，Renderer / terrain / game 全部延后到 enterBattle。
+    sharedImages = {
+      playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages,
+      arms: armImages, applianceBack: applianceBackImages, shoot: shootImages,
+      weaponMovies: weaponMovieImages,
+    };
     setupInput();
     setupEvents();
     setupMinimap();
     setupMapPicker();
     exposeTestApi();
     if (isCheat) setupCheatPanel();
-    booted = true;
-    measureLayout();
-    selectedWeaponId = game.weapon || selectedWeaponId;
-    // 开局先选地图（无 ?map= 且非测试/作弊时）；选完重载后再弹武器选择器。
-    // 服务端版由个人房间负责选图/选武器，不弹站点版首屏选择器。
-    const serverMode = dataApi.isServer();
-    const showMapPicker = !hasExplicitMap && !isTest && !isCheat && !serverMode;
-    if (showMapPicker) {
-      openMapPicker();
-    } else if (isTest || serverMode) {
-      els.weaponPicker.hidden = true;
-    } else {
-      openWeaponPicker({ force: true });
-    }
     syncOrientationNotice();
     setLoadProgress(100);
     paintWallet();
-    // Lift the ducked loading BGM back to battle level, then fade the screen.
     sound.exitBattleLoading();
     window.setTimeout(hideLoadingScreen, 220);
-    // 首屏资源（WASM/地图）就绪后再解码音效，第一个手势仍能命中原始采样。
     sound.preload();
-    showToast(serverMode
-      ? '房间已就绪 · 选择地图与武器后开始战斗'
-      : '开局先选武器 · 1–8 选战斗道具 · 右下按住蓄力并松手发射', { duration: 5200 });
-    requestAnimationFrame(frame);
+    // 阶段1只决定「入口UI」，不启动战斗、不启动 frame：
+    //  - 服务端版：房间层由 initServerMode 显示，等「开始战斗」再 enterBattle；
+    //  - 离线无 ?map=：先显示选图面板，点「进入战场」再 enterBattle；
+    //  - 离线 ?map= 直达 / test / cheat：自动进入战斗。
+    const serverMode = dataApi.isServer();
+    // 离线版只要没有明确 ?map=，一律先选图（含 test 模式）——「进入战场」
+    // 才是加载完整地图资源的触发点。作弊模式直达；服务端版等「开始战斗」。
+    const showMapPicker = !hasExplicitMap && !isCheat && !serverMode;
+    if (serverMode) {
+      els.weaponPicker.hidden = true;
+      showToast('房间已就绪 · 选择地图与武器后开始战斗', { duration: 5200 });
+    } else if (showMapPicker) {
+      openMapPicker();
+      showToast('开局先选地图 · 封面已全部就绪', { duration: 4200 });
+    } else {
+      // 有明确 ?map= 或作弊模式直达战斗；武器选择器在资源就绪后弹出。
+      const wantWeaponPicker = hasExplicitMap && !isCheat;
+      void enterBattle(currentMapId, { wantWeaponPicker });
+    }
   } catch (error) {
     window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);
     console.error(error);
@@ -3477,6 +3563,11 @@ window.__GUNNY_HOOKS__ = {
   paintWallet,
   restartMatch,
   showToast,
+  /** 房间「开始战斗」：资源就绪后才开局计时。 */
+  enterBattle: (mapId) => enterBattle(mapId),
+  battleState: () => ({ active: battleActive, entering: battleEntering, mapId: battleMapId,
+    error: window.__GUNNY_BATTLE_ERROR__ || '', retry: !!battleRetry }),
+  retryBattle: () => battleRetry?.(),
   playSound: (name, weapon = null, pow = false, carry = false) => sound.play(name, weapon, false, pow, carry),
   /** 原版按场景切换 BGM；战前加载无独立音乐，只用同一条 loop 压低音量。 */
   audioScene: (scene, mapId = null) => sound.setScene(scene, mapId),

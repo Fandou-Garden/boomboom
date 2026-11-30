@@ -754,12 +754,23 @@ async function doStrengthen(button) {
 
 async function startBattle(button) {
   button.disabled = true;
+  const mapId = state.room?.mapId;
   try {
+    // 「开始战斗」是明确的战斗意图：先加载选中地图的完整资源并等游戏就绪，
+    // 资源就绪后才让服务端开局计时（避免加载期间倒计时空转）。
+    setStatus('正在加载地图资源…', false);
+    const ready = window.__GUNNY_HOOKS__?.enterBattle
+      ? await window.__GUNNY_HOOKS__.enterBattle(mapId)
+      : true;
+    if (!ready) {
+      setStatus('地图加载失败，请点击重试', true);
+      return;
+    }
     const result = await dataApi.startBattle();
     state.currentBattleId = result.battleId;
     // 原版 GameViewBase 按 LoadMapsItems.xml 的 BackMusic 播放战斗音乐；
     // 地图编号 ≠ 音乐编号（如 1157 -> 1071），映射见 audio-scenes.js。
-    window.__GUNNY_HOOKS__?.audioScene?.('battle', state.room?.mapId);
+    window.__GUNNY_HOOKS__?.audioScene?.('battle', mapId);
     hideLayer();
     setStatus('', false);
     window.__GUNNY_HOOKS__?.playSound?.('008');
@@ -1027,13 +1038,14 @@ export async function initServerMode() {
 
   try {
     const room = await dataApi.getRoom();
-    // 前端显示层由 ?map= 决定，服务端房间状态是权威：二者不一致时统一到房间。
+    // 服务端房间状态是权威。URL 的 ?map= 只做展示同步（replaceState，不重载），
+    // 绝不在进房时 location.replace —— 那会提前拉取地图完整资源并重载页面。
+    // 真正的地图资源由「开始战斗」经 enterBattle(room.mapId) 加载。
     const urlMap = params.get('map');
-    if ((urlMap && urlMap !== room.mapId) || (!urlMap && room.mapId !== '1156')) {
+    if (urlMap !== room.mapId) {
       const next = new URL(location.href);
       next.searchParams.set('map', room.mapId);
-      location.replace(next.href);
-      return;
+      history.replaceState(null, '', next.href);
     }
     renderRoom(room);
     showLayer();
