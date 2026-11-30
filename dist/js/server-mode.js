@@ -109,7 +109,7 @@ function buildLayer() {
       <div class="room-shell"></div>
       <!-- 左上角客户端版本号：房间层盖住了战斗界面的 #buildVersion，这里单独
            复刻一份，与站点版同一版本号，进房/战斗中始终可见。 -->
-      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v3.0.13</span>
+      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v3.0.14</span>
 
       <!-- 左侧 2×2 玩家位（room.xml: asset.room.roomBg 408×425；
            MatchRoomView.initTileList SimpleTileList(2) + 4×RoomPlayerItem） -->
