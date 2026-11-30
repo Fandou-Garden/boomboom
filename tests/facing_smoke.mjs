@@ -120,6 +120,17 @@ try {
     await page.keyboard.up(key);
     await sleep(350);
   };
+  const holdKeyCapture = async (key, ms, name) => {
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.down(key);
+    await sleep(ms);
+    const s = await state();
+    const file = await shot(name);
+    results.push({ name, ...s, file: path.basename(file) });
+    await page.keyboard.up(key);
+    await sleep(350);
+    return s;
+  };
 
   await record('01-initial');
   await holdKey('ArrowLeft', 550);
@@ -127,12 +138,16 @@ try {
   await holdKey('ArrowRight', 550);
   await record('03-after-right');
 
+  // 原版左右键同时承担转身与移动：按住期间头/身体必须跟随 walkDirection。
+  const heldLeft = await holdKeyCapture('ArrowLeft', 550, '04-left-held');
+  const heldRight = await holdKeyCapture('ArrowRight', 550, '05-right-held');
+
   // 把敌人换到玩家左侧：面向对手应当变成 -1，且开炮弹道 vx 为负。
   const px = (await state()).actors[0].x;
   await page.evaluate((x) => window.__GUNNY_TEST__.setPosition(1, Math.max(90, x - 260)), px);
   await sleep(700);
   // 生产环境通常关闭 debug 换位；此时换边/开火断言的前提不成立，跳过即可。
-  await record('04-enemy-left');
+  await record('06-enemy-left');
 
   // 蓄力并开火，捕捉炮弹初速方向。
   await page.evaluate(() => document.activeElement?.blur?.());
@@ -155,23 +170,34 @@ try {
   assert.match(renderer, /const ACTOR_VISUAL_FLIP = -1;/, '人物图集默认朝左，视觉翻转必须是 -facing');
   assert.equal((renderer.match(/ctx\.scale\(ACTOR_VISUAL_FLIP \* direction/g) || []).length, 4,
     '人物、持武图、黑白家电背层、倒地动画四处必须共用同一个翻转符号');
+  assert.match(renderer,
+    /const direction = actor\.walkDirection \? Math\.sign\(actor\.walkDirection\) : facing;/,
+    '爬行走位时头/身体必须跟随移动方向，站定后才恢复面向对手；弹道仍用 actor.facing');
 
   // 回归断言：facing 恒等于「面向对手」，且与弹道 vx 同号。
-  const face = (row, id) => row.actors.find((a) => a.id === id).facing;
-  assert.equal(face(results[0], 'player'), 1, '开局：敌人在右，玩家应朝右');
-  assert.equal(face(results[0], 'enemy'), -1, '开局：敌人在右，敌人应朝左');
-  assert.equal(face(results[1], 'player'), 1, '向左走后松手：仍须面向右侧敌人');
-  assert.equal(face(results[2], 'player'), 1, '向右走后松手：仍须面向右侧敌人');
+  const row = (name) => results.find((r) => r.name === name);
+  const face = (r, id) => r.actors.find((a) => a.id === id).facing;
+  const walk = (r, id) => r.actors.find((a) => a.id === id).walkDirection;
+  assert.equal(face(row('01-initial'), 'player'), 1, '开局：敌人在右，玩家应朝右');
+  assert.equal(face(row('01-initial'), 'enemy'), -1, '开局：敌人在右，敌人应朝左');
+  assert.equal(face(row('02-after-left'), 'player'), 1, '向左走后松手：仍须面向右侧敌人');
+  assert.equal(face(row('03-after-right'), 'player'), 1, '向右走后松手：仍须面向右侧敌人');
+  // 按住方向键的那一帧：视觉方向跟随移动方向，但 facing（弹道）不变。
+  assert.equal(walk(heldLeft, 'player'), -1, '按住左键时 walkDirection=-1，头应朝左');
+  assert.equal(walk(heldRight, 'player'), 1, '按住右键时 walkDirection=1，头应朝右');
+  assert.equal(face(heldLeft, 'player'), 1, '走位时 facing 仍面向对手，弹道不跟着移动方向跑');
+  assert.equal(face(heldRight, 'player'), 1, '走位时 facing 仍面向对手，弹道不跟着移动方向跑');
   // 无论敌人在左还是在右，炮弹初速方向都必须与人物朝向同号。
   if (fired.shots.length > 0) {
     const dir = face(fired, 'player');
     assert.equal(Math.sign(fired.shots[0].vx), dir, '炮弹方向必须与人物朝向一致');
     assert.equal(face(charging, 'player'), dir, '蓄力准备与开火朝向不得突变');
   }
-  const swapped = results[3].actors[1].x < results[3].actors[0].x;
+  const enemyLeft = row('06-enemy-left');
+  const swapped = enemyLeft.actors[1].x < enemyLeft.actors[0].x;
   if (swapped) {
-    assert.equal(face(results[3], 'player'), -1, '敌人换到左侧：玩家应立刻朝左');
-    assert.equal(face(results[3], 'enemy'), 1, '敌人换到左侧：敌人应立刻朝右');
+    assert.equal(face(enemyLeft, 'player'), -1, '敌人换到左侧：玩家应立刻朝左');
+    assert.equal(face(enemyLeft, 'enemy'), 1, '敌人换到左侧：敌人应立刻朝右');
     assert.equal(face(charging, 'player'), -1, '蓄力准备：朝向须与出手方向一致');
     assert.equal(face(fired, 'player'), -1, '开火：朝向不得突然翻转');
     assert.ok(fired.shots.length > 0 && fired.shots[0].vx < 0, '朝左开火时炮弹 vx 必须为负');

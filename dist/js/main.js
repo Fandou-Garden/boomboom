@@ -1,18 +1,18 @@
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=52';
-import { loadImage, Terrain } from './terrain.js?v=52';
-import { RemoteMatch } from './net-client.js?v=52';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=52';
-import { Camera, projectPoint } from './camera.js?v=52';
-import { InputController } from './input.js?v=52';
-import { solvePerfect } from './ai.js?v=52';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=52';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=52';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=52';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=52';
-import { dataApi } from './data-api.js?v=52';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=52';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=52';
-import { BALL_ASSETS } from './ball-assets.js?v=52';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=53';
+import { loadImage, Terrain } from './terrain.js?v=53';
+import { RemoteMatch } from './net-client.js?v=53';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=53';
+import { Camera, projectPoint } from './camera.js?v=53';
+import { InputController } from './input.js?v=53';
+import { solvePerfect } from './ai.js?v=53';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=53';
+import { MAPS, getMap, resolveMapId } from './maps.js?v=53';
+import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=53';
+import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=53';
+import { dataApi } from './data-api.js?v=53';
+import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=53';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=53';
+import { BALL_ASSETS } from './ball-assets.js?v=53';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -221,6 +221,9 @@ class SoundEngine {
       '063': 'assets/audio/sound-063-win.mp3',
       '064': 'assets/audio/sound-064-lose.mp3',
       '100': 'assets/audio/sound-100-boom-appliance.mp3',
+      // BallList ID=10016（飞行传送弹）：ShootSound=114 / BombSound=102。
+      '102': 'assets/audio/sound-102-boom-fruit.mp3',
+      '114': 'assets/audio/sound-114-fire-fruit.mp3',
       '107': 'assets/audio/sound-107-boom-brick.mp3',
       '110': 'assets/audio/sound-110-fire-appliance.mp3',
       '116': 'assets/audio/sound-116-fire-brick.mp3',
@@ -594,14 +597,19 @@ class SoundEngine {
     window.setTimeout(read, 0);
   }
 
-  play(name, weapon = null, retried = false, pow = false) {
+  play(name, weapon = null, retried = false, pow = false, carry = false) {
     if (!this.enabled) return;
     // Removed: the invented browser "hit" chime. The original has no hit
     // SoundID; explosion audio is the hit feedback.
     if (name === 'hit') return;
     let id = this.sampleMap[name];
-    if (name === 'fire') id = (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
-    else if (name === 'explosion') id = (pow ? this.specialBoomSamples : this.boomSamples)[weapon] || id;
+    if (name === 'fire') {
+      // SOURCE: BallList ID=10016 ShootSound="114"。飞行弹出手不能用当前武器的开火音。
+      id = carry ? '114' : (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
+    } else if (name === 'explosion') {
+      // SOURCE: BallList ID=10016 BombSound="102"。落点传送同样吃这颗弹的命中音。
+      id = carry ? '102' : (pow ? this.specialBoomSamples : this.boomSamples)[weapon] || id;
+    }
     const buffer = id ? this.buffers.get(id) : null;
     // Every sound with a real SoundID must play that original sample. The old
     // code fell back to a synthesized chime while samples were still loading,
@@ -611,7 +619,7 @@ class SoundEngine {
       const uiClick = ['select', 'skill-select', 'skill-use', 'pow-select', 'pow', 'heal', 'carry', 'critical'].includes(name);
       const pending = uiClick ? this.uiSampleLoading : this.sampleLoading;
       if (pending) {
-        Promise.resolve(pending).then(() => this.play(name, weapon, true, pow));
+        Promise.resolve(pending).then(() => this.play(name, weapon, true, pow, carry));
         return;
       }
     }
@@ -1421,7 +1429,7 @@ function handleEvent(type, data = {}) {
   if (type === 'toast') {
     showToast(data.text || '', { duration: 4200 });
   } else if (type === 'sound') {
-    sound.play(data.name, data.weapon, false, !!data.pow);
+    sound.play(data.name, data.weapon, false, !!data.pow, !!data.carry);
   } else if (type === 'reset') {
     lastTurnKey = '';
     lastDialAngle = null;
@@ -1609,7 +1617,7 @@ function rewardLabel(kind) {
 }
 
 function rewardIcon(kind) {
-  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=52' : 'assets/ui/icon-gold.png?v=52';
+  return kind === 'stone' ? 'assets/ui/icon-stones.png?v=53' : 'assets/ui/icon-gold.png?v=53';
 }
 
 /** Repaint the always-on wallet chips (top-left under the minimap). */
@@ -1661,15 +1669,15 @@ function setupResultCards(win, resultData = {}) {
   row.innerHTML = rewards.map((prize, i) => `
     <button class="result-card" type="button" data-card="${i}" data-kind="${prize.kind}" data-amount="${prize.amount}" aria-label="第 ${i + 1} 张卡，点击翻开">
       <span class="card-inner">
-        <span class="card-back"><img src="assets/ui/card-back.png?v=52" alt="" draggable="false"></span>
+        <span class="card-back"><img src="assets/ui/card-back.png?v=53" alt="" draggable="false"></span>
         <span class="card-flip" aria-hidden="true"></span>
         <span class="card-face">
-          <img class="card-face-bg" src="assets/ui/card-face.png?v=52" alt="" draggable="false">
-          <img class="card-frame" src="assets/ui/card-selected.png?v=52" alt="" draggable="false">
+          <img class="card-face-bg" src="assets/ui/card-face.png?v=53" alt="" draggable="false">
+          <img class="card-frame" src="assets/ui/card-selected.png?v=53" alt="" draggable="false">
           ${prize.kind === 'coin'
-            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=52" alt="Gold" draggable="false">'
+            ? '<img class="card-gold-label" src="assets/ui/card-gold-label.png?v=53" alt="Gold" draggable="false">'
             : ''}
-          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=52' : rewardIcon(prize.kind)}" alt="" draggable="false">
+          <img class="card-icon" src="${prize.kind === 'coin' ? 'assets/ui/card-gold.png?v=53' : rewardIcon(prize.kind)}" alt="" draggable="false">
           <b>+${prize.amount}</b><small>${rewardLabel(prize.kind)}</small>
         </span>
       </span>
@@ -1798,7 +1806,7 @@ function showResult(data) {
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=52" alt=""><img src="assets/ui/num-1.png?v=52" alt=""></span>
+        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=53" alt=""><img src="assets/ui/num-1.png?v=53" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
           <p>${settleNote}</p>
@@ -1809,8 +1817,8 @@ function showResult(data) {
       <div class="settle-main">
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
-            <img class="hero-light" src="assets/ui/character-light.png?v=52" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=52" alt="" draggable="false">
+            <img class="hero-light" src="assets/ui/character-light.png?v=53" alt="" draggable="false">
+            <img class="hero-figure" src="assets/ui/hero-figure.png?v=53" alt="" draggable="false">
             <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
           </div>
           <div class="settle-team">
@@ -2175,11 +2183,16 @@ function useCarryShortcut() {
   unlockSound();
   if (!canUsePlayerUi()) return false;
   if (game.phase !== 'player' || game.charging) return false;
+  // SOURCE: WeaponPropBar.__itemClicked() 先播 008，再调用 _self.useFly()。
+  sound.play('select');
   if (!game.canCarry) {
     showToast('飞行已用过：每回合只能飞行一次', { alert: true, duration: 2000 });
     return false;
   }
   if (game.toggleCarry()) {
+    // SOURCE: useFlyImp() -> useItem(10016) -> GamePlayer.doUseItemAnimation() 播 039。
+    // 取消选中不进入这个生效分支，和原版一致。
+    if (game.carryArmed) sound.play('carry');
     showToast(game.carryArmed
       ? '飞行已就绪：下一发是传送弹，落到哪里你就飞到哪里'
       : '已取消飞行', { duration: 2200 });
@@ -2477,12 +2490,8 @@ function setupEvents() {
   });
   els.carryButton?.addEventListener('click', (event) => {
     if (event.detail === 0 || !game) return;
-    unlockSound();
-    if (game.toggleCarry()) {
-      showToast(game.carryArmed
-        ? '飞行已就绪：下一发是传送弹，落到哪里你就飞到哪里'
-        : '已取消飞行', { duration: 2200 });
-    }
+    // 和 F 键共用同一条路径：008 按键音 + 039 道具生效音，避免两条入口漂移。
+    useCarryShortcut();
     els.carryButton.blur();
   });
   els.weaponConfirm.addEventListener('click', () => confirmWeaponChoice());
@@ -2763,7 +2772,7 @@ function exposeTestApi() {
     force: () => game?.force ?? null,
     charging: () => !!game?.charging,
     audioReady: () => sound.ready(),
-    audioPlay: (name, weapon = null) => { sound.play(name, weapon); },
+    audioPlay: (name, weapon = null, pow = false, carry = false) => { sound.play(name, weapon, false, pow, carry); },
     mapState: () => ({
       currentMapId,
       core: MAP_MANIFEST.core.map((m) => m.id),
@@ -3088,7 +3097,7 @@ function startMapLoad(id) {
     () => loadImage(urls.thumb),
     () => loadImage(urls.fore),
     () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=52`).then((res) => {
+    () => fetch(`${urls.collision}?v=53`).then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.arrayBuffer();
     }),
@@ -3424,7 +3433,7 @@ async function boot() {
     // 服务端战斗也复用现有的弹道推荐 Worker。只把推荐计算移出动画帧，
     // 权威弹道/伤害仍在服务端；启动在后台进行，不延长进房或开战加载。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=52')
+      void import('./recommendation-client.js?v=53')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: currentMapId,
           getCraters: () => terrain?.craters || [],
@@ -3483,7 +3492,7 @@ window.__GUNNY_HOOKS__ = {
   paintWallet,
   restartMatch,
   showToast,
-  playSound: (name, weapon = null) => sound.play(name, weapon),
+  playSound: (name, weapon = null, pow = false, carry = false) => sound.play(name, weapon, false, pow, carry),
   /** 原版按场景切换 BGM；战前加载无独立音乐，只用同一条 loop 压低音量。 */
   audioScene: (scene, mapId = null) => sound.setScene(scene, mapId),
   audioPause: () => sound.pauseBgm(),

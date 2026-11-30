@@ -14,10 +14,10 @@ import {
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
   WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=52';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=52';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=52';
-import { makeImpact } from './json.js?v=52';
+} from './constants.js?v=53';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=53';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=53';
+import { makeImpact } from './json.js?v=53';
 
 export function fireLocked(m, index, angle, force) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
@@ -151,7 +151,7 @@ export function fireLocked(m, index, angle, force) {
 
   // POW 生效音 039 已在选中成功时由前端播放；这里只发炮弹自己的
   // ShootSound，避免同一轮把道具音与开火音混用或重复播放。
-  m.emit('sound', { name: 'fire', weapon: weapon.id, pow });
+  m.emit('sound', { name: 'fire', weapon: weapon.id, pow, carry });
   const fireEvent = {
     actor: index, x: a.x, y: a.y, angle: baseAngle, force: safeForce,
     pow, shells: shots.length, volleyId,
@@ -230,7 +230,9 @@ function resolveCarryImpactLocked(m, p, ix, iy, impactType) {
   m.lastImpact = impact;
   if (p.owner === 0) m.lastPlayerSummary = `第 ${m.round} 回合 · 传送到落点`;
   m.emit('translate', { actor: p.owner, x: lx, y: landY, shell: p.slot });
-  m.emit('sound', { name: 'carry' });
+  // SOURCE: BallList ID=10016 BombSound="102"。仍发 sound 事件保持事件序列与
+  // parity/服务端一致，但采样改为这颗传送弹自己的命中音，不再是 039 道具音。
+  m.emit('sound', { name: 'explosion', carry: true });
   m.emit('impact', impact);
 }
 
@@ -299,7 +301,7 @@ export function resolveImpactLocked(m, p) {
         m.emit('sound', { name: 'death' });
       }
     }
-    m.emit('sound', { name: 'explosion', weapon: p.weapon, pow: !!p.pow });
+    m.emit('sound', { name: 'explosion', weapon: p.weapon, pow: !!p.pow, carry: !!p.carry });
   } else {
     m.emit('sound', { name: 'out' });
   }

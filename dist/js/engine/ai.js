@@ -4,8 +4,8 @@
  * Search policy is a NEW addition (the original checkout has no aiming AI), but
  * it runs against the same source ballistics, so a fixed seed reproduces it.
  */
-import { clamp } from './constants.js?v=52';
-import { muzzlePoint, simulateShot } from './physics.js?v=52';
+import { clamp } from './constants.js?v=53';
+import { muzzlePoint, simulateShot } from './physics.js?v=53';
 
 function scoreCandidate(shooter, target, terrain, wind, angle, force, direction, maxSeconds, forceMax) {
   const { x: mx, y: my } = muzzlePoint(shooter, angle, direction);

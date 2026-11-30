@@ -4,7 +4,7 @@
  * （点一下选中传送弹，再瞄准发射，每回合一次）；图标用 10016/Pic=2 的道具栏图。
  */
 import { spawn } from 'node:child_process';
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import net from 'node:net';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import net from 'node:net'; import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
@@ -28,6 +28,17 @@ const base = `http://127.0.0.1:${port}`;
 for (let i = 0; i < 160; i += 1) { try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* wait */ } await sleep(150); }
 
 const results = []; const check = (n, ok, d) => { results.push({ n, ok: !!ok, d }); console.log(`${ok ? 'PASS' : 'FAIL'} ${n}${d ? ` — ${d}` : ''}`); };
+const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, p))).digest('hex');
+
+// 原版素材逐字节核对：
+// - corei.swf game.crazyTank.view.Prop2Asset（10016/Pic=2）= 按钮图标
+// - blastout3.swf DefineSprite_17 bullet3（Bomb.FLY_BOMB=3）= 飞行弹体
+const ICON_HASH = 'f445b334fd430f148976e53572d707097986f1bf2bac516ee440cd3b19ae9c1d';
+const BULLET_HASH = 'c45d0eeb4cd383c621893277ec82330da95b995f2368050e40f930c2fcd30509';
+check('飞机按钮图标逐字节等于原版 Prop2Asset（10016/Pic=2）',
+  sha('dist/assets/skill-10016.png') === ICON_HASH, sha('dist/assets/skill-10016.png'));
+check('飞行弹体逐字节等于原版 bullet3 灰白纸飞机（Bomb.FLY_BOMB=3）',
+  sha('dist/assets/projectile-carry.png') === BULLET_HASH, sha('dist/assets/projectile-carry.png'));
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 let err = '';
 try {
@@ -59,9 +70,16 @@ try {
     b?.addEventListener('click', (e) => window.__CLICK_DETAIL__.push(e.detail)); });
 
   const b = await (await page.$('#carryButton')).boundingBox();
+  const audioBeforeTap = await page.evaluate(() => window.__GUNNY_TEST__.audioDebug().events.length);
   await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
   await sleep(500);
   const d1 = await page.evaluate(() => window.__CLICK_DETAIL__.slice());
+  const tapAudio = await page.evaluate((n) => window.__GUNNY_TEST__.audioDebug().events.slice(n)
+    .map((e) => ({ name: e.name, sample: e.sample })), audioBeforeTap);
+  check('按键音效 008 + 道具生效音 039（WeaponPropBar / doUseItemAnimation）',
+    tapAudio.some((e) => e.name === 'select' && e.sample === '008')
+    && tapAudio.some((e) => e.name === 'carry' && e.sample === '039'),
+    JSON.stringify(tapAudio));
   const armed1 = (await st()).carryArmed;
   const ui1 = await client();
   console.log('CLICK_DETAIL', JSON.stringify(d1), 'armed', armed1, 'ui', JSON.stringify(ui1));
@@ -83,10 +101,17 @@ try {
   // 完成原版动作：选中后发射，弹种应为传送弹（carry），服务端确认
   await page.evaluate(() => window.__GUNNY_TEST__.setAngle(45));
   const fire = await (await page.$('#fire')).boundingBox();
+  const audioBeforeFire = await page.evaluate(() => window.__GUNNY_TEST__.audioDebug().events.length);
   await page.touchscreen.touchStart(fire.x + fire.width / 2, fire.y + fire.height / 2);
   await sleep(700);
   await page.touchscreen.touchEnd();
-  await sleep(2500);
+  await sleep(3700);
+  const fireAudio = await page.evaluate((n) => window.__GUNNY_TEST__.audioDebug().events.slice(n)
+    .map((e) => ({ name: e.name, sample: e.sample })), audioBeforeFire);
+  check('飞行弹出手音 114（BallList 10016 ShootSound）',
+    fireAudio.some((e) => e.name === 'fire' && e.sample === '114'), JSON.stringify(fireAudio));
+  check('飞行弹命中音 102（BallList 10016 BombSound）',
+    fireAudio.some((e) => e.name === 'explosion' && e.sample === '102'), JSON.stringify(fireAudio));
   const after = await st();
   console.log('shots', JSON.stringify(after.shots?.map((s) => ({ ball: s.ball, type: s.type, kind: s.kind }))), 'carryArmed after fire', after.carryArmed);
   check('发射后消耗飞行（每回合一次，carryArmed 复位）', after.carryArmed === false, `carryArmed=${after.carryArmed}`);

@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=52';
-import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=52';
-import { projectPoint } from './camera.js?v=52';
-import { WEAPON_DEFS, appliancePicForTemplate } from './engine/constants.js?v=52';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=53';
+import { clamp, muzzlePoint, weaponGripPoint } from './physics.js?v=53';
+import { projectPoint } from './camera.js?v=53';
+import { WEAPON_DEFS, appliancePicForTemplate } from './engine/constants.js?v=53';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -702,11 +702,14 @@ export class Renderer {
       return;
     }
     const opponent = game.actors[1 - actor.index];
-    // 朝向只认引擎权威的 actor.facing（±1 = 面向对手）。facing 由
-    // Match.syncFacingLocked() 每帧从双方位置派生：走路、蓄力、出手、飞行、
-    // 结算都不会残留上一次移动的方向，也不会在开火瞬间突然镜像。
-    // 这里不再按对手位置逐帧重算，避免 x 接近或浮点抖动造成左右抖动。
-    const direction = Math.sign(actor.facing) || Math.sign(opponent.x - actor.x) || 1;
+    // 弹道/瞄准/枪口只认引擎权威的 actor.facing（±1 = 面向对手），由
+    // Match.syncFacingLocked() 每帧从双方位置派生，开火瞬间不会突然镜像。
+    // 但原版左右键同时承担转身与移动：爬行走位时头和身体必须跟着移动方向。
+    // 本作左右键只移动，所以视觉方向在 walkDirection 非零时取移动方向，
+    // 站定后恢复面向对手；_drawAimGuide / muzzlePoint 仍用 actor.facing，
+    // 不受这里的视觉翻转影响。
+    const facing = Math.sign(actor.facing) || Math.sign(opponent.x - actor.x) || 1;
+    const direction = actor.walkDirection ? Math.sign(actor.walkDirection) : facing;
     const theme = actor.index === 0 ? COLORS.player : COLORS.enemy;
     const aim = actor.index === 0 ? game.angle : (actor.aimAngle || game.enemyAimAngle || 45);
     const slope = actor.falling ? 0 : (actor.slope || 0) * Math.PI / 180;

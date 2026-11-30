@@ -189,7 +189,7 @@ func (m *Match) fireLocked(index int, angle, force float64) bool {
 	if pow {
 		m.EmitLocked("sound", map[string]any{"name": "pow"})
 	}
-	m.EmitLocked("sound", map[string]any{"name": "fire", "weapon": weapon.ID})
+	m.EmitLocked("sound", map[string]any{"name": "fire", "weapon": weapon.ID, "pow": pow, "carry": carry})
 	m.EmitLocked("fire", FireEvent{
 		Actor: index, X: a.X, Y: a.Y, Angle: baseAngle, Force: safeForce,
 		Skill: firedSkill, Weapon: weapon.ID, Pow: pow, Carry: carry, Shells: len(shots), VolleyID: volleyID,
@@ -287,7 +287,8 @@ func (m *Match) resolveCarryImpactLocked(p *Projectile, ix, iy int, impactType s
 	m.EmitLocked("translate", map[string]any{
 		"actor": p.Owner, "x": float64(lx), "y": float64(landY), "shell": p.Slot,
 	})
-	m.EmitLocked("sound", map[string]any{"name": "carry"})
+	// BallList 10016 BombSound=102: carry impact uses the shell's own boom, not the 039 item sound.
+	m.EmitLocked("sound", map[string]any{"name": "explosion", "carry": true})
 	m.EmitLocked("impact", impact)
 }
 
@@ -426,7 +427,7 @@ func (m *Match) launchQueuedShotLocked() bool {
 	} else {
 		m.Stats.EnemyShots++
 	}
-	m.EmitLocked("sound", map[string]any{"name": "fire", "weapon": p.Weapon})
+	m.EmitLocked("sound", map[string]any{"name": "fire", "weapon": p.Weapon, "carry": p.Carry})
 	m.EmitLocked("fire", FireEvent{
 		Actor: p.Owner, X: p.X, Y: p.Y, Angle: p.Elevation, Force: p.Force,
 		Skill: p.Skill, Weapon: p.Weapon, Pow: p.Pow, Shells: p.Shells,

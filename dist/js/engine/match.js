@@ -14,15 +14,15 @@ import {
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=52';
-import { nextWind } from './physics.js?v=52';
-import { GoRand } from './rng.js?v=52';
-import { chooseShotForWeapon, triangularNoise } from './ai.js?v=52';
+} from './constants.js?v=53';
+import { nextWind } from './physics.js?v=53';
+import { GoRand } from './rng.js?v=53';
+import { chooseShotForWeapon, triangularNoise } from './ai.js?v=53';
 import {
   beginTurnLocked, finishResolveLocked, fireLocked, healLocked, updateFlightLocked,
-} from './actions.js?v=52';
-import { buildSnapshot } from './snapshot.js?v=52';
-import { aiPlanJson } from './json.js?v=52';
+} from './actions.js?v=53';
+import { buildSnapshot } from './snapshot.js?v=53';
+import { aiPlanJson } from './json.js?v=53';
 
 // 朝向的唯一权威：每个角色永远「面向对手」。
 // 原版 GameLiving 的 direction 由左右键显式转身（__turnLeft/__turnRight），

@@ -5,9 +5,9 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=52';
-import { solveForceForAngle } from './ai.js?v=52';
-import { muzzlePoint } from './physics.js?v=52';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=53';
+import { solveForceForAngle } from './ai.js?v=53';
+import { muzzlePoint } from './physics.js?v=53';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const FIRE_ANIM_SECONDS = 0.28;
@@ -236,6 +236,9 @@ export class RemoteMatch {
       actor.renderX = prev?.renderX ?? actor.x;
       actor.renderY = prev?.renderY ?? actor.y;
       actor.walkPhase = prev?.walkPhase ?? 0;
+      // 服务端快照不一定在每一帧都带 WalkDirection（节点服务端只按变化发移动）。
+      // 本地按键状态才是玩家头/身体转向的权威，覆盖快照里偶发的 0，避免走路时头不转。
+      if (i === 0) actor.walkDirection = this._lastMoveDir || 0;
     }
     if (this._hpOverride && nowMs < this._hpOverride.until) {
       const a = this.actors[this._hpOverride.index];
@@ -620,6 +623,8 @@ export class RemoteMatch {
   movePlayer(direction, dt) {
     const dir = Math.sign(direction) || 0;
     const now = performance.now();
+    // 本地视觉转向先写，快照到达后再由 _applySnapshot 用 _lastMoveDir 兜底。
+    if (this.player) this.player.walkDirection = dir;
     if (dir === this._lastMoveDir && now - this._lastMoveSent < 500) return;
     this._lastMoveDir = dir;
     this._lastMoveSent = now;
@@ -627,6 +632,7 @@ export class RemoteMatch {
   }
 
   stopMoving() {
+    if (this.player) this.player.walkDirection = 0;
     if (this._lastMoveDir === 0) return;
     this._lastMoveDir = 0;
     this._lastMoveSent = performance.now();
