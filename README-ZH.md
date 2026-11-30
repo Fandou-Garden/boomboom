@@ -1,4 +1,4 @@
-# 风场弹道 · Gunny Wind Arena
+# Boom Boom Game
 
 基于 [phucdz2kk4/Gunny](https://github.com/phucdz2kk4/Gunny) 提交
 `057c71aab877b42ebf08258aa5c642adc6a039ec` 的可直接游玩 HTML5 单机弹道对战。
