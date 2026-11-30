@@ -13,6 +13,12 @@ server-node/build/
 # 部署包（scripts/build-deploy.sh 生成，含 50MB+ 资源快照，不随代码提交）
 deploy/
 
+# 单文件构建产物（scripts/build-single-file.mjs 生成，约 24MB，可随时重建）
+dist-single/
+
+# 临时调试脚本
+tmp_*.cjs
+
 # 服务端存档与本地配置：数据库、备份、用户存档不得随代码更新被覆盖或提交
 data/
 *.sqlite
