@@ -2176,14 +2176,26 @@ async function loadExplosionSheets(target) {
 
 function buildWeaponPicker() {
   if (!game?.weapons?.length) return;
-  els.weaponGrid.innerHTML = game.weapons.map((weapon) => `
-    <button class="weapon-option" type="button" role="radio" data-weapon="${weapon.id}" aria-checked="false">
+  // 武器全名是「极·黑白家电（普通形态）」这种 12 个字的组合，113px 的卡片一行
+  // 放不下（实测标签 173px，压到隔壁卡片上）。中文括号处断行最自然：
+  // 主名一行、形态一行，刚好落在卡片宽度内，也不再和相邻卡片重叠。
+  const splitLabel = (label) => {
+    const text = String(label || '');
+    const m = /^(.+?)（(.+)）$/.exec(text);
+    return m ? { name: m[1], form: `（${m[2]}）` } : { name: text, form: '' };
+  };
+  els.weaponGrid.innerHTML = game.weapons.map((weapon) => {
+    const { name, form } = splitLabel(weapon.label);
+    return `
+    <button class="weapon-option" type="button" role="radio" data-weapon="${weapon.id}" aria-checked="false" aria-label="${weapon.label}">
       <img src="assets/${weapon.weaponSprite}.png" alt="">
-      <strong>${weapon.label}</strong>
+      <strong class="weapon-name">${name}</strong>
+      ${form ? `<small class="weapon-form">${form}</small>` : ''}
       <em>${weapon.angleMin}°–${weapon.angleMax}°</em>
       <small>${weapon.trait || '经典武器'}</small>
     </button>
-  `).join('');
+  `;
+  }).join('');
   weaponPickerBuilt = true;
 }
 

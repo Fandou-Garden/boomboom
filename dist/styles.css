@@ -912,6 +912,10 @@ svg { display: block; }
 .weapon-option.is-selected { border-color: rgba(255, 209, 103, 0.95); background: linear-gradient(180deg, rgba(98, 68, 17, 0.9), rgba(37, 31, 15, 0.94)); box-shadow: 0 0 18px rgba(255, 194, 74, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.16); }
 .weapon-option img { width: clamp(58px, 6vw, 78px); height: clamp(58px, 6vw, 78px); image-rendering: pixelated; filter: drop-shadow(0 4px 5px rgba(0, 0, 0, 0.36)); }
 .weapon-option strong { font-size: clamp(12px, 1.3vw, 15px); white-space: nowrap; }
+/* 主名 + 形态分两行：卡片只有 107–113px，整串「极·黑白家电（普通形态）」
+   一行要 173px，会压到隔壁卡片上。 */
+.weapon-option .weapon-name { font-size: clamp(11px, 1.15vw, 14px); line-height: 1.15; }
+.weapon-option .weapon-form { color: #b6dce6; font-size: 9.5px; line-height: 1.1; }
 .weapon-option small { color: #9bcbd5; font-size: 9px; line-height: 1.2; white-space: nowrap; }
 .weapon-option em { color: #f5d47a; font-size: 9px; font-style: normal; font-variant-numeric: tabular-nums; }
 .weapon-dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; }
