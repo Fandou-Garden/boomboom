@@ -228,12 +228,30 @@ function buildLayer() {
         <!-- 原版 roomGoldText (room.xml x=190 y=361) 对应房间钱包 -->
         <div class="ddt-wallet" id="ddtWallet"></div>
       </div>
+      <!-- 房间内选地图弹窗：对齐原版 ChallengeChooseMapView（challengeRoom.xml 610×512）
+           顶部：房间模式 / 回合时间 / 选择地图标题 + 关闭按钮；
+           中部左：4 列 BaseMapItem 网格（130×49 卡片 + 143×62 选中框，缩略图铺满、卡片无文字）；
+           中部右：地图名图 / 大预览 / 描述；底部：确定按钮。 -->
       <div class="room-map-picker" id="roomMapPicker" hidden>
-        <div class="room-map-picker-head">
-          <b>选择地图</b>
-          <button type="button" data-action="close-map-picker" aria-label="关闭地图选择">×</button>
+        <div class="cmp-frame">
+          <div class="cmp-head">
+            <div class="cmp-titles">
+              <b class="cmp-mode">房间模式</b>
+              <b class="cmp-choosemap">选择地图</b>
+            </div>
+            <div class="cmp-round"><span>回合时间</span><img src="assets/room/time-10s.png?v=53" alt="10 秒"></div>
+            <button type="button" class="cmp-close" data-action="close-map-picker" aria-label="关闭地图选择"></button>
+          </div>
+          <div class="cmp-preview">
+            <div class="cmp-preview-img"><img id="cmpPreviewImg" src="assets/map-1156-thumb.jpg?v=53" alt="地图预览"></div>
+            <div class="cmp-preview-side">
+              <div class="cmp-preview-name" id="cmpPreviewName"></div>
+              <div class="cmp-preview-desc" id="cmpPreviewDesc"></div>
+            </div>
+          </div>
+          <div class="cmp-mapwrap"><div class="ddt-map-grid" id="ddtMapGrid"></div></div>
+          <div class="cmp-foot"><button type="button" class="cmp-ok" data-action="close-map-picker">确定</button></div>
         </div>
-        <div class="ddt-map-grid" id="ddtMapGrid"></div>
       </div>
 
       <!-- 底部功能栏：toolbar.swf 9 个按钮（ToolBar.xml y=547：充值/商城/背包/邮件/任务/
@@ -382,15 +400,19 @@ function renderRoom(room) {
 
   // 贴身道具 3 格（RoomPropCell Z/X/C）：本轮不实现道具系统，
   // 保持原版空格外观（不把背包材料塞进贴身道具位）。
-  // 地图选择：一次渲染全部地图卡片，封面同步加载（无 loading="lazy"），
-  // 点卡片只高亮当前项并更新 roomMapThumb 预览，完整战斗资源等到开始战斗。
+  // 地图选择：一次渲染全部地图卡片，封面同步加载（无 loading="lazy"）。
+  // 卡片严格对齐原版 BaseMapItem：130×49 底图 mapItemBgAsset + 铺满的缩略图
+  // samll_map_s.jpg + 143×62 选中框 mapItemSelectedAsset（外扩 8px），卡片本身无文字。
+  // 点卡片只高亮当前项并更新 roomMapThumb / 右侧预览，完整战斗资源等到开始战斗。
   $('ddtMapGrid').innerHTML = room.maps.map((m) => {
     const src = mapThumbOf(m.id) || m.thumb || '';
+    const active = m.id === room.mapId;
     return `
-    <button class="ddt-map ${m.id === room.mapId ? 'is-active' : ''}" type="button"
-            data-action="map" data-map="${esc(m.id)}" aria-label="选择地图 ${esc(m.name)}">
+    <button class="ddt-map ${active ? 'is-active' : ''}" type="button"
+            data-action="map" data-map="${esc(m.id)}" title="${esc(m.name)}" aria-label="选择地图 ${esc(m.name)}">
+      <span class="ddt-map-bg"></span>
       ${src ? `<img src="${esc(src)}${src.includes('?') ? '&' : '?'}v=53" alt="" draggable="false">` : ''}
-      <span>${esc(m.name)}</span><small>${esc(m.trait)}</small>
+      <span class="ddt-map-sel"></span>
     </button>`;
   }).join('');
 
@@ -431,11 +453,21 @@ function renderRoom(room) {
   const currentMap = room.maps.find((m) => m.id === room.mapId);
   const thumb = $('roomMapThumb');
   const thumbSrc = mapThumbOf(currentMap?.id) || currentMap?.thumb || 'assets/map-1156-thumb.jpg';
-  if (thumb) thumb.src = `${thumbSrc}${thumbSrc.includes('?') ? '&' : '?'}v=53`;
+  const thumbUrl = `${thumbSrc}${thumbSrc.includes('?') ? '&' : '?'}v=53`;
+  if (thumb) thumb.src = thumbUrl;
   const mapName = $('roomMapName');
   if (mapName) mapName.textContent = currentMap?.name || room.mapName || '随机地图';
   const mapTrait = $('roomMapTrait');
   if (mapTrait) mapTrait.textContent = currentMap?.trait || room.mapName || '';
+
+  // 选图弹窗右侧预览：原版 ChallengeChooseMapView 的地图名图 / 大预览 / 描述区。
+  // 关卡名图用原版 icon.png（仅仓库导出的地图有，缺失时回退文字名）；大预览与卡片同源 thumb。
+  const pvName = $('cmpPreviewName');
+  const pvImg = $('cmpPreviewImg');
+  const pvDesc = $('cmpPreviewDesc');
+  if (pvName) pvName.textContent = currentMap?.name || room.mapName || '随机地图';
+  if (pvImg) pvImg.src = thumbUrl;
+  if (pvDesc) pvDesc.textContent = currentMap?.trait || '';
 }
 
 /**

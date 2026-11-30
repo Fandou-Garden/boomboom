@@ -419,37 +419,108 @@
 /* 房间信息面板内不放钱包（原版 roomGoldText 在道具栏，不放这里） */
 .room-mapinfo .ddt-wallet { display: none; }
 
-/* 地图选择浮层：原版 BaseMapItem mapItemBgAsset 130×49 / mapItemSelectedAsset 143×62 */
+/* =========================================================================
+   房间内选地图弹窗：对齐原版 ChallengeChooseMapView
+   （challengeRoom.xml 610×512；room/view/chooseMap/ChallengeChooseMapView.as）
+   顶部房间模式 / 回合时间 / 选择地图标题 + 关闭；中部左 4 列 BaseMapItem
+   网格（mapItemBgAsset 130×49 / mapItemSelectedAsset 143×62 外扩 8px，
+   缩略图 samll_map_s.jpg 铺满、卡片无文字）；中部右地图名 / 大预览 / 描述；
+   底部确定按钮。整层半透明遮罩盖住房间，等同原版 AlertFrame 模态。
+   ========================================================================= */
 .room-map-picker {
-  position: absolute; left: 505px; top: 200px; width: 300px; max-height: 330px;
-  overflow-y: auto; z-index: 30; padding: 8px;
-  border: 3px solid #8a5a24; background: #40260f;
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .45);
+}
+.room-map-picker[hidden] { display: none; }
+.room-map-picker .cmp-frame {
+  position: relative; width: 610px; height: 512px; box-sizing: border-box;
+  padding: 14px 16px 12px;
+  border: 14px solid transparent;
+  border-image: url("assets/room/room-frame.png") 40 fill / 14px / 0 repeat;
+  display: flex; flex-direction: column; gap: 8px;
+  color: #f6e6c2;
+}
+/* 顶部：房间模式 / 选择地图标题 + 回合时间 + 原版关闭按钮 */
+.room-map-picker .cmp-head {
+  position: relative; flex: none; height: 52px;
+  display: flex; align-items: flex-start;
+}
+.room-map-picker .cmp-titles { display: flex; flex-direction: column; gap: 5px; }
+.room-map-picker .cmp-mode,
+.room-map-picker .cmp-choosemap {
+  font-size: 15px; font-weight: 700; letter-spacing: 2px; color: #ffe6a0;
+  text-shadow: 0 1px 0 #5a2c00, 0 2px 3px rgba(0, 0, 0, .8);
+}
+.room-map-picker .cmp-choosemap { font-size: 12px; color: #ffd36a; }
+.room-map-picker .cmp-round {
+  position: absolute; left: 300px; top: 2px;
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 700; color: #ffe6a0;
+  text-shadow: 0 1px 2px #2b1200;
+}
+.room-map-picker .cmp-round img { width: 52px; height: 22px; object-fit: contain; }
+.room-map-picker .cmp-close {
+  position: absolute; right: -8px; top: -8px; width: 41px; height: 43px;
+  padding: 0; border: 0; cursor: pointer;
+  background: url("assets/room/viewer-close.png") center / 100% 100% no-repeat;
+}
+/* 上半：左侧大预览（原版 ChallengePreviewSprite）+ 右侧地图名 / 描述 */
+.room-map-picker .cmp-preview {
+  flex: none; height: 140px; display: flex; gap: 14px;
+}
+.room-map-picker .cmp-preview-img {
+  flex: none; width: 295px; padding: 3px;
+  background: url("assets/room/desc-banner.png") center / 100% 100% no-repeat;
+}
+.room-map-picker .cmp-preview-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.room-map-picker .cmp-preview-side {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px;
+}
+.room-map-picker .cmp-preview-name {
+  flex: none; height: 26px; line-height: 26px; text-align: center;
+  font-size: 16px; font-weight: 700; color: #fff0c0;
+  text-shadow: 0 1px 0 #5a2c00, 0 2px 3px rgba(0, 0, 0, .8);
+}
+.room-map-picker .cmp-preview-desc {
+  flex: 1; padding: 8px 10px; box-sizing: border-box;
+  font-size: 12px; line-height: 1.6; color: #ffe9b0;
+  background: rgba(24, 12, 4, .35);
+}
+/* 下半：原版 challengeMapSetScrollPanel 557×160，4 列 BaseMapItem 可滚动 */
+.room-map-picker .cmp-mapwrap {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 10px 12px;
+  background: rgba(24, 12, 4, .28);
 }
 .room-map-picker .ddt-map-grid {
-  display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+  display: grid; grid-template-columns: repeat(4, 130px); gap: 2px;
 }
 .room-map-picker .ddt-map {
-  position: relative; height: 52px; padding: 0 3px 0 6px; overflow: hidden;
-  display: flex; align-items: center; gap: 5px;
+  position: relative; width: 130px; height: 49px; padding: 0;
+  border: 0; border-radius: 0; background: none; cursor: pointer;
+}
+.room-map-picker .ddt-map .ddt-map-bg {
+  position: absolute; inset: 0;
   background: url("assets/room/map-item.png") center / 100% 100% no-repeat;
-  border: 0; border-radius: 0; cursor: pointer; text-align: left;
 }
-.room-map-picker .ddt-map.is-active {
-  background-image: url("assets/room/map-item-sel.png");
+.room-map-picker .ddt-map img {
+  position: absolute; inset: 0; width: 130px; height: 49px; object-fit: cover;
 }
-.room-map-picker .ddt-map img { width: 46px; height: 34px; object-fit: cover; flex: none; }
-.room-map-picker .ddt-map span {
-  font-size: 11px; font-weight: 700; color: #ffeec0;
-  text-shadow: 0 1px 2px #2b1200; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.room-map-picker .ddt-map .ddt-map-sel {
+  position: absolute; left: -8px; top: -8px; width: 143px; height: 62px;
+  background: url("assets/room/map-item-sel.png") center / 100% 100% no-repeat;
+  display: none; pointer-events: none;
 }
-.room-map-picker .ddt-map small { display: none; }
-.room-map-picker-head {
-  display: flex; justify-content: space-between; align-items: center;
-  margin-bottom: 6px; font-size: 12px; color: #ffe08a;
+.room-map-picker .ddt-map.is-active { z-index: 2; }
+.room-map-picker .ddt-map.is-active .ddt-map-sel { display: block; }
+/* 底部确定按钮 */
+.room-map-picker .cmp-foot { flex: none; height: 30px; display: flex; justify-content: flex-end; align-items: flex-end; }
+.room-map-picker .cmp-ok {
+  min-width: 88px; height: 28px; padding: 0 14px;
+  font-size: 13px; font-weight: 700; color: #fff0c0; cursor: pointer;
+  border: 2px solid #8a5a24; background: #5a3413;
 }
-.room-map-picker-head button {
-  border: 0; background: none; color: #fff0c0; font-size: 16px; cursor: pointer;
-}
+.room-map-picker .cmp-ok:hover { background: #71461c; }
 
 /* 底部功能栏：toolbar.swf 的 9 个按钮（ToolBar.xml y=547，48×48 递进排列）
    本轮只有「背包」可用（进入现有铁匠铺），其余按原版顺序保留图标并置灰 */
