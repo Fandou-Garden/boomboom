@@ -10,7 +10,7 @@ import {
   ACTOR_WIDTH, ATTACK, BASE_DAMAGE, BASE_GUARD, CHARGE_RATE, COUNTDOWN_SECONDS,
   DAMAGE_PLUS, DEFENCE, ENEMY_AIM_SECONDS, ENEMY_MAX_HP, ENEMY_MOVE_SECONDS,
   ENEMY_MOVE_SPEED, ENEMY_THINK_SECONDS, FIXED_WIND, FALL_GRAVITY, FALL_MAX_SPEED,
-  FORCE_MAX, GRADE, GROUND_BOTTOM, HEAL_AMOUNT, HEALS_PER_ROUND, MIN_CHARGE_SECONDS,
+  FORCE_MAX, GRADE, GROUND_BOTTOM, HEAL_AMOUNT, HEALS_PER_ROUND,
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
@@ -295,19 +295,18 @@ export class Match {
       }
       case 'charge_release': {
         if (!this.charging) return '';
-        const elapsed = this.time - this.chargeStarted;
-        // SOURCE: EnergyView.__enterFrame() fires with the live `this._force`
-        // (which includes any rebound drain), not the elapsed-time maximum.
-        const force = this.force;
-    this.charging = false;
-    this.chargeDir = 1;
-    this.force = 0;
+        // SOURCE: EnergyView.__enterFrame() sends `this._force` on key-up and
+        // never rejects the release — the original has no minimum hold time.
+        // A tap shorter than one simulation step therefore still fires, with
+        // the smallest force that actually leaves the barrel (MIN_FIRE_FORCE).
+        // `MIN_CHARGE_SECONDS` used to swallow those taps, so a quick press
+        // after choosing a skill did nothing at all.
+        const force = Math.max(this.force, MIN_FIRE_FORCE);
+        this.charging = false;
+        this.chargeDir = 1;
+        this.force = 0;
         this.chargeElapsed = 0;
         this.emit('charge-end', {});
-        if (elapsed < MIN_CHARGE_SECONDS || force < MIN_FIRE_FORCE) {
-          this.emit('toast', { text: '蓄力不足：按住发射键更久一些' });
-          return '';
-        }
         fireLocked(this, 0, this.angle, force);
         return '';
       }
