@@ -169,3 +169,38 @@ num8        = RandomSafe.Next(10000)                            // 服务端随�
 - 「神武石」：`unmatched`（上游无此物品，未编造 ID）。
 - 中文「极·」品质映射：无法证明，改用**上游真实名称 + 「中文品质名称待核对」**标注；
   不阻塞交付，可作为翻牌武器奖励。见 `docs/WEAPON_MAPPING_EVIDENCE.md`。
+
+## 6. 战斗道具体力消耗（2026-11-30 核对，已按原版对齐）
+
+原版链路：`game/view/prop/PropCell.as` 给提示框置 `showThew = true` →
+`ddt/view/tips/ToolPropTip.as` 在 `valueType == Energy` 时显示
+`ItemTemplateInfo.Property4` → 实际扣费发生在
+`game/objects/GameLocalPlayer.as`：`localPlayer.energy -= int(item.Property4)`。
+
+体力池：`game/model/Living.as` `maxEnergy = 240`；
+`Game.Logic/Phy/Object/Player.cs` `PrepareNewTurn()` `m_energy = (int)Agility / 30 + 240`
+（每回合开局补满）。`ReduceEnergy()` 在 C# 侧没有任何调用点，原版**走位不消耗体力**。
+
+`GameAdmin/Backup/XMLReader/XMLImport/TemplateAlllist.xml` 实测值：
+
+| TemplateID | 道具 | Pic | Property4（体力） | 当前网页值 | 相对体力池 |
+| --- | --- | --- | --- | --- | --- |
+| 10001 | 攻击 +2（伤害 60%×3） | 19 | 110 | 110 | 45.8% |
+| 10002 | 攻击 +1（伤害 90%×2） | 18 | 110 | 110 | 45.8% |
+| 10003 | 三向散射（伤害 50%） | 20 | 110 | 110 | 45.8% |
+| 10004 | 伤害 +50% | 17 | 85 | 85 | 35.4% |
+| 10005 | 伤害 +40% | 16 | 80 | 80 | 33.3% |
+| 10006 | 伤害 +30% | 15 | 70 | 70 | 29.2% |
+| 10007 | 伤害 +20% | 14 | 55 | 55 | 22.9% |
+| 10008 | 伤害 +10% | 13 | 50 | 50 | 20.8% |
+
+对齐后的差异说明（**仍是简化规则，不是原版完全等价**）：
+
+- 原版 `maxEnergy = Agility/30 + 240`，本项目固定 240（不接四维敏捷），因此实际体力池
+  比原版略少 0–8 点。
+- 原版每格道具**不限次数**，只受体力约束；本项目保留「每格每回合 3 张」上限
+  （`SKILL_USES_PER_ROUND`），体力够也最多 3 张。
+- 原版走位不扣体力；本项目此前每移动 1 秒扣 60，已改为 0
+  （`STAMINA_MOVE_COST = 0`），与 `ReduceEnergy()` 无调用点一致。
+- 手机端不再依赖悬停：体力消耗常驻在格子右上角（显示 `体110`），
+  `title`/`aria-label` 同时给出「体力 N · 剩 M 张」。

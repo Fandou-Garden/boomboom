@@ -88,11 +88,13 @@ export const ENERGY_MAX = 100.0;
 export const ENERGY_PER_VOLLEY = 12.0;
 export const ENERGY_PER_HIT = 20.0;
 export const ENERGY_PER_HEAL = 8.0;
-// Stamina is a real resource: skills cost stamina, and each new turn restores
-// a slice of it. It never regenerates while idling (that would make the cost
-// meaningless within a single turn).
-export const STAMINA_MAX = 2000.0;
-export const STAMINA_MOVE_COST = 60.0;
+// SOURCE: Living.as `public var maxEnergy:int = 240` + Player.PrepareNewTurn()
+// `m_energy = (int)Agility / 30 + 240`. 体力每回合开局直接补满到 240（不受敏捷
+// 加成影响时），只被道具消耗；原版走位不扣体力 —— ReduceEnergy() 在 C# 服务端
+// 没有任何调用点，扣费只发生在 GameLocalPlayer.__useItem 的
+// `localPlayer.energy -= Property4`。这里同样把走位消耗归零。
+export const STAMINA_MAX = 240.0;
+export const STAMINA_MOVE_COST = 0.0;
 export const STAMINA_IDLE_REGEN = 0.0;
 // Kept for API compatibility only. Turns reset to STAMINA_MAX instead of
 // accumulating, so this value is no longer added anywhere.
@@ -334,25 +336,28 @@ export const SKILL_DEFS = {
     id: 'extra2', label: '攻击 +2', kind: 'attack', badge: '+2',
     offsets: [0, 0, 0], forceScales: [1.0, 1.0, 1.0],
     sequential: true, craterArt: '401', source: true,
-    staminaCost: 500,
+    // SOURCE TemplateAlllist.xml TemplateID=10001 Property4=110
+    staminaCost: 110,
   },
   scatter: {
     id: 'scatter', label: '三向散射', kind: 'attack', badge: '×3',
     offsets: [0, -5, 5], forceScales: [1.0, 0.9, 1.1],
     sequential: false, craterArt: '401', source: true,
-    staminaCost: 450,
+    // SOURCE TemplateAlllist.xml TemplateID=10003 Property4=110
+    staminaCost: 110,
   },
   extra1: {
     id: 'extra1', label: '攻击 +1', kind: 'attack', badge: '+1',
     offsets: [0, 0], forceScales: [1.0, 1.0],
     sequential: true, craterArt: '401', source: true,
-    staminaCost: 400,
+    // SOURCE TemplateAlllist.xml TemplateID=10002 Property4=110
+    staminaCost: 110,
   },
-  boost50: { id: 'boost50', label: '伤害增幅 50%', kind: 'boost', badge: '50', damageBonus: 0.50, craterArt: '', source: false, staminaCost: 400 },
-  boost40: { id: 'boost40', label: '伤害增幅 40%', kind: 'boost', badge: '40', damageBonus: 0.40, craterArt: '', source: false, staminaCost: 350 },
-  boost30: { id: 'boost30', label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.30, craterArt: '', source: false, staminaCost: 300 },
-  boost20: { id: 'boost20', label: '伤害增幅 20%', kind: 'boost', badge: '20', damageBonus: 0.20, craterArt: '', source: false, staminaCost: 250 },
-  boost10: { id: 'boost10', label: '伤害增幅 10%', kind: 'boost', badge: '10', damageBonus: 0.10, craterArt: '', source: false, staminaCost: 200 },
+  boost50: { id: 'boost50', label: '伤害增幅 50%', kind: 'boost', badge: '50', damageBonus: 0.50, craterArt: '', source: false, staminaCost: 85 },  // 10004 Property4=85
+  boost40: { id: 'boost40', label: '伤害增幅 40%', kind: 'boost', badge: '40', damageBonus: 0.40, craterArt: '', source: false, staminaCost: 80 },  // 10005 Property4=80
+  boost30: { id: 'boost30', label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.30, craterArt: '', source: false, staminaCost: 70 },  // 10006 Property4=70
+  boost20: { id: 'boost20', label: '伤害增幅 20%', kind: 'boost', badge: '20', damageBonus: 0.20, craterArt: '', source: false, staminaCost: 55 },  // 10007 Property4=55
+  boost10: { id: 'boost10', label: '伤害增幅 10%', kind: 'boost', badge: '10', damageBonus: 0.10, craterArt: '', source: false, staminaCost: 50 },  // 10008 Property4=50
 };
 
 export function clamp(v, lo, hi) {

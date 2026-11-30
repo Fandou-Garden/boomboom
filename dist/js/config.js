@@ -99,9 +99,10 @@ export const BATTLE = Object.freeze({
   energyPerVolley: 12,
   energyPerHit: 20,
   energyPerHeal: 8,
-  // 体力是有限资源：上限 2000，技能按张消耗，每回合恢复 500。站定不再自动回满。
-  staminaMax: 2000,
-  staminaMoveCost: 60,
+  // SOURCE: Living.maxEnergy = 240，Player.PrepareNewTurn() 每回合直接补满；
+  // 道具按 TemplateAlllist.xml 的 Property4 扣体力，原版走位不扣体力。
+  staminaMax: 240,
+  staminaMoveCost: 0,
   staminaIdleRegen: 0,
   staminaTurnRestore: 0,
   powDamageMultiplier: 1.8,
@@ -119,14 +120,14 @@ export const BATTLE = Object.freeze({
   // item is a three-ray fan (DamageScale 0.5) with Living.ShootImp's
   // 0°/-5°/+5° force scales.
   skillDefs: {
-    extra2: { label: '攻击 +2', kind: 'attack', badge: '+2', offsets: [0, 0, 0], forceScales: [1, 1, 1], staminaCost: 500 },
-    scatter: { label: '三向散射', kind: 'attack', badge: '×3', offsets: [0, -5, 5], forceScales: [1, 0.9, 1.1], staminaCost: 450 },
-    extra1: { label: '攻击 +1', kind: 'attack', badge: '+1', offsets: [0, 0], forceScales: [1, 1], staminaCost: 400 },
-    boost50: { label: '伤害增幅 50%', kind: 'boost', badge: '50', damageBonus: 0.5, staminaCost: 400 },
-    boost40: { label: '伤害增幅 40%', kind: 'boost', badge: '40', damageBonus: 0.4, staminaCost: 350 },
-    boost30: { label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.3, staminaCost: 300 },
-    boost20: { label: '伤害增幅 20%', kind: 'boost', badge: '20', damageBonus: 0.2, staminaCost: 250 },
-    boost10: { label: '伤害增幅 10%', kind: 'boost', badge: '10', damageBonus: 0.1, staminaCost: 200 },
+    extra2: { label: '攻击 +2', kind: 'attack', badge: '+2', offsets: [0, 0, 0], forceScales: [1, 1, 1], staminaCost: 110 },
+    scatter: { label: '三向散射', kind: 'attack', badge: '×3', offsets: [0, -5, 5], forceScales: [1, 0.9, 1.1], staminaCost: 110 },
+    extra1: { label: '攻击 +1', kind: 'attack', badge: '+1', offsets: [0, 0], forceScales: [1, 1], staminaCost: 110 },
+    boost50: { label: '伤害增幅 50%', kind: 'boost', badge: '50', damageBonus: 0.5, staminaCost: 85 },
+    boost40: { label: '伤害增幅 40%', kind: 'boost', badge: '40', damageBonus: 0.4, staminaCost: 80 },
+    boost30: { label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.3, staminaCost: 70 },
+    boost20: { label: '伤害增幅 20%', kind: 'boost', badge: '20', damageBonus: 0.2, staminaCost: 55 },
+    boost10: { label: '伤害增幅 10%', kind: 'boost', badge: '10', damageBonus: 0.1, staminaCost: 50 },
   },
   // 出手倒计时 60 秒，默认显示；到时只提示，不替玩家自动出手。
   countdownSeconds: 60,
