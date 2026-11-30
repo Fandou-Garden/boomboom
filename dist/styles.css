@@ -1366,7 +1366,11 @@ svg { display: block; }
 }
 
 
-/* Keep the eight-slot classic rail usable on short landscape screens. */
+/* Keep the eight-slot classic rail usable on short landscape screens.
+   SOURCE: 原版道具栏 PropCell 用 61×61 的 icon 原图铺满格子（corei.swf
+   PropXXAsset）；这里格子 44px、图标 30px，比例 0.68 与原版一致，
+   2× 屏下图标物理像素约 60，接近原版 61。之前的 18px 图标只占格子
+   47%，加上角标压住四角，横屏看着就是一排小点、也点不准。 */
 @media (max-height: 660px) {
   .skill-rail {
     position: fixed;
@@ -1374,19 +1378,19 @@ svg { display: block; }
     right: var(--right-safe);
     bottom: auto;
     display: grid;
-    grid-template-columns: repeat(4, 38px);
-    grid-auto-rows: 38px;
-    column-gap: 3px;
-    row-gap: 4px;
+    grid-template-columns: repeat(4, 44px);
+    grid-auto-rows: 44px;
+    column-gap: 4px;
+    row-gap: 5px;
   }
   .utilities { gap: 2px; padding: 3px; }
   .utilities .icon-button { width: 22px; height: 22px; padding: 4px; }
   .utilities #heal { width: 34px; height: 34px; padding: 7px; }
-  .skill-button { width: 38px; height: 38px; border-radius: 7px; }
-  .skill-icon { width: 18px; height: 18px; }
+  .skill-button { width: 44px; height: 44px; border-radius: 9px; padding: 2px 1px 1px; }
+  .skill-icon { width: 30px; height: 30px; }
   .skill-copy { display: none; }
-  .skill-badge { min-width: 14px; height: 14px; font-size: 7px; line-height: 12px; }
-  .skill-cost { min-width: 13px; height: 12px; font-size: 7px; line-height: 10px; }
+  .skill-badge { min-width: 15px; height: 15px; font-size: 8px; line-height: 13px; }
+  .skill-cost { min-width: 15px; height: 13px; font-size: 7.5px; line-height: 11px; }
   .weapon-option { min-height: 118px; padding: 6px 4px; }
   .weapon-option img { width: 44px; height: 44px; }
   .weapon-dialog { padding: 12px 16px; }
