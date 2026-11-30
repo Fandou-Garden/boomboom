@@ -22,6 +22,9 @@ interface Subscriber {
 const PLAYER_INTENTS = new Set([
   'move', 'aim_delta', 'aim_absolute', 'charge_start', 'charge_release',
   'charge_cancel', 'skill', 'carry', 'pow', 'heal', 'select_weapon',
+  // 暂停/继续：暂停期间服务端 tick 不推进模拟，倒计时、机器人、飞行中的
+  // 炮弹一起停住；继续后从同一状态接着走（不回滚、不快进）。
+  'pause', 'resume',
 ]);
 const FORBIDDEN_FIELDS = new Set([
   'damage', 'reward', 'rewards', 'coins', 'winner', 'level', 'attack',
@@ -47,6 +50,8 @@ export class BattleSession {
 
   state: 'idle' | 'active' | 'finished' = 'idle';
   battleId: string | null = null;
+  /** 玩家暂停中：tick 不推进模拟，但仍接受 resume。 */
+  paused = false;
 
   constructor(private store: GameStore, private broadcast: Broadcaster) {
     // 后端重启后内存中不可能恢复未结束的战斗：标记放弃，已结算的奖励盘保留。
@@ -88,6 +93,7 @@ export class BattleSession {
     this.state = 'active';
     this.battleId = setup.battleId;
     this.settled = false;
+    this.paused = false;
     this.resetEventCursors();
     this.broadcast('battle_start', {
       battleId: setup.battleId, mapId: setup.mapId,
@@ -105,6 +111,7 @@ export class BattleSession {
     this.state = 'idle';
     this.battleId = null;
     this.settled = false;
+    this.paused = false;
     this.resetEventCursors();
     this.broadcast('room', room);
     return room;
@@ -138,6 +145,15 @@ export class BattleSession {
       if (config.debug && isDebugCommand && key === 'hp') continue;
       return { ok: false, status: 403, error: `命令不得包含结果字段 ${key}` };
     }
+    // 暂停只冻结模拟时钟，不改变任何战斗状态，因此不需要额外校验。
+    if (type === 'pause') {
+      this.paused = true;
+      return { ok: true };
+    }
+    if (type === 'resume') {
+      this.paused = false;
+      return { ok: true };
+    }
     if (type === 'select_weapon') {
       const owned = this.store.room().weapons.some((w: any) => w.weaponId === cmd.weapon);
       if (!owned) return { ok: false, status: 403, error: '该武器不属于当前玩家' };
@@ -153,7 +169,7 @@ export class BattleSession {
     this.lastTick = now;
     if (!Number.isFinite(dt) || dt > 0.12) dt = 0.04;
 
-    if (this.state === 'active') {
+    if (this.state === 'active' && !this.paused) {
       this.host.update(dt);
       this.checkWinner();
     }

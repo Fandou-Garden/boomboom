@@ -46,6 +46,7 @@ const els = {
   carryButton: $('carryButton'),
   left: $('left'), right: $('right'), up: $('up'), down: $('down'),
   sound: $('sound'), timerToggle: $('timerToggle'), help: $('help'), fullscreen: $('fullscreen'), restart: $('restart'),
+  pause: $('pause'), pauseMenu: $('pauseMenu'), pauseResume: $('pauseResume'), pauseQuit: $('pauseQuit'), pauseBody: $('pauseBody'),
   modal: $('modal'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalAction: $('modalAction'), modalClose: $('modalClose'),
   toast: $('toast'), turnFlash: $('turnFlash'), loading: $('loading'), fatal: $('fatal'), fatalText: $('fatalText'),
   displayTip: $('displayTip'), displayTipTitle: $('displayTipTitle'), displayTipText: $('displayTipText'), displayTipClose: $('displayTipClose'),
@@ -100,6 +101,16 @@ let lastFrame = performance.now();
 let minimapAccum = 0;
 let paused = true;
 let lastPausedDraw = 0;
+
+/**
+ * 「场景暂停」：任一全屏面板打开时冻结战场（倒计时、机器人、飞行中的炮弹
+ * 都停在原地，继续后从停下的位置接着走）。暂停菜单只是其中一页，
+ * 和说明/结算/选武器共用同一条冻结路径，不再各写一份判断。
+ */
+function scenePaused() {
+  if (!els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden) return true;
+  return !!els.pauseMenu && !els.pauseMenu.hidden;
+}
 let modalMode = 'help';
 let toastTimer = 0;
 let displayTipTimer = 0;
@@ -848,6 +859,9 @@ function tombstonesSettled() {
 
 function maybeShowPendingResult() {
   if (!pendingResult || !tombstonesSettled()) return;
+  // 暂停菜单开着时不弹结算：否则两个全屏层叠在一起，玩家既看不清也点不准。
+  // 继续之后同一份 pendingResult 会立刻结算，不会丢这一局的奖励。
+  if (els.pauseMenu && !els.pauseMenu.hidden) return;
   const data = pendingResult;
   pendingResult = null;
   showResult(data);
@@ -934,7 +948,7 @@ function frame(now) {
   const dt = Math.min(0.05, rawDt);
   lastFrame = now;
   const tFrame = performance.now();
-  paused = !els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden;
+  paused = scenePaused();
   // Advance the death clocks before the paused-scene early return so a menu
   // opened mid-animation cannot freeze the settlement gate forever.
   trackDeathClocks(dt);
@@ -1888,14 +1902,102 @@ function closeModal() {
   lastFrame = performance.now();
 }
 
+/* ---------- 暂停 / 继续 / 结束本局 ----------
+ * SOURCE: 原版 GameViewBase.__onKeyDown() 收到 ESC 会打开系统菜单并冻结战场
+ * （GameViewBase.setPause / __setGamePause），倒计时与 AI 都在服务端 tick 里停住。
+ * 网页版没有系统菜单，只保留暂停菜单的三件事：冻结、继续、结束本局回房。
+ * 冻结本身走 scenePaused()：帧循环里 paused 时不调 game.update，飞行中的炮弹
+ * 与倒计时都停在原地；继续后从同一位置接着走，不需要快照回滚。
+ */
+function syncPauseButton() {
+  if (!els.pause) return;
+  const open = !!els.pauseMenu && !els.pauseMenu.hidden;
+  els.pause.setAttribute('aria-pressed', String(open));
+  els.pause.setAttribute('aria-label', open ? '继续战斗' : '暂停战斗');
+  els.pause.classList.toggle('is-active', open);
+}
+
+/** 服务端权威：暂停必须写进服务端会话，否则倒计时与机器人在后台照跑。 */
+function pushPauseToAuthority(pausedNow) {
+  // 站点版的权威引擎就跑在本地、由帧循环直接驱动，暂停只需不调 update()，
+  // 不需要也不应该多发一条命令（离线 shim 会把它当成未知指令）。
+  if (!dataApi.isServer()) return;
+  try { game?.setServerPaused?.(pausedNow); } catch { /* 旧客户端没有这个方法 */ }
+}
+
+function openPauseMenu() {
+  if (!els.pauseMenu || !els.pauseMenu.hidden) return false;
+  if (!game || !booted) return false;
+  if (game.phase === 'over' || !els.modal.hidden || !els.weaponPicker.hidden || !els.mapPicker.hidden) return false;
+  // 松手取消蓄力：暂停不该把正在进行的一发打出去（input.cancelAll 会触发
+  // onAbort → cancelPlayerCharge）。
+  input?.cancelAll('pause');
+  pushPauseToAuthority(true);
+  els.pauseMenu.hidden = false;
+  syncPauseButton();
+  paused = scenePaused();
+  lastFrame = performance.now();
+  els.pauseResume?.focus?.({ preventScroll: true });
+  return true;
+}
+
+function resumeFromPause() {
+  if (!els.pauseMenu || els.pauseMenu.hidden) return false;
+  els.pauseMenu.hidden = true;
+  pushPauseToAuthority(false);
+  syncPauseButton();
+  paused = scenePaused();
+  lastFrame = performance.now();
+  if (document.activeElement instanceof HTMLElement && els.pauseMenu.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+  return true;
+}
+
+function togglePauseMenu() {
+  return els.pauseMenu && !els.pauseMenu.hidden ? resumeFromPause() : openPauseMenu();
+}
+
+/** 释放本局：站点版把引擎、地图、渲染器全部丢掉，回到选图入口（离线没有房间）。 */
+function releaseOfflineBattle(reason) {
+  input?.cancelAll(reason);
+  deathClocks.clear();
+  pendingResult = null;
+  window.clearInterval(resultCardTimer);
+  resultCardTimer = 0;
+  clearTimeout(flashTimer);
+  game = null;
+  terrain = null;
+  renderer = null;
+  camera = null;
+  minimapBase = null;
+  battleActive = false;
+  battleEntering = false;
+  booted = false;
+  paused = true;
+}
+
+function quitBattleFromPause() {
+  const server = dataApi.isServer();
+  resumeFromPause();
+  if (server && window.__GUNNY_SERVER_UI__?.returnToRoom) {
+    // 服务端版：leaveBattle() 会释放本局会话并把未翻完的奖励盘留在房间里。
+    window.__GUNNY_SERVER_UI__.returnToRoom();
+    showToast('已结束本局 · 回到房间', { duration: 2400 });
+    return;
+  }
+  releaseOfflineBattle('quit');
+  openMapPicker();
+  showToast('已结束本局 · 重新选图开下一局', { duration: 2600 });
+}
+
 function restartMatch() {
   // 服务端权威：新一局必须从房间开始（本局武器属性在开局时冻结），
   // 不能在客户端直接 reset 引擎。
   if (dataApi.isServer() && window.__GUNNY_SERVER_UI__?.returnToRoom) {
     window.__GUNNY_SERVER_UI__.returnToRoom();
     return;
-  }
-  // Drop any death presentation state so the next match starts at age 0 and a
+  }  // Drop any death presentation state so the next match starts at age 0 and a
   // stale settlement can never appear mid-game.
   deathClocks.clear();
   pendingResult = null;
@@ -2019,7 +2121,7 @@ function syncOrientationNotice() {
     input?.cancelAll('orientation');
     game?.cancelCharge();
   }
-  paused = !els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden;
+  paused = scenePaused();
   lastFrame = performance.now();
 }
 
@@ -2115,7 +2217,7 @@ function openWeaponPicker({ force = false } = {}) {
 
 function closeWeaponPicker() {
   els.weaponPicker.hidden = true;
-  paused = !els.modal.hidden || !els.rotateNotice.hidden;
+  paused = scenePaused();
   lastFrame = performance.now();
 }
 
@@ -2257,7 +2359,8 @@ function setupInput() {
     aimButtons: [els.up, els.down],
     angleScrubSurface: document.querySelector('.joy-center'),
     canAcceptInput: () => !!game && !paused && game.phase === 'player'
-      && els.modal.hidden && els.rotateNotice.hidden && els.weaponPicker.hidden && els.mapPicker.hidden,
+      && els.modal.hidden && els.rotateNotice.hidden && els.weaponPicker.hidden && els.mapPicker.hidden
+      && (!els.pauseMenu || els.pauseMenu.hidden),
     onChargeStart: beginPlayerCharge,
     onChargeRelease: releasePlayerCharge,
     onChargeCancel: cancelPlayerCharge,
@@ -2520,6 +2623,9 @@ function setupEvents() {
     if (document.activeElement === els.pow) els.pow.blur();
   });
   els.restart.addEventListener('click', () => { restartMatch(); els.restart.blur(); });
+  els.pause?.addEventListener('click', () => { togglePauseMenu(); els.pause.blur(); });
+  els.pauseResume?.addEventListener('click', () => { resumeFromPause(); });
+  els.pauseQuit?.addEventListener('click', () => { quitBattleFromPause(); });
   els.fullscreen.addEventListener('click', async () => { await toggleFullscreen(); els.fullscreen.blur(); });
   els.displayTipClose.addEventListener('click', () => { hideDisplayTip(); els.displayTipClose.blur(); });
   els.modalClose.addEventListener('click', closeModal);
@@ -2533,7 +2639,7 @@ function setupEvents() {
   els.rotateFull.addEventListener('click', async () => {
     await toggleFullscreen();
     if (window.innerWidth > window.innerHeight) els.rotateNotice.hidden = true;
-    paused = !els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden;
+    paused = scenePaused();
     els.rotateFull.blur();
     scheduleLayout();
   });
@@ -2568,9 +2674,21 @@ function setupEvents() {
   });
 
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !els.modal.hidden && modalMode !== 'result') {
+    if (event.key !== 'Escape') return;
+    if (!els.modal.hidden && modalMode !== 'result') {
       event.preventDefault();
       closeModal();
+      return;
+    }
+    // SOURCE: 原版 ESC 打开系统菜单；这里同一键位在「暂停菜单」与「继续」之间切换。
+    if (els.pauseMenu && !els.pauseMenu.hidden) {
+      event.preventDefault();
+      resumeFromPause();
+      return;
+    }
+    if (els.pauseMenu && els.modal.hidden && els.weaponPicker.hidden && els.mapPicker.hidden) {
+      event.preventDefault();
+      openPauseMenu();
     }
   });
   const handleViewportChange = () => {
@@ -3210,7 +3328,7 @@ function openMapPicker() {
 
 function closeMapPicker() {
   els.mapPicker.hidden = true;
-  paused = !els.modal.hidden || !els.rotateNotice.hidden;
+  paused = scenePaused();
   lastFrame = performance.now();
 }
 
@@ -3284,6 +3402,9 @@ async function enterBattle(mapId, { wantWeaponPicker = false } = {}) {
     booted = true;
     measureLayout();
     selectedWeaponId = game.weapon || selectedWeaponId;
+    // 新一局从「未暂停」开始：清掉上一局残留的暂停层。
+    if (els.pauseMenu) els.pauseMenu.hidden = true;
+    syncPauseButton();
     setLoadProgress(100);
     sound.exitBattleLoading();
     window.setTimeout(hideLoadingScreen, 220);

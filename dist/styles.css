@@ -2300,3 +2300,52 @@ svg { display: block; }
   .charge-thumb { height: 21px; }
   .classic-dial { inset: 4%; }
 }
+
+/* 暂停菜单：沿用 .modal 的遮罩与 .dialog-card 的卡片，只是更紧凑，
+   手机横屏下也能一屏放下两个按钮（继续 / 结束本局回房）。 */
+.pause-modal { z-index: 70; }
+.pause-card { width: min(420px, 92vw); text-align: center; }
+.pause-card h1 { margin: 6px 0 10px; font-size: clamp(20px, 5vw, 26px); }
+.pause-body { margin: 0 0 16px; color: #cfe9f2; font-size: 13px; line-height: 1.7; }
+.pause-actions { display: flex; flex-direction: column; gap: 8px; }
+.pause-actions .dialog-action { width: 100%; }
+.pause-quit {
+  width: 100%;
+  padding: 11px 16px;
+  border: 1px solid rgba(255, 168, 150, 0.45);
+  border-radius: 12px;
+  background: rgba(94, 32, 26, 0.55);
+  color: #ffd9d0;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pause-quit:hover { background: rgba(126, 42, 34, 0.7); }
+.pause-note { display: block; margin-top: 12px; color: rgba(190, 222, 232, 0.6); font-size: 10.5px; }
+@media (max-height: 430px) and (orientation: landscape) {
+  .pause-card { width: min(460px, 94vw); padding: 12px 16px; }
+  .pause-card h1 { margin: 2px 0 6px; font-size: 18px; }
+  .pause-body { margin-bottom: 10px; font-size: 11px; line-height: 1.5; }
+  .pause-actions { flex-direction: row; }
+  .pause-actions .dialog-action, .pause-quit { width: auto; flex: 1; padding: 9px 12px; font-size: 12px; }
+  .pause-note { display: none; }
+}
+
+/* 窄横屏：顶栏三段（小地图 / 双方血量 / 工具条）必须各占各的位置。
+   之前 .battle-hud 以 50% 居中、宽度按 100vw-282px 算，右端压在工具条上，
+   667×375 下敌方名字与血条被静音/说明/暂停等图标盖住。这里改为左贴小地图、
+   右留出工具条宽度，宽度自适应，靠右的敌方卡片不再被遮挡。 */
+@media (max-width: 900px) and (orientation: landscape) {
+  .battle-hud {
+    left: 136px;
+    right: calc(var(--right-safe) + 240px);
+    width: auto;
+    min-width: 0;
+    transform: none;
+  }
+}
+.pause-button.is-active {
+  border-color: rgba(255, 211, 106, 0.85);
+  background: rgba(96, 70, 18, 0.72);
+  color: #ffe9b0;
+}

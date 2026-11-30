@@ -639,6 +639,16 @@ export class RemoteMatch {
     this._post({ type: 'move', dir: 0 });
   }
 
+  /**
+   * 服务端权威的暂停：POST pause/resume，服务端 tick 停住模拟。
+   * 只冻结时钟，不提交任何战斗结果，也不改变回合与血量。
+   */
+  setServerPaused(pausedNow) {
+    if (this._serverPaused === !!pausedNow) return;
+    this._serverPaused = !!pausedNow;
+    this._post({ type: pausedNow ? 'pause' : 'resume' });
+  }
+
   setAngle(delta) {
     if (this.phase !== 'player' || this.charging) return;
     this.angle = clamp(this.angle + delta, this.angleMin, this.angleMax);
