@@ -65,11 +65,15 @@ const FORM_LABEL = {
   'sbrick-1': '普通形态', 'sbrick-2': '形态Ⅱ', 'sbrick-3': '形态Ⅲ', 'sbrick-4': '形态Ⅳ',
 };
 
-/** 有原版 samll_map.png 的地图 id（Gunny/Resource/v1.1/image/map/{id}/samll_map.png）。 */
-const ROOM_MAP_SMALL = new Set(['1002', '1157', '1049', '10000']);
+/**
+ * 房间选图封面：统一用轻量 thumb（dist/assets/map-<id>-thumb.jpg，12 张齐全）。
+ * SOURCE: ChallengeChooseMapView / BaseMapItem 的卡片与预览都来自同一份
+ * image/map/<id>/samll_map_s.jpg —— 这里卡片和 roomMapThumb 预览也复用同一张，
+ * 不再为少数地图单独请求 room/map-*-small.png，也不懒加载。
+ */
 function mapThumbOf(id) {
   const key = String(id ?? '');
-  return ROOM_MAP_SMALL.has(key) ? `assets/room/map-${key}-small.png` : '';
+  return /^\d+$/.test(key) ? `assets/map-${key}-thumb.jpg` : '';
 }
 /** 房间武器格图标：服务端下发的原版 icon.png 路径；没有该武器图就不显示。 */
 function weaponIconOf(w) {
@@ -378,14 +382,14 @@ function renderRoom(room) {
 
   // 贴身道具 3 格（RoomPropCell Z/X/C）：本轮不实现道具系统，
   // 保持原版空格外观（不把背包材料塞进贴身道具位）。
-  // 地图选择：优先原版 image/map/{id}/samll_map.png，缺失时回退项目已有战斗缩略图，
-  // 两者都没有就不放图（不伪造）。
+  // 地图选择：一次渲染全部地图卡片，封面同步加载（无 loading="lazy"），
+  // 点卡片只高亮当前项并更新 roomMapThumb 预览，完整战斗资源等到开始战斗。
   $('ddtMapGrid').innerHTML = room.maps.map((m) => {
     const src = mapThumbOf(m.id) || m.thumb || '';
     return `
     <button class="ddt-map ${m.id === room.mapId ? 'is-active' : ''}" type="button"
             data-action="map" data-map="${esc(m.id)}" aria-label="选择地图 ${esc(m.name)}">
-      ${src ? `<img src="${esc(src)}${src.includes('?') ? '&' : '?'}v=37" alt="" loading="lazy" draggable="false">` : ''}
+      ${src ? `<img src="${esc(src)}${src.includes('?') ? '&' : '?'}v=53" alt="" draggable="false">` : ''}
       <span>${esc(m.name)}</span><small>${esc(m.trait)}</small>
     </button>`;
   }).join('');
@@ -426,8 +430,8 @@ function renderRoom(room) {
   // 房间信息面板（对应原版 smallMapInfoPanel 的地图预览 / 名称 / 10 秒出手时间）。
   const currentMap = room.maps.find((m) => m.id === room.mapId);
   const thumb = $('roomMapThumb');
-  const thumbSrc = mapThumbOf(currentMap?.id) || currentMap?.thumb || 'assets/room/map-10000-small.png';
-  if (thumb) thumb.src = `${thumbSrc}${thumbSrc.includes('?') ? '&' : '?'}v=37`;
+  const thumbSrc = mapThumbOf(currentMap?.id) || currentMap?.thumb || 'assets/map-1156-thumb.jpg';
+  if (thumb) thumb.src = `${thumbSrc}${thumbSrc.includes('?') ? '&' : '?'}v=53`;
   const mapName = $('roomMapName');
   if (mapName) mapName.textContent = currentMap?.name || room.mapName || '随机地图';
   const mapTrait = $('roomMapTrait');
@@ -608,11 +612,9 @@ async function onLayerClick(event) {
     }
     if (action === 'map') {
       const mapId = target.dataset.map;
-      await dataApi.setMap(mapId);
-      const next = new URL(location.href);
-      next.searchParams.set('map', mapId);
-      next.searchParams.set('mode', 'server');
-      location.assign(next.href);
+      // 点卡片只更新选中态与预览（完整战斗资源留到开始战斗）。
+      const room = await dataApi.setMap(mapId);
+      renderRoom(room);
       return;
     }
     if (action === 'weapon') {

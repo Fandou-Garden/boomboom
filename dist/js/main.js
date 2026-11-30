@@ -2783,6 +2783,7 @@ function exposeTestApi() {
     }),
     mapLoad: (id) => startMapLoad(id),
     openMapPicker: () => openMapPicker(),
+    closeMapPicker: () => closeMapPicker(),
     // SOURCE: SimpleBomb.BombImp emits damage + critical separately. This
     // test-only hook replays one WASM event and lets the browser rendering of
     // a critical / the result cards be asserted deterministically.
@@ -3060,16 +3061,32 @@ function setupCheatPanel() {
   }
 }
 
-/* ---------- Map picker (开局选图；core 即用，extra 点击异步加载) ----------
- * 首屏 only renders the five core thumbs. The extra cards (5 + 玛雅废墟) fetch
- * four artefacts each on demand and remember completion in localStorage, so a
- * loaded map unlocks on the next visit without re-downloading. Downloading is
- * fire-and-forget: the player can pick any core map and enter while it runs,
- * and reopening the picker shows progress / unlock without a page reload.
- * Switching still uses the ?map= URL so both engines get a clean terrain. */
+/* ---------- Map picker (开局选图；全部封面一次加载) ----------
+ * SOURCE: room/view/chooseMap/ChallengeChooseMapView.init() 一次性遍历
+ * MapManager.getListByType(PVP_TRAIN_MAP)，为每张可选地图建一个 BaseMapItem；
+ * BaseMapItem.mapId setter 随即 updateMapIcon() 加载 samll_map_s.jpg。
+ * 没有「首屏五张 / 其余点击加载」：所有卡片在面板打开时就有封面，滚动只
+ * 是浏览，点卡片只切选中边框（selected）并把同一张封面放进预览。
+ * 这里对应：首次打开就为 MAPS 全部 12 张地图请求轻量缩略图并缓存，含屏幕外
+ * 与额外地图；重开面板直接复用同一批 Image，只重绘选中态。完整地图资源
+ * （fore/back/collision）不在选图阶段触碰。 */
 const hasExplicitMap = MAPS.some((m) => m.id === params.get('map'));
 let mapPickerBound = false;
 let selectedMapId = currentMapId;
+
+/** 全部地图封面的进程内缓存：id -> Image。同一 URL 复用浏览器 HTTP 缓存。 */
+const mapThumbs = new Map();
+
+function preloadMapThumbs() {
+  for (const map of MAPS) {
+    if (mapThumbs.has(map.id)) continue;
+    const image = new Image();
+    image.decoding = 'async';
+    image.alt = '';
+    image.src = `assets/map-${map.id}-thumb.jpg`;
+    mapThumbs.set(map.id, image);
+  }
+}
 
 const loadedMaps = new Set();
 try {
@@ -3128,65 +3145,42 @@ function startMapLoad(id) {
   return state.promise;
 }
 
+let mapPickerBuilt = false;
+
 function buildMapPicker() {
-  els.mapGrid.innerHTML = MAPS.map((map) => {
-    const ready = isMapReady(map.id);
-    const state = mapLoadState.get(map.id);
-    const badge = ready ? '' : `<span class="map-load-badge" data-badge="${map.id}">${state?.status === 'error' ? '重试' : '点击加载'}</span>`;
-    const thumb = ready
-      ? `<img src="assets/map-${map.id}-thumb.jpg" alt="${map.name}">`
-      : '<span class="map-thumb-locked" aria-hidden="true">?</span>';
-    return `
-    <button class="map-option${ready ? '' : ' is-locked'}" type="button" role="radio" data-map="${map.id}" aria-checked="false">
+  // SOURCE: ChallengeChooseMapView 在 init() 里一次性把全部地图塞进
+  // SimpleTileList，BaseMapItem 用 samll_map_s.jpg 当卡片封面。这里每张卡片
+  // 直接指向同一张轻量 thumb，不再有 '?' / '点击加载' / 懒加载占位。
+  // preloadMapThumbs() 保证屏幕外的卡片也同时进入请求队列。
+  preloadMapThumbs();
+  // 复用同一批 DOM / <img>：重开面板不再重建节点，封面只请求一次。
+  if (mapPickerBuilt) return;
+  els.mapGrid.innerHTML = MAPS.map((map) => `
+    <button class="map-option" type="button" role="radio" data-map="${map.id}" aria-checked="false">
       <span class="map-id">${map.id}</span>
-      ${thumb}
+      <img src="assets/map-${map.id}-thumb.jpg" alt="${map.name}">
       <span class="map-name">${map.name}</span>
       <span class="map-trait">${map.trait}</span>
-      ${badge}
     </button>
-  `;
-  }).join('');
+  `).join('');
+  mapPickerBuilt = true;
 }
 
 function paintMapPicker() {
+  // 点卡片只更新选中边框 + 文案，预览直接复用已缓存的封面（不额外请求）。
   for (const option of els.mapGrid.querySelectorAll('.map-option')) {
-    const id = option.dataset.map;
-    const ready = isMapReady(id);
-    const active = id === selectedMapId;
+    const active = option.dataset.map === String(selectedMapId);
     option.classList.toggle('is-selected', active);
-    option.classList.toggle('is-locked', !ready);
     option.setAttribute('aria-checked', String(active));
-    // Unlock the thumbnail in place once the download completes.
-    if (ready && !option.querySelector('img')) {
-      const lock = option.querySelector('.map-thumb-locked');
-      if (lock) {
-        const img = document.createElement('img');
-        img.src = `assets/map-${id}-thumb.jpg`;
-        img.alt = getMap(id)?.name || id;
-        lock.replaceWith(img);
-      }
-    }
-    const badge = option.querySelector('.map-load-badge');
-    if (badge) {
-      const state = mapLoadState.get(id);
-      if (ready) badge.remove();
-      else if (state?.status === 'loading') badge.textContent = `加载中 ${state.progress}%`;
-      else if (state?.status === 'error') badge.textContent = '重试';
-      else badge.textContent = '点击加载';
-    }
   }
   const chosen = getMap(selectedMapId);
-  const ready = isMapReady(selectedMapId);
-  const state = mapLoadState.get(selectedMapId);
-  els.mapSource.textContent = ready
-    ? `已选 ${chosen.name}（${chosen.id}）· ${chosen.trait}`
-    : `${chosen.name} 加载中 ${state?.progress || 0}% · 完成后可切换`;
-  els.mapConfirm.textContent = ready ? '进入战场' : '加载中…';
+  els.mapSource.textContent = `已选 ${chosen.name}（${chosen.id}）· ${chosen.trait}`;
+  els.mapConfirm.textContent = '进入战场';
 }
 
 function openMapPicker() {
-  buildMapPicker();
   selectedMapId = currentMapId;
+  buildMapPicker();
   paintMapPicker();
   els.mapPicker.hidden = false;
   paused = true;
@@ -3211,21 +3205,12 @@ function setupMapPicker() {
   els.mapGrid.addEventListener('click', (event) => {
     const option = event.target.closest('.map-option');
     if (!option) return;
-    const id = option.dataset.map;
-    selectedMapId = id;
-    if (!isMapReady(id)) {
-      if (mapLoadState.get(id)?.status === 'error') mapLoadState.delete(id);
-      startMapLoad(id);
-      showToast(`后台下载中 · 可先选其它地图开局，loaded 后回来即可进入`, { duration: 1600 });
-    }
+    // 点卡片只切选中边框与预览，不触碰任何完整地图资源（第二项才加载）。
+    selectedMapId = option.dataset.map;
     paintMapPicker();
   });
   els.mapConfirm.addEventListener('click', () => {
-    if (!isMapReady(selectedMapId)) {
-      startMapLoad(selectedMapId);
-      showToast(`地图加载中 ${mapLoadState.get(selectedMapId)?.progress || 0}%，完成后再切换`, { duration: 1800 });
-      return;
-    }
+    // 进入战场 = 明确的战斗意图，沿用 ?map= 让两套引擎拿到干净地形。
     goToMap(selectedMapId);
   });
   els.mapButton?.addEventListener('click', (event) => {
