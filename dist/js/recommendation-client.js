@@ -5,11 +5,12 @@
  * the player-facing force recommendation against a replica of the same map and
  * crater mask, keeping the multi-trajectory sweep out of the animation frame.
  */
-export async function startRecommendationWorker({ mapId, getCraters }) {
+export async function startRecommendationWorker({ mapId, getCraters, isCurrent }) {
   if (typeof Worker !== 'function' || window.__GUNNY_SEARCH__) return null;
   const response = await fetch(`data/${mapId}.fore.map?v=53`);
   if (!response.ok) throw new Error(`recommendation map: HTTP ${response.status}`);
   const map = new Uint8Array(await response.arrayBuffer());
+  if (!isCurrent()) return null;
   const worker = new Worker(new URL('./search-worker.js?v=55', import.meta.url), { type: 'module' });
   const state = {
     ready: false, recSeq: 0, hashSeq: 0, applied: 0,
@@ -68,6 +69,10 @@ export async function startRecommendationWorker({ mapId, getCraters }) {
 
   window.__GUNNY_SEARCH__ = {
     worker,
+    dispose() {
+      worker.terminate();
+      delete window.__GUNNY_SEARCH__;
+    },
     ready: () => state.ready,
     sync,
     recommend(request, done) {

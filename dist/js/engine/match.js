@@ -167,6 +167,7 @@ export class Match {
     this.syncFacingLocked();
 
     // SOURCE BaseGame leaves map wind and m_nextWind at 0.
+    this.previousWind = null;
     this.wind = 0;
     this.windTarget = 0;
 

@@ -2,7 +2,7 @@
 
 在**保留现有网页前端**的前提下，新增一个 Mac 本机运行的完整后端：
 Node.js + TypeScript + SQLite（WAL）+ HTTP API + WebSocket。
-站点版（纯静态 / Go 服务端）保持不变，两种模式共用同一份 `dist/` 前端。
+Node 服务与纯静态站点共用 `dist/` 前端和 JavaScript 引擎。
 
 > 原版 Gunny 客户端是 ActionScript/Flash，**不能直接当作 JS 前端加载**；
 > 它的代码与素材只用于核对、提取和移植，见 `docs/ASSET_MANIFEST.md`。
@@ -11,7 +11,7 @@ Node.js + TypeScript + SQLite（WAL）+ HTTP API + WebSocket。
 
 - macOS（实测 `darwin/arm64`）、Node.js **≥ 22.5**（使用内置 `node:sqlite`）、npm
 - Chrome 仅在运行浏览器验收 / 性能脚本时需要（可用 `CHROME_PATH` 指定）
-- 不需要 Windows、IIS、SQL Server、Docker、Go 虚拟机（Go 只用于原有站点版）
+- 不需要 Windows、IIS、SQL Server、Docker
 
 ## 2. 启动（在仓库根目录执行）
 
@@ -32,7 +32,7 @@ npm run start:server
 | `npm run test:server` | 服务端完整业务闭环 + 事务防重 + 重启存档（自动起隔离实例） |
 | `npm run test:server:browser` | 浏览器 UI 全流程 + 站点版 offline 回归 |
 | `npm run test:server:perf` | 后端 RSS / 浏览器内存 / 资源体积实测 |
-| `npm start` | **原有** Go 站点版服务端（8000），未改动 |
+| `npm start` | 启动 Node 房间与战斗服务 |
 | `npm run serve:dist` | **原有** 纯静态站点版（8077），此时前端自动回退 offline 模式 |
 
 配置：复制 `.env.example` 为 `.env` 后按需修改（`.env` 已被 gitignore，不提交任何凭证）。

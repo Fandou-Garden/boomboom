@@ -169,7 +169,7 @@ async function main() {
     await page.goto(base + '/', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => !!document.getElementById('ddtServerLayer'), { timeout: 30000 });
     await page.waitForFunction(() => document.querySelectorAll('.ddt-map').length === 12, { timeout: 30000 });
-    pass('房间层显示 12 张地图与 13 把武器');
+    pass('房间层显示 12 张地图与房间装备');
 
     const roomStart = await page.evaluate(() => ({
       roomVisible: !document.getElementById('ddtServerLayer').hidden,
@@ -180,8 +180,8 @@ async function main() {
       backend: window.__GUNNY_BACKEND__,
       bootError: window.__GUNNY_BOOT_ERROR__ || null,
     }));
-    assert(roomStart.roomVisible && roomStart.weapons === 13 && roomStart.forgeBtn && roomStart.startBtn, '房间控件不完整');
-    assert.equal(roomStart.backend, 'go', '应识别为后端模式');
+    assert(roomStart.roomVisible && roomStart.weapons === (await get(base, '/api/server/room')).room.weapons.length && roomStart.forgeBtn && roomStart.startBtn, '房间控件不完整');
+    assert.equal(roomStart.backend, 'node', '应识别为后端模式');
     assert(!roomStart.bootError, `前端启动错误：${roomStart.bootError}`);
     pass('前端沿用站点版战斗核心，无启动错误');
 
@@ -192,18 +192,51 @@ async function main() {
 
     // 服务端调试命令快速打完一局（仍走原版弹道与伤害结算）
     assert.equal((await post(base, '/api/command', { type: 'debug_set_hp', actor: 1, hp: 1 })).status, 200, 'debug_set_hp 失败');
+    await page.evaluate(() => {
+      const stamps = window.outcomeTimes = {};
+      const banner = document.getElementById('battleOutcome');
+      const modal = document.getElementById('modal');
+      const enemy = document.querySelector('.enemy-card');
+      const ctx = document.getElementById('scene').getContext('2d');
+      const drawImage = ctx.drawImage;
+      ctx.drawImage = function (image, ...args) {
+        if (image.src?.includes('character-enemy-sheet') && args[0] === 1140 && args[1] === 190) {
+          stamps.firstSoul ??= performance.now();
+          stamps.lastSoul = performance.now();
+        }
+        return drawImage.call(this, image, ...args);
+      };
+      const observer = new MutationObserver(() => {
+        if (enemy.classList.contains('is-defeated')) stamps.death ??= performance.now();
+        if (!banner.hidden) stamps.banner ??= performance.now();
+        if (!modal.hidden && modal.classList.contains('is-result')) {
+          stamps.cards = performance.now();
+          ctx.drawImage = drawImage;
+          observer.disconnect();
+        }
+      });
+      for (const el of [enemy, banner, modal]) observer.observe(el, { attributes: true });
+    });
     const state = await get(base, '/api/state');
     const plan = await solveHit(state);
     assert.equal((await post(base, '/api/command', {
       type: 'fire', actor: 0, angle: plan.angle, force: plan.force,
     })).status, 200, 'fire 失败');
 
+    await page.waitForSelector('#battleOutcome:not([hidden])', { timeout: 45000 });
+    assert.equal(await page.$eval('#battleOutcome', el => el.textContent), '胜利');
+    await page.screenshot({ path: path.join(dataDir, 'ghost-victory.png') });
     await page.waitForFunction(() => {
       const modal = document.getElementById('modal');
       return modal && !modal.hidden && modal.classList.contains('is-result');
     }, { timeout: 45000 });
     await page.waitForFunction(() => document.querySelectorAll('#cardsRow .result-card').length === 9, { timeout: 20000 });
-    pass('服务端结算后显示原版 3x3 九宫格');
+    const times = await page.evaluate(() => window.outcomeTimes);
+    const hold = Math.round(times.cards - times.banner);
+    assert(times.death <= times.banner && hold >= 2950 && hold < 10000, JSON.stringify(times));
+    assert(times.firstSoul <= times.banner && times.cards - times.lastSoul < 250,
+      `幽灵帧须从阵亡持续画到翻牌前：${JSON.stringify(times)}`);
+    pass(`阵亡后显示胜利，战场停留 ${hold} ms 后显示 3×3 奖励盘`);
 
     // 白盒夹具：从隔离临时库读本局盘面，挑出「1 张金币卡 + 1 张真强化石卡」的卡位。
     // 测试奖励池 9 张整体洗牌、无固定卡位；这里只选卡位供 UI 点击，不改奖励内容与规则。
@@ -538,9 +571,9 @@ async function main() {
     const nextState = await get(base, '/api/state');
     assert.equal(nextState.actors[0].baseDamage, 396, '下一局引擎 baseDamage = 360 × 1.10 = 396');
     assert.equal(nextState.actors[0].attack, 100, '四维攻击保持原版 100，强化未误改');
-    assert.equal(nextState.actors[1].attack, 35, '机器人属性不受强化影响');
+    assert.equal(nextState.actors[1].attack, state.actors[1].attack, '机器人属性不受强化影响');
     assert.equal((await post(base, '/api/server/room/leave', {})).status, 200);
-    pass('下一局同条件攻击验证强化增益：baseDamage 360→396 / 四维 attack 保持 100 / 机器人 35');
+    pass('下一局同条件攻击验证强化增益：baseDamage 360→396 / 四维 attack 保持 100 / 机器人属性保持开局值');
 
     // 重复提交同一 requestId：返回同一结果，金币与材料只扣一次。
     const forgeBeforeReplay = (await get(base, '/api/server/forge')).forge;
@@ -590,16 +623,16 @@ async function main() {
 
     assert.equal(errors.length, 0, `页面出现 JS 错误：\n${errors.join('\n')}`);
 
-    // 站点版：同一份前端在纯静态托管下必须回退到 offline，且不加载房间层。
+    // 站点版：同一份前端在纯静态托管下必须回退到 offline，且加载个人房间。
     const staticInfo = await startStaticServer();
     staticServer = staticInfo.server;
     const offPage = await browser.newPage();
     const offErrors = [];
     offPage.on('pageerror', (e) => offErrors.push(e.message));
     await offPage.goto(staticInfo.base + '/?test=1', { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await offPage.waitForFunction(() => !!window.__GUNNY_BACKEND__ && !!window.__GUNNY_OFFLINE__, { timeout: 30000 });
+    await offPage.waitForFunction(() => !!window.__GUNNY_ROOM_UI__?.isLocalRoom(), { timeout: 30000 });
     const offline = await offPage.evaluate(async () => {
-      const m = await import('/js/data-api.js?v=33');
+      const m = await import('/js/data-api.js?v=53');
       return {
         backend: window.__GUNNY_BACKEND__,
         dataMode: m.dataApi.mode,
@@ -611,11 +644,11 @@ async function main() {
     });
     assert.equal(offline.backend, 'js', '站点版应识别为纯 JS 引擎');
     assert.equal(offline.dataMode, 'offline', '统一数据接口应回退到 offline');
-    assert.equal(offline.layer, false, '站点版不应出现服务端房间层');
+    assert.equal(offline.layer, true, '站点版应进入本地房间');
     assert.equal(offline.offline, true, '站点版应加载 standalone-api');
     assert(!offline.bootError, `站点版启动错误：${offline.bootError}`);
     assert.equal(offErrors.length, 0, `站点版 JS 错误：${offErrors.join(' | ')}`);
-    pass('站点版（纯静态托管）回退 offline，房间层不加载、无启动错误');
+    pass('站点版（纯静态托管）回退 offline，个人房间就绪、无启动错误');
     await offPage.close();
 
     console.log('\n[ddt-browser-e2e] 全部通过：');

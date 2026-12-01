@@ -19,7 +19,7 @@
  */
 import { dataApi } from './data-api.js?v=53';
 import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=53';
+import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS } from './engine/constants.js?v=53';
 import { loadSave } from './save.js?v=53';
 
 const $ = (id) => document.getElementById(id);
@@ -69,10 +69,7 @@ const FORM_LABEL = {
 };
 
 /**
- * 房间选图封面：统一用轻量 thumb（dist/assets/map-<id>-thumb.jpg，12 张齐全）。
- * SOURCE: ChallengeChooseMapView / BaseMapItem 的卡片与预览都来自同一份
- * image/map/<id>/samll_map_s.jpg —— 这里卡片和 roomMapThumb 预览也复用同一张，
- * 不再为少数地图单独请求 room/map-*-small.png，也不懒加载。
+ * 地图列表使用轻量缩略图，房间大预览单独加载当前地图的 WebP。
  */
 function mapThumbOf(id) {
   const key = String(id ?? '');
@@ -97,11 +94,7 @@ function weaponIconOf(w) {
  * 因此离线房间同样把「选中地图 + 当前武器」作为唯一持久状态。
  */
 const LOCAL_ROOM_KEY = 'boomboom.local-room.v1';
-/** 普通入口一律进个人房间；?map= / test / cheat 保留直达战斗，供既有测试使用。 */
-const isLocalRoom = () => !dataApi.isServer()
-  && !params.has('map')
-  && params.get('test') !== '1'
-  && params.get('cheat') !== '1';
+const isLocalRoom = () => !dataApi.isServer();
 
 function readLocalRoom() {
   let saved = {};
@@ -166,7 +159,7 @@ function buildLayer() {
   layer.id = 'ddtServerLayer';
   layer.className = 'ddt-layer';
   layer.innerHTML = `
-    <!-- 经典对战房间：布局按 Gunny room.xml 组件坐标 + 用户提供的原版截图。
+    <!-- 经典对战房间：布局按 Gunny room.xml 组件坐标。
          素材为 room.swf 经 FFDec 导出（dist/assets/room/），越南语文案已擦除并改为中文 DOM。
          全部原有 id / data-action 保留，房间/铁匠铺/战斗的数据流不变。 -->
     <section class="ddt-room room-classic" id="ddtRoom" aria-label="对战房间">
@@ -181,9 +174,7 @@ function buildLayer() {
       <div class="room-seats">
         <div class="room-seat is-host">
           <img class="room-seat-bg" src="assets/room/seat-red.png?v=37" alt="">
-          <span class="room-seat-lv">44</span>
-          <div class="room-seat-host-top">公会 · 风场弹道</div>
-          <div class="room-seat-avatar"><img src="assets/portrait-player.png?v=37" alt="玩家"></div>
+          <div class="room-seat-avatar"><img src="assets/ui/room-character.png?v=37" alt=""></div>
           <div class="room-seat-name" id="ddtPlayerName">本地玩家</div>
           <div class="room-seat-equip" id="ddtEquipped"></div>
           <span class="room-seat-host" title="房主">房主</span>
@@ -191,31 +182,26 @@ function buildLayer() {
         </div>
         <div class="room-seat">
           <img class="room-seat-bg" src="assets/room/seat-open.png?v=37" alt="">
-          <span class="room-seat-caption">点击开启</span>
+          <span class="room-seat-caption">空位</span>
         </div>
         <div class="room-seat">
           <img class="room-seat-bg" src="assets/room/seat-open.png?v=37" alt="">
-          <span class="room-seat-caption">点击开启</span>
+          <span class="room-seat-caption">空位</span>
         </div>
         <div class="room-seat">
           <img class="room-seat-bg" src="assets/room/seat-open.png?v=37" alt="">
-          <span class="room-seat-caption">点击开启</span>
+          <span class="room-seat-caption">空位</span>
         </div>
       </div>
 
-      <!-- 中间撮合大图：mathRoomBigMapInfoPanelBgAsset 343×400（room.xml x=418 y=5）
-           位图自带木框与信息条，倒计时 / 自由战 / 撮合文案按原版坐标叠在上面 -->
       <div class="room-match">
         <img class="room-match-art" src="assets/room/match-preview.png?v=37" alt="战斗预告">
-        <b class="room-count" id="roomCount">03</b>
-        <div class="room-free-box"><img src="assets/room/icon-free.png?v=37" alt=""><b>自由战</b></div>
-        <span class="room-matching">撮合中，请等待……</span>
+        <div class="room-match-state"><b>单人对战</b><span>玩家对电脑</span></div>
       </div>
 
       <!-- 右上：房间号 / 频道 / 标语（roomIDText / roomChanelNameText / roomNameText） -->
       <div class="room-head">
-        <div class="room-head-title">房间 <b>5</b><span class="room-channel">第一频道</span></div>
-        <div class="room-slogan">挑战极限，欢乐无边!</div>
+        <div class="room-head-title">对战房间</div>
       </div>
 
       <!-- 右侧道具栏：RoomRightPropViewBGAsset 244×414（room.xml x=762 y=15）
@@ -230,7 +216,6 @@ function buildLayer() {
         </div>
         <div class="room-props-title t2">战斗道具箱</div>
         <div class="room-cells-8" id="ddtWeaponList"></div>
-        <div class="ddt-appearance-panel" id="ddtAppearancePanel" hidden></div>
         <div class="room-props-title t3">观战</div>
       </div>
 
@@ -242,58 +227,29 @@ function buildLayer() {
         <img class="v-close" src="assets/room/viewer-close.png?v=37" alt="观战位空缺">
       </div>
 
-      <!-- 邀请 / 跨区 / 开始：inviteBtnAsset(761,453) / crossZoneBtnAsset(825,451) /
-           cancelBtnAsset(901,420)。单机版无房间列表可退，星形按钮位承担「开始战斗」 -->
       <div class="room-actions">
-        <button class="room-mini-btn invite is-disabled" type="button"
-                data-action="room-tip" data-tip="邀请：本轮为个人房间，暂无多人撮合"
-                title="邀请：本轮未实现多人房间">
-          <img src="assets/room/btn-invite.png?v=37" alt=""><span>邀请</span></button>
-        <button class="room-mini-btn cross is-disabled" type="button"
-                data-action="room-tip" data-tip="跨区：本轮未实现跨区匹配"
-                title="跨区：本轮未实现跨区匹配">
-          <img src="assets/room/btn-crosszone.png?v=37" alt=""><span>跨区</span></button>
-        <button class="room-start" type="button" data-action="start-battle" title="开始战斗" aria-label="开始战斗">
-          <img src="assets/room/cancel.png?v=37" alt="">
-          <span class="room-start-label">开始</span>
-          <!-- 扩大点击热区：手机端 transform 缩放后，星形图案视觉中心与按钮命中区会偏移，
-               用户点到图案边缘就落到旁边的禁用按钮上。透明命中层覆盖整块动作区。 -->
-          <span class="room-start-hit" aria-hidden="true"></span>
+        <button class="room-start" type="button" data-action="start-battle">
+          <span class="room-start-label">开始战斗</span>
         </button>
-        <span class="room-start-tip">进入战斗</span>
-        <div class="room-bot" id="ddtBot"></div>
         <button class="room-cards ddt-btn ddt-btn-continue" type="button"
-                data-action="continue-cards" hidden style="position:absolute;left:0;top:150px;width:120px;height:22px">继续翻牌</button>
+                data-action="continue-cards" hidden>继续翻牌</button>
       </div>
 
-      <!-- 左下聊天框 -->
-      <div class="room-chat">
-        <div class="room-chat-log">
-          <p class="sys">[当前] 欢迎来到风场弹道对战房间</p>
-          <p class="sys">[当前] 熊取天：在撮合</p>
-          <p>[当前] 无味布布：在的</p>
-          <p class="gift">[当前] 天马行空：欢迎</p>
-          <p>您获得了 550 金币</p>
-          <p class="sys">好友 [火小鸡] 上线了</p>
-        </div>
-        <div class="room-chat-tabs">
-          <span class="is-active">当前</span><span>公会</span><span>私人</span>
-        </div>
-        <div class="room-chat-input"><b>当前</b><i></i><em>发送</em><em>表情</em></div>
-      </div>
+      <section class="room-chat" aria-label="备战记录">
+        <h3>备战记录</h3><ol id="roomHistory" aria-live="polite"></ol>
+      </section>
 
       <!-- 中下房间信息：roomSmallMapPanelBgAsset 244×119（room.xml x=505 y=425）
            缩略图走原版 image/map/{id}/samll_map.png；齿轮 → 选择地图 -->
       <div class="room-mapinfo">
-        <div class="room-mapinfo-title">房间信息</div>
-        <button class="room-map-thumb" type="button" data-action="toggle-map-picker" title="点击选择地图">
-          <img id="roomMapThumb" src="assets/room/map-10000-small.png?v=37" alt="当前地图">
-        </button>
+        <div class="room-mapinfo-title">战场地图</div>
+        <div class="room-map-thumb">
+          <img id="roomMapThumb" alt="当前地图">
+        </div>
         <span class="room-map-badge">全部</span>
         <div class="room-map-name" id="roomMapName">随机地图</div>
-        <div class="room-map-time"><img src="assets/room/time-10s.png?v=37" alt="">10 秒</div>
-        <button class="room-map-set" type="button" data-action="toggle-map-picker"
-                title="选择地图" aria-label="选择地图"></button>
+        <span class="room-map-set" aria-hidden="true">选地图</span>
+        <button class="room-map-select" type="button" data-action="toggle-map-picker" aria-label="选择地图"></button>
         <span class="room-map-trait" id="roomMapTrait"></span>
         <!-- 原版 roomGoldText (room.xml x=190 y=361) 对应房间钱包 -->
         <div class="ddt-wallet" id="ddtWallet"></div>
@@ -309,11 +265,11 @@ function buildLayer() {
               <b class="cmp-mode">房间模式</b>
               <b class="cmp-choosemap">选择地图</b>
             </div>
-            <div class="cmp-round"><span>回合时间</span><img src="assets/room/time-10s.png?v=53" alt="10 秒"></div>
+            <div class="cmp-round">每回合 ${COUNTDOWN_SECONDS} 秒</div>
             <button type="button" class="cmp-close" data-action="close-map-picker" aria-label="关闭地图选择"></button>
           </div>
           <div class="cmp-preview">
-            <div class="cmp-preview-img"><img id="cmpPreviewImg" src="assets/map-1156-thumb.jpg?v=53" alt="地图预览"></div>
+            <div class="cmp-preview-img"><img id="cmpPreviewImg" alt="地图预览"></div>
             <div class="cmp-preview-side">
               <div class="cmp-preview-name" id="cmpPreviewName"></div>
               <div class="cmp-preview-desc" id="cmpPreviewDesc"></div>
@@ -324,38 +280,13 @@ function buildLayer() {
         </div>
       </div>
 
-      <!-- 底部功能栏：toolbar.swf 9 个按钮（ToolBar.xml y=547：充值/商城/背包/邮件/任务/
-           社交/设置/换频道/返回）。本轮只有「背包」可用（进入现有铁匠铺），其余置灰无动作 -->
       <div class="room-footbar">
-        <button class="room-tool is-disabled" type="button" disabled title="充值：本轮未实现">
-          <img src="assets/room/tool-supply.png?v=37" alt="充值"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="商城：本轮未实现">
-          <img src="assets/room/tool-shop.png?v=37" alt="商城"></button>
-        <button class="room-tool is-action" type="button" data-action="open-forge" title="背包 · 打开铁匠铺">
-          <img src="assets/room/tool-bag.png?v=37" alt="背包"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="邮件：本轮未实现">
-          <img src="assets/room/tool-email.png?v=37" alt="邮件"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="任务：本轮未实现">
-          <img src="assets/room/tool-task.png?v=37" alt="任务"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="社交：本轮未实现">
-          <img src="assets/room/tool-im.png?v=37" alt="社交"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="设置：本轮未实现">
-          <img src="assets/room/tool-set.png?v=37" alt="设置"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="换频道：本轮未实现">
-          <img src="assets/room/tool-turnto.png?v=37" alt="换频道"></button>
-        <button class="room-tool is-disabled" type="button" disabled title="返回：本轮未实现">
-          <img src="assets/room/tool-return.png?v=37" alt="返回"></button>
+        <button class="room-tool is-action" type="button" data-action="open-forge" title="打开铁匠铺" ${isLocalRoom() ? 'hidden' : ''}>
+          <img src="assets/room/tool-bag.png?v=37" alt="">铁匠铺</button>
       </div>
 
       <p class="ddt-status room-status" id="ddtStatus"></p>
     </section>
-
-    <!-- 手机端固定「开始战斗」兜底按钮：挂在房间层上但 position:fixed，
-         不参与 #ddtRoom 的 transform:scale，避免缩放后热区与视觉错位。
-         仅在窄屏/触摸设备显示，桌面端隐藏（仍用房间内原版星形按钮）。 -->
-    <button class="room-start-fixed" type="button" data-action="start-battle" aria-label="开始战斗">
-      <span>开始战斗</span>
-    </button>
 
     <section class="ddt-forge" id="ddtForge" aria-label="铁匠铺" hidden>
       <div class="ddt-forge-frame" data-asset-slot="forge-panel">
@@ -462,15 +393,22 @@ function fitRoom() {
 
 function renderRoom(room) {
   if (!room) return;
+  const previous = state.room;
   state.room = room;
+  const history = $('roomHistory');
+  const record = (message) => {
+    const entry = document.createElement('li');
+    entry.textContent = message;
+    history.append(entry);
+    if (history.children.length > 4) history.firstElementChild.remove();
+  };
+  if (!history.childElementCount) record('已进入对战房间');
+  if (previous && room.mapId !== previous.mapId) record(`选择地图 · ${room.mapName}`);
+  if (previous && (room.equipped.id !== previous.equipped.id || room.equipped.weaponId !== previous.equipped.weaponId)) {
+    record(`装备 · ${room.equipped.label}`);
+  }
   paintWalletChips(room.wallet);
   $('ddtPlayerName').textContent = room.playerName || '本地玩家';
-  if (isLocalRoom()) {
-    // 个人房间：原版 RoomManager.current 单房间语义，房号固定 1。
-    const roomNo = state.layer?.querySelector('.room-head-title b');
-    if (roomNo) roomNo.textContent = '1';
-  }
-
   $('ddtWallet').innerHTML = `
     <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=53" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
     <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=53" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
@@ -486,42 +424,41 @@ function renderRoom(room) {
   // 卡片严格对齐原版 BaseMapItem：130×49 底图 mapItemBgAsset + 铺满的缩略图
   // samll_map_s.jpg + 143×62 选中框 mapItemSelectedAsset（外扩 8px），卡片本身无文字。
   // 点卡片只高亮当前项并更新 roomMapThumb / 右侧预览，完整战斗资源等到开始战斗。
-  $('ddtMapGrid').innerHTML = room.maps.map((m) => {
-    const src = mapThumbOf(m.id) || m.thumb || '';
-    const active = m.id === room.mapId;
-    return `
-    <button class="ddt-map ${active ? 'is-active' : ''}" type="button"
-            data-action="map" data-map="${esc(m.id)}" title="${esc(m.name)}" aria-label="选择地图 ${esc(m.name)}">
-      <span class="ddt-map-bg"></span>
-      ${src ? `<img src="${esc(src)}${src.includes('?') ? '&' : '?'}v=53" alt="" draggable="false">` : ''}
-      <span class="ddt-map-sel"></span>
-    </button>`;
-  }).join('');
-
-  $('ddtBot').innerHTML = `
-    <div class="ddt-label">弱机器人（${isLocalRoom() ? '本地引擎规则' : '服务端固定规则'}）</div>
-    <div class="ddt-bot-row">
-      <div><b>${esc(room.bot.label)}</b><small>角度 ${room.bot.angle}° · 力度 ${room.bot.force} · 攻击倍率 ${room.bot.attackScale}</small>
-      <small>不接大模型 · 无必中与额外伤害</small></div></div>`;
+  const grid = $('ddtMapGrid');
+  if (!grid.childElementCount) {
+    grid.innerHTML = room.maps.map((m) => {
+      const src = mapThumbOf(m.id) || m.thumb || '';
+      return `
+      <button class="ddt-map" type="button"
+              data-action="map" data-map="${esc(m.id)}" title="${esc(m.name)}" aria-label="选择地图 ${esc(m.name)}">
+        <span class="ddt-map-bg"></span>
+        ${src ? `<img src="${esc(src)}${src.includes('?') ? '&' : '?'}v=53" alt="" draggable="false">` : ''}
+        <span class="ddt-map-sel"></span>
+      </button>`;
+    }).join('');
+  }
+  for (const button of grid.children) {
+    const active = button.dataset.map === room.mapId;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
 
   // 战斗道具箱格子 = 武器格（本轮唯一可用的第二个功能）：
   // 图标优先原版房间持武图，点击直接切换装备（WeaponInfo / RoomPlayerItem 语义）。
+  let previousFamily = '';
   $('ddtWeaponList').innerHTML = `
     <div class="ddt-weapon-row">${room.weapons.map((w) => {
       const icon = weaponIconOf(w);
-      return `
+      const family = w.label.split('（')[0];
+      const heading = family === previousFamily ? '' : `<b class="room-weapon-family">${esc(family)}</b>`;
+      previousFamily = family;
+      return `${heading}
       <button class="ddt-weapon ${w.equipped ? 'is-active' : ''}" type="button"
               data-action="weapon" data-weapon="${esc(w.id)}"
-              title="${esc(w.label)} 强化 +${w.level}" aria-label="装备 ${esc(w.label)}">
+              title="${esc(w.label)} +${w.level}" aria-pressed="${w.equipped}" aria-label="装备 ${esc(w.label)}">
         ${icon ? `<img src="${icon}?v=37" alt="">` : ''}
-        <span>${esc(w.label)}</span>
-        <small>${esc(FORM_LABEL[w.weaponId] || '')} · 普通 ${esc(w.normalBallId ?? '')} / 大招 ${esc(w.specialBallId ?? '')}</small></button>`;
+        <span>${esc(FORM_LABEL[w.weaponId] || w.label)}</span></button>`;
     }).join('')}</div>`;
-
-  // 四种形态已是四把独立武器（各自的 TemplateID / 普通弹 / 大招弹），
-  // 房间不再提供「切换外观」，直接点武器卡片即可。
-  const appPanel = $('ddtAppearancePanel');
-  if (appPanel) { appPanel.hidden = true; appPanel.innerHTML = ''; }
 
   const continueBtn = state.layer.querySelector('[data-action="continue-cards"]');
   if (continueBtn) {
@@ -531,24 +468,21 @@ function renderRoom(room) {
   }
   // 房间常驻文案不再写状态条（正式界面不显示开发提示），只保留错误提示能力。
 
-  // 房间信息面板（对应原版 smallMapInfoPanel 的地图预览 / 名称 / 10 秒出手时间）。
+  // 房间信息面板（对应原版 smallMapInfoPanel 的地图预览 / 名称）。
   const currentMap = room.maps.find((m) => m.id === room.mapId);
-  const thumb = $('roomMapThumb');
-  const thumbSrc = mapThumbOf(currentMap?.id) || currentMap?.thumb || 'assets/map-1156-thumb.jpg';
-  const thumbUrl = `${thumbSrc}${thumbSrc.includes('?') ? '&' : '?'}v=53`;
-  if (thumb) thumb.src = thumbUrl;
+  const previewUrl = `assets/map-${currentMap?.id || DEFAULT_MAP_ID}-preview.webp`;
+  for (const preview of [$('roomMapThumb'), $('cmpPreviewImg')]) {
+    if (preview.getAttribute('src') !== previewUrl) preview.src = previewUrl;
+  }
   const mapName = $('roomMapName');
   if (mapName) mapName.textContent = currentMap?.name || room.mapName || '随机地图';
   const mapTrait = $('roomMapTrait');
   if (mapTrait) mapTrait.textContent = currentMap?.trait || room.mapName || '';
 
   // 选图弹窗右侧预览：原版 ChallengeChooseMapView 的地图名图 / 大预览 / 描述区。
-  // 关卡名图用原版 icon.png（仅仓库导出的地图有，缺失时回退文字名）；大预览与卡片同源 thumb。
   const pvName = $('cmpPreviewName');
-  const pvImg = $('cmpPreviewImg');
   const pvDesc = $('cmpPreviewDesc');
   if (pvName) pvName.textContent = currentMap?.name || room.mapName || '随机地图';
-  if (pvImg) pvImg.src = thumbUrl;
   if (pvDesc) pvDesc.textContent = currentMap?.trait || '';
 }
 
@@ -705,10 +639,18 @@ function renderForge(forge) {
   if (btn) btn.disabled = !!weapon?.atMax;
 }
 
+// Commit remote room edits in click order. Start waits for the last acknowledged loadout.
+let pendingSelection = Promise.resolve();
+function saveSelection(save) {
+  pendingSelection = pendingSelection.catch(() => {}).then(save).then(renderRoom);
+  return pendingSelection;
+}
+
 async function onLayerClick(event) {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
+  if (starting && ['map', 'weapon'].includes(action)) return;
   try {
     if (action === 'room-tip') {
       setStatus(target.dataset.tip || '服务端单机版暂未接入该功能');
@@ -729,8 +671,7 @@ async function onLayerClick(event) {
       // 点卡片只更新选中态与预览（完整战斗资源留到开始战斗）。
       // SOURCE: RoomInfo.mapId setter → RoomEvent.MAP_CHANGED；只改房间状态。
       if (isLocalRoom()) { renderRoom(persistLocalRoom({ mapId })); return; }
-      const room = await dataApi.setMap(mapId);
-      renderRoom(room);
+      await saveSelection(() => dataApi.setMap(mapId));
       return;
     }
     if (action === 'weapon') {
@@ -739,7 +680,7 @@ async function onLayerClick(event) {
         renderRoom(persistLocalRoom({ weaponId: target.dataset.weapon }));
         return;
       }
-      renderRoom(await dataApi.equipWeapon(target.dataset.weapon));
+      await saveSelection(() => dataApi.equipWeapon(target.dataset.weapon));
       return;
     }
     if (action === 'open-forge') {
@@ -804,7 +745,7 @@ async function onLayerClick(event) {
       return;
     }
     if (action === 'start-battle') {
-      await startBattle(target);
+      await startBattle();
       return;
     }
     if (action === 'continue-cards') {
@@ -878,29 +819,26 @@ async function doStrengthen(button) {
   }
 }
 
-async function startBattle(button) {
-  // 两个开始按钮（房间内原版 / 手机端固定兜底）同步禁用与反馈，避免重复点击。
-  const allStarts = [...document.querySelectorAll('[data-action="start-battle"]')];
-  allStarts.forEach((b) => { b.disabled = true; });
-  // 立即给出可见反馈：手机端点开始后房间层可能短暂"看起来没变化"，
-  // 按钮文字与状态条同时更新，明确已进入加载流程。
-  const labels = allStarts.map((b) => b.querySelector('.room-start-label')).filter(Boolean);
-  const fixed = document.querySelector('.room-start-fixed span');
-  labels.forEach((el) => { el.textContent = '加载中'; });
-  if (fixed) fixed.textContent = '加载中…';
+let starting = false;
+async function startBattle() {
+  if (starting) return;
+  starting = true;
+  const button = state.layer.querySelector('[data-action="start-battle"]');
+  const label = button.querySelector('.room-start-label');
+  button.disabled = true;
+  label.textContent = '加载中';
   const local = isLocalRoom();
-  const loadout = local ? readLocalRoom() : null;
-  const mapId = local ? loadout.mapId : state.room?.mapId;
   try {
+    await pendingSelection;
+    const loadout = local ? readLocalRoom() : state.room;
+    const mapId = loadout.mapId;
     // SOURCE: BaseRoomView.__startClick() → checkCanStartGame() → startGame()
     // → sendGameStart() → RoomLoadingState（加载所选地图）→ GameView。
     // 「开始战斗」是明确的战斗意图：先加载选中地图的完整资源并等游戏就绪，
     // 资源就绪后才开局计时（避免加载期间倒计时空转）。
     setStatus('正在加载地图资源…', false);
-    const ready = window.__GUNNY_HOOKS__?.enterBattle
-      ? await window.__GUNNY_HOOKS__.enterBattle(mapId,
-        local ? { weaponId: loadout.equipped.weaponId } : undefined)
-      : true;
+    const ready = await window.__GUNNY_HOOKS__.enterBattle(mapId,
+      local ? { weaponId: loadout.equipped.weaponId } : undefined);
     if (!ready) {
       setStatus('地图加载失败，请点击重试', true);
       return;
@@ -915,10 +853,14 @@ async function startBattle(button) {
     hideLayer();
     setStatus('', false);
     window.__GUNNY_HOOKS__?.playSound?.('008');
+  } catch (error) {
+    window.__GUNNY_HOOKS__.releaseBattle();
+    showLayer();
+    setStatus(`开局失败：${error.message}`, true);
   } finally {
-    allStarts.forEach((b) => { b.disabled = false; });
-    labels.forEach((el) => { el.textContent = '开始'; });
-    if (fixed) fixed.textContent = '开始战斗';
+    starting = false;
+    button.disabled = false;
+    label.textContent = '开始战斗';
   }
 }
 
@@ -940,34 +882,39 @@ function hideLayer() {
 }
 
 /** 结算弹窗「再战一局」在服务端模式下改为返回房间。 */
-export async function returnToRoom() {
-  const modal = $('modal');
-  if (modal) { modal.hidden = true; modal.classList.remove('is-result'); }
+let leaving = false;
+export async function returnToRoom({ replay = false } = {}) {
+  if (leaving) return;
+  leaving = true;
   window.clearInterval(state.cardTimer);
   state.cardTimer = 0;
   try {
-    const room = await dataApi.leaveBattle();
+    const room = isLocalRoom() ? readLocalRoom() : await dataApi.leaveBattle();
+    window.__GUNNY_HOOKS__.releaseBattle();
+    state.currentBattleId = null;
     renderRoom(room);
+    showLayer();
+    if (replay) await startBattle();
   } catch (error) {
-    console.warn('[ddt] 返回房间失败', error);
+    window.__GUNNY_HOOKS__.showToast(`回房失败：${error.message}，请重试`, { alert: true });
+  } finally {
+    leaving = false;
   }
-  showLayer();
 }
 
 /** 刷新页面后，从房间入口恢复未翻完的奖励盘。 */
 export async function reopenSettlement() {
   const room = await dataApi.getRoom();
   const pending = room?.pendingReward;
-  const last = room?.lastResult;
-  if (!pending || !last) { setStatus('没有可继续领取的奖励盘', true); return; }
+  if (!pending) { setStatus('没有可继续领取的奖励盘', true); return; }
   state.currentBattleId = pending.battleId;
   const hooks = window.__GUNNY_HOOKS__;
   if (!hooks?.showResult) { setStatus('结算界面尚未就绪，请稍后重试', true); return; }
   hideLayer();
   hooks.showResult({
-    winner: last.winner,
-    stats: last.stats || {},
-    round: last.stats?.round || 1,
+    winner: pending.winner, restoreReward: true,
+    stats: pending.stats || {},
+    round: pending.stats?.round || 1,
     battleId: pending.battleId,
   });
 }
@@ -1032,6 +979,7 @@ export async function renderServerCards({ resultData, sound, showToast }) {
     return;
   }
 
+  if (!row.isConnected) return;
   let picksUsed = board.picksUsed;
   let closed = board.status === 'closed';
   let busy = false;
@@ -1049,7 +997,9 @@ export async function renderServerCards({ resultData, sound, showToast }) {
     else tally.stones += Number(info.reward?.amount || 0);
   }
 
+  const replay = $('resultReplay');
   const refresh = () => {
+    if (replay) replay.disabled = picksUsed === 0;
     if (sumEl) sumEl.textContent = `已翻开 ${picksUsed}/${MAX} · 金币 +${fmt(tally.coins)} · 材料 +${fmt(tally.stones)}`;
     if (balanceEl && board.wallet) {
       balanceEl.textContent = `存档余额：金币 ${fmt(board.wallet.coins)} · 材料 ${fmt(stoneTotal(board.wallet))}`;
@@ -1157,13 +1107,8 @@ function createHooks() {
 export async function initServerMode() {
   createHooks();
   const local = isLocalRoom();
-  if (!dataApi.isServer() && !local) return; // ?map= / test / cheat 直达战斗，保持原样
 
   buildLayer();
-
-  // 先把房间骨架显示出来，再去取房间数据：首屏不再被「战斗加载」画面盖住，
-  // 用户打开页面看到的就是房间，席位/武器等内容随后填充（通常不到一帧网络往返）。
-  showLayer();
 
   // 静态站没有服务端，房间层由本地状态驱动。暴露给 main.js：暂停结束 / 结算
   // 翻牌后回房都走同一个入口，等价于原版 TakeOutCardController.setState()
@@ -1171,13 +1116,7 @@ export async function initServerMode() {
   if (local) {
     window.__GUNNY_ROOM_UI__ = {
       isLocalRoom: () => true,
-      returnToRoom() {
-        if (!state.layer) return false;
-        state.room = readLocalRoom();
-        renderRoom(state.room);
-        showLayer();
-        return true;
-      },
+      returnToRoom,
       getLoadout() {
         const room = readLocalRoom();
         return { mapId: room.mapId, weaponId: room.equipped.weaponId };
@@ -1204,7 +1143,9 @@ export async function initServerMode() {
   });
 
   try {
-    const room = await dataApi.getRoom();
+    let room = await dataApi.getRoom();
+    // 刷新后从可选图的房间重新开始，释放页面离开时的战斗会话。
+    if (room.status === 'battle' || room.status === 'result') room = await dataApi.leaveBattle();
     // 服务端房间状态是权威。URL 的 ?map= 只做展示同步（replaceState，不重载），
     // 绝不在进房时 location.replace —— 那会提前拉取地图完整资源并重载页面。
     // 真正的地图资源由「开始战斗」经 enterBattle(room.mapId) 加载。

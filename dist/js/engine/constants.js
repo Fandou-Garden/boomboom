@@ -88,12 +88,8 @@ export const ENERGY_MAX = 100.0;
 export const ENERGY_PER_VOLLEY = 12.0;
 export const ENERGY_PER_HIT = 20.0;
 export const ENERGY_PER_HEAL = 8.0;
-// SOURCE: Living.as `public var maxEnergy:int = 240` + Player.PrepareNewTurn()
-// `m_energy = (int)Agility / 30 + 240`. 体力每回合开局直接补满到 240（不受敏捷
-// 加成影响时），只被道具消耗；原版走位不扣体力 —— ReduceEnergy() 在 C# 服务端
-// 没有任何调用点，扣费只发生在 GameLocalPlayer.__useItem 的
-// `localPlayer.energy -= Property4`。这里同样把走位消耗归零。
-export const STAMINA_MAX = 240.0;
+// 本版本每个玩家回合补满 2000 体力，道具继续按模板扣费。
+export const STAMINA_MAX = 2000;
 export const STAMINA_MOVE_COST = 0.0;
 export const STAMINA_IDLE_REGEN = 0.0;
 // Kept for API compatibility only. Turns reset to STAMINA_MAX instead of

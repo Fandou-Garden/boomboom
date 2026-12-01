@@ -14,6 +14,7 @@ export function buildSnapshot(m) {
     turn: m.turn,
     round: m.round,
     wind: m.wind,
+    previousWind: m.previousWind,
     windTarget: m.windTarget,
     windLabel: m.windLabel(),
     angle: m.angle,

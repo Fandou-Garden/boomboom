@@ -1,3 +1,5 @@
+import { STAMINA_MAX } from './engine/constants.js?v=53';
+
 /**
  * Central configuration for Gunny Wind Arena.
  *
@@ -99,9 +101,7 @@ export const BATTLE = Object.freeze({
   energyPerVolley: 12,
   energyPerHit: 20,
   energyPerHeal: 8,
-  // SOURCE: Living.maxEnergy = 240，Player.PrepareNewTurn() 每回合直接补满；
-  // 道具按 TemplateAlllist.xml 的 Property4 扣体力，原版走位不扣体力。
-  staminaMax: 240,
+  staminaMax: STAMINA_MAX,
   staminaMoveCost: 0,
   staminaIdleRegen: 0,
   staminaTurnRestore: 0,

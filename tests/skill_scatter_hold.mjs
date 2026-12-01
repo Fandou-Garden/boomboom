@@ -151,9 +151,8 @@ try {
     await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
     const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(`${base}/?test=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.waitForFunction(() => !!window.__GUNNY_TEST__?.mapState, { timeout: 30000 });
-    await page.waitForFunction(() => window.__GUNNY_TEST__.mapState().pickerOpen, { timeout: 5000 });
-    await page.evaluate(() => document.getElementById('mapConfirm').click());
+    await page.waitForSelector('[data-action="start-battle"]', { visible: true });
+    await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
     await page.waitForFunction(() => window.__GUNNY_TEST__?.combatState?.()?.phase === 'player', { timeout: 90000 });
     await sleep(600);
 

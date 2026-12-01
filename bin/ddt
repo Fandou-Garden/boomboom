@@ -1,26 +1,22 @@
 #!/bin/sh
-# ddt — start / stop the local Gunny Go server from any directory.
+# ddt — start / stop the local Node room server from any directory.
 # Usage: ddt [start|debug|stop|restart|status|logs|open|fg]
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+SELF="$0"
+while [ -L "$SELF" ]; do
+  target=$(readlink "$SELF")
+  case "$target" in /*) SELF="$target";; *) SELF="$(dirname "$SELF")/$target";; esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+cd "$ROOT"
 PORT="${DDT_PORT:-8000}"
-ADDR=":${PORT}"
+export DDT_PORT="$PORT"
 URL="http://127.0.0.1:${PORT}/"
 RUN_DIR="$ROOT/.run"
-BIN="$RUN_DIR/gunny-server"
 PID_FILE="$RUN_DIR/gunny-${PORT}.pid"
 LOG_FILE="$RUN_DIR/gunny-${PORT}.log"
 mkdir -p "$RUN_DIR"
-
-find_go() {
-  if [ -n "${GO_BIN:-}" ] && [ -x "${GO_BIN}" ]; then printf '%s\n' "$GO_BIN"; return 0; fi
-  if command -v go >/dev/null 2>&1; then command -v go; return 0; fi
-  for c in /opt/homebrew/bin/go /usr/local/bin/go "$HOME/sdk/go1.24.3/bin/go" /usr/bin/go; do
-    if [ -x "$c" ]; then printf '%s\n' "$c"; return 0; fi
-  done
-  return 1
-}
 
 pid_of() {
   [ -f "$PID_FILE" ] || return 1
@@ -42,14 +38,13 @@ repo_server_pid() {
   pid=$(listener_pid)
   [ -n "$pid" ] || return 1
   cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
-  [ "$cwd" = "$ROOT/server" ] || return 1
+  [ "$cwd" = "$ROOT" ] || return 1
+  ps -p "$pid" -o command= | grep -q "server-node/src/index.ts" || return 1
   printf '%s\n' "$pid"
 }
 
 running_debug() {
-  pid=$(listener_pid)
-  [ -n "$pid" ] || return 1
-  ps -p "$pid" -o command= 2>/dev/null | grep -q -- "-debug"
+  curl -fsS --max-time 1 "${URL}api/server/config" | grep -Eq '"debug":[[:space:]]*true'
 }
 
 open_url() {
@@ -57,15 +52,6 @@ open_url() {
   if [ "${DDT_NO_OPEN:-0}" != "1" ] && command -v open >/dev/null 2>&1; then
     open "$URL" >/dev/null 2>&1 || true
   fi
-}
-
-build() {
-  GO=$(find_go) || {
-    echo "找不到 Go。请安装 Go 1.21+，或设置 GO_BIN=/path/to/go" >&2
-    exit 1
-  }
-  echo "编译 Go 服务端…"
-  (cd "$ROOT/server" && "$GO" build -o "$BIN" .)
 }
 
 launch() {
@@ -90,18 +76,10 @@ launch() {
     echo "发现旧进程，先停止。"
     stop_server
   fi
-  build
   : > "$LOG_FILE"
   echo "启动服务端（端口 ${PORT}）…"
-  if [ "$debug_flag" = "debug" ]; then
-    nohup "$BIN" -addr "$ADDR" -root "$ROOT/dist" \
-      -map "$ROOT/reference/map/1156/fore.map" -assets "$ROOT/dist/assets" \
-      -debug >"$LOG_FILE" 2>&1 < /dev/null &
-  else
-    nohup "$BIN" -addr "$ADDR" -root "$ROOT/dist" \
-      -map "$ROOT/reference/map/1156/fore.map" -assets "$ROOT/dist/assets" \
-      >"$LOG_FILE" 2>&1 < /dev/null &
-  fi
+  if [ "$debug_flag" = "debug" ]; then export DDT_DEBUG=1; fi
+  nohup node --import tsx server-node/src/index.ts >"$LOG_FILE" 2>&1 < /dev/null &
   echo $! > "$PID_FILE"
   i=0
   while [ "$i" -lt 80 ]; do
@@ -182,9 +160,8 @@ case "${1:-start}" in
     ;;
   open) open_url ;;
   fg|foreground)
-    build
-    exec "$BIN" -addr "$ADDR" -root "$ROOT/dist" \
-      -map "$ROOT/reference/map/1156/fore.map" -assets "$ROOT/dist/assets" -debug
+    export DDT_DEBUG=1
+    exec node --import tsx server-node/src/index.ts
     ;;
   -h|--help|help)
     cat <<'TXT'
@@ -202,7 +179,6 @@ case "${1:-start}" in
 环境变量:
   DDT_PORT=8000  端口
   DDT_NO_OPEN=1  不自动打开浏览器
-  GO_BIN=...     指定 go 可执行文件
 TXT
     ;;
   *) echo "未知命令：$1（运行 ddt help）" >&2; exit 2 ;;

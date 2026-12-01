@@ -138,9 +138,15 @@ export class RemoteMatch {
     return this._readyPromise;
   }
 
+  dispose() {
+    window.clearTimeout(this._readyTimer);
+    this._source?.close();
+    this.connected = false;
+  }
+
   _connect() {
-    if (typeof EventSource === 'undefined' || location.protocol === 'file:') {
-      this.connectionError = '请通过 Go 服务端（HTTP）打开页面，而不是 file://';
+    if (typeof EventSource === 'undefined' || (location.protocol === 'file:' && !window.__GUNNY_OFFLINE__)) {
+      this.connectionError = '请通过 HTTP 服务打开页面';
       this._readyReject?.(new Error(this.connectionError));
       return;
     }
@@ -224,6 +230,7 @@ export class RemoteMatch {
     this.phase = s.phase;
     this.turn = s.turn;
     this.round = s.round;
+    this.previousWind = Number.isFinite(s.previousWind) ? s.previousWind : null;
     const nowMs = performance.now();
     if (this._windOverride && nowMs < this._windOverride.until) {
       this.wind = { value: this._windOverride.value, target: this._windOverride.target, label: this.windLabel() };
@@ -347,13 +354,6 @@ export class RemoteMatch {
     this._syncCraters(s.craters || []);
 
     if (this.phase !== 'loading') {
-      const wantsFresh = new URLSearchParams(location.search).has('fresh');
-      if (wantsFresh && !this._freshReset) {
-        this._freshReset = true;
-        this._post({ type: 'restart' });
-        return;
-      }
-      if (this._freshReset && !this._resetEventSeen) return;
       window.clearTimeout(this._readyTimer);
       this._readyResolve?.();
       this._readyResolve = null;
@@ -926,12 +926,16 @@ export class RemoteMatch {
     return v > 0 ? '向右' : '向左';
   }
 
+  get trajectorySkill() {
+    return this.selectedSkill && this.skillPlayed?.scatter ? 'scatter' : this.selectedSkill;
+  }
+
   recommendationKey() {
     const powActive = this.powSelected && this.energy >= BATTLE.energyMax;
     return [this.angle.toFixed(2), this.wind.value.toFixed(2),
       this.player?.x.toFixed(1), this.player?.y.toFixed(1),
       this.enemy?.x.toFixed(1), this.enemy?.y.toFixed(1),
-      this.terrain?.craters?.length ?? 0, this.selectedSkill || '-',
+      this.terrain?.craters?.length ?? 0, this.trajectorySkill || '-',
       this.selectedBuffs.join(',') || '-', this.weapon || '-',
       powActive ? 'pow' : '-'].join('|');
   }
@@ -943,7 +947,7 @@ export class RemoteMatch {
       target: { x: this.enemy.x, y: this.enemy.y, alive: this.enemy.alive },
       wind: this.wind.value,
       angle: this.angle,
-      skill: this.selectedSkill || null,
+      skill: this.trajectorySkill || null,
       buffs: [...this.selectedBuffs],
       angleMin: this.angleMin,
       angleMax: this.angleMax,

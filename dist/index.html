@@ -40,6 +40,7 @@
             <span id="windArrow" class="wind-arrow" aria-hidden="true">→</span>
             <b id="windValue">0.0</b><small>风</small>
             <span id="windDir" class="wind-dir">无风</span>
+            <span id="previousWind" class="wind-previous" hidden></span>
             <span id="windBars" class="wind-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           </div>
           <div class="turn-line">
@@ -76,9 +77,6 @@
         </button>
         <button id="weaponButton" class="icon-button" type="button" aria-label="更换主武器" title="更换主武器（开局）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 9 15M7 17l-3 3M8.5 9.5l6-6 3 3-6 6-3 3-3-3 3-3Z"/><path d="m14 4 6 6"/></svg>
-        </button>
-        <button id="mapButton" class="icon-button" type="button" aria-label="更换地图" title="更换战场地图">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6 9 3l6 3 6-3v15l-6 3-6-3-6 3V6Z"/><path d="M9 3v15M15 6v15"/></svg>
         </button>
         <button id="heal" class="icon-button heal-button" type="button" aria-label="自我治疗：恢复生命，消耗本回合" aria-keyshortcuts="H" title="治疗（H）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.2-7-9.2A4 4 0 0 1 12 7a4 4 0 0 1 7 3.8C19 15.8 12 20 12 20Z"/><path d="M8.5 12h7M12 8.5v7"/></svg>
@@ -122,6 +120,7 @@
       <strong id="displayTipTitle">全屏提示</strong>
       <p id="displayTipText"></p>
     </aside>
+    <div id="battleOutcome" class="battle-outcome" role="status" hidden></div>
     <div id="turnFlash" class="turn-flash" aria-hidden="true"></div>
 
     <footer id="controls" class="controls" aria-label="战斗操控">
@@ -185,45 +184,45 @@
       </section>
 
       <section class="skill-rail" aria-label="战斗道具栏 1 到 8">
-        <button id="skillExtra2" class="skill-button attack-skill" type="button" data-skill="extra2" data-kind="attack" aria-label="1 攻击+2：原版 10001，同轨迹连续3发，每发伤害60%" aria-keyshortcuts="1">
+        <button id="skillExtra2" class="skill-button attack-skill" type="button" data-skill="extra2" data-kind="attack" aria-label="1 攻击+2：原版 10001，同轨迹连续3发" aria-keyshortcuts="1">
           <kbd class="skill-key" aria-hidden="true">1</kbd>
           <img class="skill-icon" src="assets/skill-10001.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra2Count">+2</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra2Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
-        <button id="skillScatter" class="skill-button attack-skill" type="button" data-skill="scatter" data-kind="attack" aria-label="2 三向散射：原版 10003，0°、-5°、+5°各一发，每发伤害50%" aria-keyshortcuts="2">
+        <button id="skillScatter" class="skill-button attack-skill" type="button" data-skill="scatter" data-kind="attack" aria-label="2 三向散射：原版 10003，0°、-5°、+5°各一发" aria-keyshortcuts="2">
           <kbd class="skill-key" aria-hidden="true">2</kbd>
           <img class="skill-icon" src="assets/skill-10003.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">三向</span><b class="skill-badge" id="skillScatterCount">×3</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">三向</span><b class="skill-badge" id="skillScatterCount" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
-        <button id="skillExtra1" class="skill-button attack-skill" type="button" data-skill="extra1" data-kind="attack" aria-label="3 攻击+1：原版 10002，同轨迹连续2发，每发伤害90%" aria-keyshortcuts="3">
+        <button id="skillExtra1" class="skill-button attack-skill" type="button" data-skill="extra1" data-kind="attack" aria-label="3 攻击+1：原版 10002，同轨迹连续2发" aria-keyshortcuts="3">
           <kbd class="skill-key" aria-hidden="true">3</kbd>
           <img class="skill-icon" src="assets/skill-10002.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra1Count">+1</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra1Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost50" class="skill-button boost-skill" type="button" data-skill="boost50" data-kind="boost" aria-label="4 伤害增幅50%，原版 10004，可与其他增幅叠加" aria-keyshortcuts="4">
           <kbd class="skill-key" aria-hidden="true">4</kbd>
           <img class="skill-icon" src="assets/skill-10004.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost50Count">50%</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost50Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost40" class="skill-button boost-skill" type="button" data-skill="boost40" data-kind="boost" aria-label="5 伤害增幅40%，原版 10005，可与其他增幅叠加" aria-keyshortcuts="5">
           <kbd class="skill-key" aria-hidden="true">5</kbd>
           <img class="skill-icon" src="assets/skill-10005.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost40Count">40%</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost40Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost30" class="skill-button boost-skill" type="button" data-skill="boost30" data-kind="boost" aria-label="6 伤害增幅30%，原版 10006，可与其他增幅叠加" aria-keyshortcuts="6">
           <kbd class="skill-key" aria-hidden="true">6</kbd>
           <img class="skill-icon" src="assets/skill-10006.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost30Count">30%</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost30Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost20" class="skill-button boost-skill" type="button" data-skill="boost20" data-kind="boost" aria-label="7 伤害增幅20%，原版 10007，可与其他增幅叠加" aria-keyshortcuts="7">
           <kbd class="skill-key" aria-hidden="true">7</kbd>
           <img class="skill-icon" src="assets/skill-10007.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost20Count">20%</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost20Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost10" class="skill-button boost-skill" type="button" data-skill="boost10" data-kind="boost" aria-label="8 伤害增幅10%，原版 10008，可与其他增幅叠加" aria-keyshortcuts="8">
           <kbd class="skill-key" aria-hidden="true">8</kbd>
           <img class="skill-icon" src="assets/skill-10008.png?v=53" alt="" draggable="false">
-          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost10Count">10%</b><b class="skill-cost" aria-hidden="true"></b>
+          <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost10Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
       </section>
 
@@ -259,25 +258,12 @@
       </div>
     </footer>
 
-    <section id="mapPicker" class="map-picker" role="dialog" aria-modal="true" aria-labelledby="mapPickerTitle" hidden>
-      <div class="map-dialog">
-        <span class="map-kicker">GUNNY · CLASSIC MAPS</span>
-        <h1 id="mapPickerTitle">选择战场地图</h1>
-        <p class="map-lead">十张地图均按原版资源重制，可在开局自由选择；选定后进入备战。之后可随时从右上角「地图」按钮更换。</p>
-        <div id="mapGrid" class="map-grid" role="radiogroup" aria-label="战场地图"></div>
-        <div class="map-dialog-foot">
-          <span id="mapSource">选择一张地图开始</span>
-          <button id="mapConfirm" class="map-confirm" type="button">进入战场</button>
-        </div>
-      </div>
-    </section>
-
     <section id="weaponPicker" class="weapon-picker" role="dialog" aria-modal="true" aria-labelledby="weaponPickerTitle" hidden>
       <div class="weapon-dialog">
         <span class="weapon-kicker">GUNNY · CLASSIC ARSENAL</span>
         <h1 id="weaponPickerTitle">选择主武器</h1>
         <p class="weapon-lead">开局可自由更换，第一发炮弹出手后本局锁定。八件武器（四个形态 × 黑白家电／司马砸缸）均按原版炮塔与炮弹资源重制。</p>
-        <div id="weaponGrid" class="weapon-grid" role="radiogroup" aria-label="十三种经典武器"></div>
+        <div id="weaponGrid" class="weapon-grid" role="radiogroup" aria-label="经典武器"></div>
         <div class="weapon-dialog-foot">
           <span id="weaponSource">选择后开始战斗</span>
           <button id="weaponConfirm" class="weapon-confirm" type="button">开始战斗</button>
@@ -292,6 +278,7 @@
         <p id="pauseBody" class="pause-body">倒计时、机器人、飞行中的炮弹都停在原地；继续后从停下的位置接着走。</p>
         <div class="pause-actions">
           <button id="pauseResume" class="dialog-action" type="button">继续战斗</button>
+          <button id="pauseRestart" class="dialog-action" type="button">重新开始</button>
           <button id="pauseQuit" class="pause-quit" type="button">结束本局 · 回房间</button>
         </div>
         <small class="pause-note">Esc 或点右上角暂停键可以随时暂停／继续。</small>
@@ -351,56 +338,18 @@
         if (manga.complete && manga.naturalWidth) manga.classList.add('is-ready');
         else manga.addEventListener('load', () => manga.classList.add('is-ready'), { once: true });
       }
-      let online = false;
-      try {
-        const response = await fetch('/api/state', {
-          cache: 'no-store',
-          headers: { accept: 'application/json' },
-        });
-        const type = response.headers.get('content-type') || '';
-        if (response.ok && type.includes('application/json')) {
-          const state = await response.json();
-          online = !!state && typeof state.phase === 'string';
-        }
-      } catch (error) {
-        online = false;
-      }
-      window.__GUNNY_BACKEND__ = online ? 'go' : 'js';
-      if (!online) {
-        // Static hosting: run the pure-JS engine as a local EventSource/fetch
-        // backend. This must be installed before main.js constructs RemoteMatch.
-        try {
-          await import('./standalone-api.js?v=55');
-        } catch (error) {
-          console.error('离线引擎加载失败', error);
-        }
-      }
-      // 统一数据访问接口：先确定 offline（站点版）/ server（服务端版）模式，
-      // 再加载同一份前端。静态部署时 /api/server/config 不可用 -> offline。
       try {
         const { dataApi } = await import('./js/data-api.js?v=53');
         await dataApi.init();
+        window.__GUNNY_BACKEND__ = dataApi.isServer() ? 'node' : 'js';
+        if (!dataApi.isServer()) await import('./standalone-api.js?v=55');
+        const { boot } = await import('./js/main.js?v=57');
+        await boot();
       } catch (error) {
-        console.warn('数据访问接口初始化失败，按站点版运行', error);
-      }
-      let mainLoaded = false;
-      try {
-        await import('./js/main.js?v=57');
-        mainLoaded = true;
-      } catch (error) {
-        console.error('前端入口加载失败', error);
-        const fatal = document.getElementById('fatal');
-        const text = document.getElementById('fatalText');
-        if (fatal) fatal.hidden = false;
-        if (text) text.textContent = `前端入口加载失败：${error.message}`;
-      }
-      if (mainLoaded) {
-        try {
-          const { initServerMode } = await import('./js/server-mode.js?v=56');
-          await initServerMode();
-        } catch (error) {
-          console.error('服务端模式界面初始化失败', error);
-        }
+        document.getElementById('loading').classList.add('is-hidden');
+        document.getElementById('fatal').hidden = false;
+        document.getElementById('fatalText').textContent = error.message;
+        document.getElementById('fatalRetry').onclick = () => location.reload();
       }
     })();
   </script>

@@ -7,87 +7,13 @@
 
 线上试玩：**https://slnp165x30zq.reakh.fun/**（测试钩子：`?test=1`）
 
-静态站点运行一套 **纯 JavaScript 权威战斗引擎**（`dist/js/engine/`）：页面探测不到
-`/api` 后端时加载 `dist/standalone-api.js`，由它在浏览器内接管 `/api/events` 与
-`/api/command`，不需要 Go、WASM 或任何服务器。**Go 服务端（`server/`）完整保留**，
-作为本地/线上 `/api` 路径的权威实现；两条路径共用同一份规则、常量与地图位图。
-前端只保留 Canvas 渲染、输入、音效和非权威的瞄准推荐。世界为原版 **1843×1020**
-单幅地图（默认 1156 亚特兰蒂斯），出生点 `240 / 1640`，初始水平距离 1400 px
-（HUD 显示 70 m）。瞄准时双方同屏，炮弹飞行时
-镜头跟弹而 HUD 固定；瞄准只显示角色旁的短方向提示，不画完整抛物线。没有加入商城、
-房间、登录或联机。
-
 ## 运行
 
-### 一键启动（推荐）
+本地房间服务使用 Node 22.13+。在项目目录运行 `npm start`，打开终端显示的地址。调试用 `npm run start:debug`。静态版用 `npm run serve:dist`，发布压缩包用 `npm run build:static`。
 
-本机已安装 `ddt`，在**任意目录**打开终端输入：
+两种入口都先加载共享资源，再进入房间。点击房间地图缩略图选图，开始战斗后可暂停、继续或按相同配置重新开始。胜利后翻牌，回房可再开一局。
 
-```bash
-ddt
-```
-
-它会自动编译 Go 服务端、在后台启动、打开
-**http://127.0.0.1:8000/**；如果服务已在运行则直接打开浏览器。
-
-```bash
-ddt status    # 查看 PID / 端口 / 地址
-ddt logs      # 跟看服务端日志
-ddt restart   # 改完代码后重启（会重新编译）
-ddt stop      # 停止由 ddt 启动的服务
-ddt debug     # 以调试模式启动（浏览器测试用）
-ddt open      # 只打开浏览器
-```
-
-`ddt` 实际是仓库里的 [`bin/ddt`](bin/ddt)，通过
-`~/.local/bin/ddt` 软链接到 PATH。换机器或移动目录后重新安装：
-
-```bash
-ln -sf "$PWD/bin/ddt" "$HOME/.local/bin/ddt"
-```
-
-### 手动启动
-
-```bash
-cd gunny-wind-arena
-npm start                 # sh server/run.sh，默认 http://127.0.0.1:8000/
-GUNNY_DEBUG=1 npm start   # 开放 ?test=1 所需的调试命令
-```
-
-需要 **Go 1.21+**（在线服务端）和 Node 18+（测试/开发脚本）；纯静态游玩两者都不需要，
-只要一个能提供 ES Module 的静态 HTTP 服务。Go 进程同时提供 `dist/` 静态文件、
-`GET /api/state`、`GET /api/events`（SSE）和 `POST /api/command`；静态站点由
-`standalone-api.js` 在浏览器内提供后三者。
-
-> 不要直接双击 `dist/index.html`：页面使用 ES Module 和 EventSource，`file://`
-> 无法连接服务端。`server/run.sh` 会自动寻找 `go`，找不到时可用
-> `GO_BIN=/path/to/go npm start` 指定。
-
-### 纯静态部署（公网）
-
-```bash
-npm run build:static
-# 产物：gunny-static.zip，index.html 在压缩包根目录（不含 server/ 与 wasm/）
-```
-
-`dist/index.html` 启动时先探测 `/api/state`：
-
-- 返回 JSON：走本地/线上 **Go 服务端**，SSE 同步状态；
-- 返回 404/HTML 或网络错误：加载 `standalone-api.js`，由 **浏览器内纯 JS 引擎**
-  （`js/engine/` 的 `Match` + `LocalEventSource` 适配）接管 `/api/events` 与
-  `/api/command`，不需要任何后端。
-
-静态引擎是 `server/game` 的逐字段移植：同一张 `dist/data/<id>.fore.map` 位图、同一套
-常量（`dist/js/engine/constants.js` ↔ `server/game/config.go`）、同一个 Go
-`math/rand` 兼容 PRNG（`rng.js`，607 抽头滞后斐波那契）。`tests/engine/parity.test.mjs`
-保存了从 Go 引擎导出的金标准——9 个单发场景（未命中/命中/暴击/POW/传送/多弹/增伤）
-加一整回合 AI 互射——逐项比对 seq、血量、伤害与暴击、弹坑 `removed` 数与美术 id、
-能量、事件顺序以及 AI 的力度/角度。唯一已知偏差是 Go `math.Sin` 与 V8 `Math.sin`
-的 1 ulp 差异，只影响未截断的炮口原始浮点坐标；所有整数结果完全一致。
-
-静态站首次加载约 350 KB 地图位图 + 约 1.5k 行 JS，之后由浏览器缓存。公网站点
-**https://slnp165x30zq.reakh.fun/** 使用这条路径。`server/` 仍保留在仓库中用于在线
-路径，`npm run build:wasm` 可以重建旧的 WASM 兜底（`dist/wasm/` 默认不再打进静态包）。
+页面通过 `/api/server/config` 识别 Node 服务。静态部署由 `dist/standalone-api.js` 驱动本地对局。两端共享 `dist/js/engine/`、地图碰撞和每回合 2000 体力规则。Rust 搜索加速与 JS 回退保留。历史 Go 弹道基准保存在 `tests/engine/`。
 
 **首屏加载优化（v23）**：发布主机（openresty）忽略 `Accept-Encoding`、不做任何
 压缩传输，因此大资源全部预压缩、由前端解压：
@@ -146,8 +72,7 @@ iPhone Safari 和常见嵌入浏览器不能由网页隐藏地址栏；右上角
 
 ### 1.1 世界尺寸
 
-- 世界（world）为 **1843 × 1020 px**，所有可选地图都重采样到这个固定尺寸，Go 引擎与
-  JS 引擎共享同一组常量；不再是早期版本的 4000 px 镜像竞技场。
+- 世界（world）为 **1843 × 1020 px**，所有可选地图都重采样到这个固定尺寸，房间服务与静态版共享同一组常量。
 - 玩家出生在 `x=240`，电脑出生在 `x=1640`，初始水平距离 1400 px（HUD 显示 70 m）；
   具体落脚高度由地图地表决定（1156 上是 y=389 / 522）。
 - 手机或桌面窗口只是世界的一个视口；移动端常见视口只能看到约 1000–1300 世界像素宽，
@@ -249,7 +174,7 @@ HUD、血条、风力、回合、距离、移动/调角/发射按钮全部是 Ca
 | --- | --- | --- | --- |
 | `dist/assets/map-<id>-fore.png` | `Tank.Flash/resource/v1.1/image/map/<id>/fore.png` | 重采样到 1843×1020 | 前景地形、显示 alpha、可破坏层 |
 | `dist/assets/map-<id>-back.jpg` | `.../map/<id>/back.jpg` | 按原尺寸平铺 | 背景，不拉伸 |
-| `dist/data/<id>.fore.map` | 由前景 alpha 生成 | 1843×1020 位图 | 权威碰撞位图（Go 与 JS 引擎都直接读取） |
+| `dist/data/<id>.fore.map` | 由前景 alpha 生成 | 1843×1020 位图 | 权威碰撞位图（Node 与静态版共用） |
 | `reference/map/<id>/fore.map` | `Fighting.Service/bin/Debug/net48/map/<id>/fore.map` | 1843×1020 位图 | 生成/校验对照 |
 
 是否使用 `dead.png` 装饰层取决于所选地图素材；没有 dead 图的地图不会借用其他地图的
@@ -274,8 +199,7 @@ extra 卡片初始只显示占位图与「点击加载」角标，不请求任�
 
 - 世界 `x=0..1842` 直接使用当前地图前景，不做镜像拼接第二份。
 - 背景按原尺寸平铺补齐到 1843 px；这是背景绘制，不是碰撞地形的复制。
-- 前景与碰撞同源：`dist/data/<id>.fore.map` 由前景 alpha 生成，Go 服务端
-  `terrain.go` 与 JS 引擎 `terrain.js` 读取同一张位图，前端 `dist/js/terrain.js`
+- 前景与碰撞同源：`dist/data/<id>.fore.map` 由前景 alpha 生成，两端的 `dist/js/engine/terrain.js` 读取同一张位图，前端 `dist/js/terrain.js`
   只负责渲染和非权威显示同步。
 - 早期的 4000 px 镜像世界已移除，因为它会让右侧角色站在引擎不存在的镜像地形上。
 
@@ -302,16 +226,16 @@ extra 卡片初始只显示占位图与「点击加载」角标，不请求任�
   - 同尺寸 `Uint8Array` collision mask（浏览器显示镜像）；
   - 可选 `holeCanvas`（仅旧版程序化弹坑使用；v6 默认不写深色背衬）；
   - chunk 的 world 原点 `x/y`、尺寸 `w/h`。
-- 权威碰撞在引擎侧：Go 服务端是 `Terrain.Mask`，静态站是 `dist/js/engine/terrain.js`；
+- 权威碰撞在引擎侧：两种模式共用 `dist/js/engine/terrain.js`；
   渲染层 `dist/js/terrain.js` 的 mask 只用于本地推荐和显示同步。
 - 地形显示层与 mask 使用 **完全相同的世界坐标和 chunk 原点**，没有额外偏移。
 
 ### 3.2 爆炸如何修改 terrainMask
 
-1. 权威引擎（Go 或 JS，同一套 0.04 s Euler + 3 px 子步 CCD）得到命中点 `(cx, cy)`。
+1. 权威引擎（JS， 0.04 s Euler + 3 px 子步 CCD）得到命中点 `(cx, cy)`。
 2. 挖除取原版 crater 位图（普通 `401`，POW `4`），以命中点为位图中心，只删除
    “当前实心且位图 alpha > 100”的像素；没有程序化 lobes。
-3. 引擎返回 `impact.removed` 和 `craters` 列表（Go 经 API、JS 引擎直接写 snapshot）；
+3. 引擎返回 `impact.removed` 和 `craters` 列表（引擎事件与快照）；
    前端收到后调用 `Terrain#carveSource()` 用同一张位图的二值 mask 重放，移除像素数
    必须一致。
 4. 前端只在受影响的 chunk 内 `getImageData()` 读回 alpha，以 `alpha > 100` 更新 mask；
@@ -363,7 +287,7 @@ extra 卡片初始只显示占位图与「点击加载」角标，不请求任�
 ## 四、战斗规则与网页新增
 
 - 玩家与电脑 HP 都是 2000（**NEW** 网页平衡值；原版玩家行在 SQL 备份中不可读）。
-- 权威回合、移动、蓄力、弹道、伤害、挖洞、AI 和坠落在 `server/game/`；前端
+- 权威回合、移动、蓄力、弹道、伤害、挖洞、AI 和坠落在 `dist/js/engine/`；前端
   `net-client.js` 只发送意图并渲染快照，不再本地推进 `Match`。
 - 每回合可用一次自我治疗，恢复 1000，不能超过上限，治疗消耗该回合；电脑不治疗。
   这是网页新增规则，不是原版技能。
@@ -553,17 +477,15 @@ gunny-wind-arena/
 │   │   ├── maps.js             # 11 张可选地图
 │   │   ├── camera.js           # 玩家/双方/炮弹相机、平滑和夹紧
 │   │   ├── renderer.js         # 世界层绘制、视口裁剪、方向提示
-│   │   ├── net-client.js       # SSE/命令客户端（Go 或本地 JS 引擎）
+│   │   ├── net-client.js       # SSE/命令客户端（Node 或本地引擎）
 │   │   ├── ai.js               # 非权威瞄准推荐（固定角度扫力度）
 │   │   ├── input.js            # Pointer/键盘/取消
 │   │   └── main.js             # 启动、HUD、全屏、测试钩子
 │   ├── assets/                 # 11 张地图、弹坑、武器、人物 sheet
 │   └── data/*.fore.map         # 权威碰撞位图（站点直接读取）
 ├── reference/map/<id>/fore.map # 原版碰撞位图，仅生成/校验用
-├── server/                     # Go 权威战斗服务（在线路径，保留）
-│   ├── main.go                 # 静态文件 + JSON/SSE API
-│   ├── wasm/                   # 旧 WASM 绑定（npm run build:wasm 仍可用）
-│   └── game/                   # config/physics/terrain/match/ai
+├── server-node/                # 房间、存档、战斗 HTTP/SSE 与 WebSocket
+├── rust/ballistic-search/      # 可选 Rust/WASM 弹道搜索
 ├── tests/
 │   ├── physics.test.mjs
 │   ├── engine/
@@ -586,14 +508,13 @@ gunny-wind-arena/
 
 ```bash
 npm test
-# Go: go test ./...（地形、Euler、风、伤害、AI、回合）
-# JS: node --test tests/physics.test.mjs tests/engine/*.mjs
+# 物理、回合、资源、Rust/WASM 搜索与 JS 对照
 
 npm run test:engine
 # 只跑 JS 引擎套件（21 项功能 + 6 项 Go 金标准 parity），不需要 Go
 
 npm run check
-# dist/js、engine、standalone-api 的 node --check + gofmt + go vet
+# 前端 JS 语法检查与 Node 服务端类型检查
 
 python3 tests/verify_map_parity.py
 # 1843×1020 · solid 588,315 · mismatches 0 · PASS（默认 1156 地图）
@@ -601,7 +522,7 @@ python3 tests/verify_map_parity.py
 npm run test:browser:static
 # 自起无 /api 静态服务器，验证纯 JS 引擎：开局、命中、AI 回合、弹坑、重开
 
-# 先启动 GUNNY_DEBUG=1 npm start，再运行浏览器验收
+# 先启动 DDT_PORT=8077 npm run start:debug，再运行浏览器验收
 CHROME_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' npm run test:browser
 # 也可单独运行手机横竖屏验收（内部自起静态服务器）
 npm run test:browser:mobile

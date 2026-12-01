@@ -64,7 +64,7 @@ try {
   page.on('pageerror', (e) => errors.push(String(e)));
 
   // ---------- 1. 首屏加载 → 个人房间 ----------
-  await page.goto(`${base}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(`${base}/?test=1&map=1156`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => !!window.__GUNNY_ROOM_UI__?.isLocalRoom?.(), { timeout: 30000 });
   await page.waitForFunction(() => {
     const layer = document.getElementById('ddtServerLayer');
@@ -74,7 +74,8 @@ try {
   check('首屏加载后直接进个人房间', await page.evaluate(() =>
     !document.getElementById('ddtServerLayer').hidden
     && document.getElementById('roomMapPicker').hidden
-    && document.getElementById('mapPicker')?.hidden !== false
+    && !document.getElementById('mapPicker') && !document.getElementById('mapButton')
+    && document.querySelectorAll('[data-action="toggle-map-picker"]').length === 1
     && !window.__GUNNY_HOOKS__.battleState().active),
   await page.evaluate(() => window.__GUNNY_HOOKS__?.battleState?.() || 'no-hooks'));
 
@@ -88,7 +89,7 @@ try {
   check('房内选图只高亮所选地图并更新预览', await page.evaluate(() => {
     const active = [...document.querySelectorAll('#ddtMapGrid .ddt-map.is-active')].map((e) => e.dataset.map);
     const thumb = document.getElementById('roomMapThumb').src;
-    return active.length === 1 && active[0] === '1002' && thumb.includes('1002-thumb');
+    return active.length === 1 && active[0] === '1002' && thumb.includes('1002-preview.webp');
   }));
   await page.evaluate(() => document.querySelector('#roomMapPicker .cmp-close').click());
   check('选完关掉弹窗', await page.evaluate(() => document.getElementById('roomMapPicker').hidden));
@@ -116,9 +117,33 @@ try {
   // ---------- 5. 暂停 / 继续 ----------
   await page.click('#pause');
   check('战斗中可暂停', await page.evaluate(() => !document.getElementById('pauseMenu').hidden));
+  const clock = () => page.evaluate(() => window.__GUNNY_ENGINE__.match.time);
+  const frozenTime = await clock();
+  await sleep(250);
+  check('暂停冻结权威引擎', (await clock()) === frozenTime);
   await page.click('#pauseResume');
   check('暂停后可继续', await page.evaluate(() => document.getElementById('pauseMenu').hidden));
 
+  await page.waitForFunction((t) => window.__GUNNY_ENGINE__.match.time > t, {}, frozenTime);
+  await page.evaluate(() => { window.previousMatch = window.__GUNNY_ENGINE__.match; });
+  await page.click('#pause');
+  await page.click('#pauseRestart');
+  await page.waitForFunction(() => window.__GUNNY_HOOKS__.battleState().active
+    && window.previousMatch !== window.__GUNNY_ENGINE__.match
+    && document.getElementById('ddtServerLayer').hidden);
+  check('重开同图，回合与体力重置', await page.evaluate(() => {
+    const m = window.__GUNNY_ENGINE__.match;
+    return window.__GUNNY_MAP_ID__ === '1002' && m.stamina === 2000 && m.stats.playerShots === 0;
+  }));
+  await page.evaluate(() => document.activeElement?.blur());
+  for (const key of ['1', '2', '3']) await page.keyboard.press(key);
+  await page.keyboard.down('Space');
+  await sleep(220);
+  await page.keyboard.up('Space');
+  await page.waitForFunction(() => window.__GUNNY_ENGINE__.match.stats.playerShots === 12, { timeout: 25000 });
+  const fires = await page.evaluate(() => window.__GUNNY_ENGINE__.match.eventLog
+    .filter((e) => e.type === 'fire' && e.data.actor === 0).map((e) => e.data.shell || 0));
+  check('实按 1、2、3 再发射：四轮分别从第 1、4、7、10 弹开始', fires.join() === '0,3,6,9', fires.join());
   // ---------- 6. 主动结束回房，选中的图/武器保留 ----------
   await page.click('#pause');
   await page.click('#pauseQuit');
@@ -158,6 +183,20 @@ try {
   await sleep(250);
   check('结算可翻牌', await page.evaluate(() =>
     document.querySelectorAll('#cardsRow .result-card.is-flipped').length >= 2));
+  await page.evaluate(() => {
+    document.querySelector('#cardsRow .result-card:not(.is-flipped)')?.click();
+    document.getElementById('claimReward').click();
+    document.getElementById('resultReplay').click();
+  });
+  await page.waitForFunction(() => window.__GUNNY_HOOKS__.battleState().active
+    && document.getElementById('modal').hidden && document.getElementById('ddtServerLayer').hidden
+    && window.__GUNNY_ENGINE__.match.stats.playerShots === 0);
+  check('胜后领牌能直接再战', await page.evaluate(() => window.__GUNNY_MAP_ID__ === '1003'));
+  await page.evaluate(() => window.__GUNNY_HOOKS__.showResult({
+    winner: 1, stats: {}, round: 1,
+  }));
+  check('败局可重试，不生成翻牌区', await page.evaluate(() =>
+    !document.getElementById('cardsRow') && !document.getElementById('resultReplay').disabled));
   await page.evaluate(() => document.getElementById('modalAction').click());
   await page.waitForFunction(() => !document.getElementById('ddtServerLayer').hidden, { timeout: 10000 });
   check('翻牌后回到同一个房间并可继续换图', await page.evaluate(() =>
@@ -165,7 +204,7 @@ try {
     && !window.__GUNNY_HOOKS__.battleState().active
     && document.getElementById('roomMapPicker').hidden));
 
-  await page.screenshot({ path: path.join(ROOT, 'dist', 'screenshots', 'full-flow-room.png') });
+  if (process.env.DDT_FLOW_SCREENSHOT) await page.screenshot({ path: process.env.DDT_FLOW_SCREENSHOT });
   check('全程无页面错误', errors.length === 0, errors.join(' | ') || 'none');
   server.close();
 } finally {

@@ -132,7 +132,9 @@ const server = http.createServer((req, res) => {
     await page.setViewport({ width: 844, height: 390, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html?test=1`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
-    await page.click('#mapConfirm');
+    await page.waitForSelector('[data-action="start-battle"]', { visible: true });
+    await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
+    await page.waitForFunction(() => window.__GUNNY_HOOKS__?.battleState().active);
     await page.waitForFunction(() => window.__GUNNY_TEST__?.snapshot()?.phase === 'player', { timeout: 60000 });
     await page.waitForFunction(async () => (await window.__GUNNY_SEARCH__?.hash?.())?.backend === 'wasm', { timeout: 10000 });
     assert.equal(await page.evaluate(() => {

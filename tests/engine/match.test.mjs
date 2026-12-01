@@ -67,6 +67,19 @@ test('crater carve uses original art and reset restores the mask', () => {
   assert.equal(tr.craters.length, 0);
 });
 
+test('wind history follows the completed turn and clears on restart', () => {
+  const match = newMatch();
+  assert.equal(match.snapshot().previousWind, null);
+  match.wind = -1.4;
+  beginTurnLocked(match, 1, true);
+  assert.equal(match.snapshot().previousWind, -1.4);
+  match.wind = 0;
+  beginTurnLocked(match, 0, true);
+  assert.equal(match.snapshot().previousWind, 0);
+  match.reset();
+  assert.equal(match.snapshot().previousWind, null);
+});
+
 test('wind stays in source range', () => {
   const rng = new GoRand(42);
   let wind = 0;
@@ -127,7 +140,7 @@ test('attack cards only change the shell count, never the damage', () => {
   ];
   for (const tc of cases) {
     const m = newMatch();
-    m.selectedSkill = tc.id;
+    m.command({ type: 'skill', skill: tc.id });
     m.selectedBuffs = [...tc.buffs];
     assert.ok(fireLocked(m, 0, 45, FORCE_MAX), `${tc.id} fire rejected`);
     const sequential = tc.id !== 'scatter';
@@ -143,7 +156,7 @@ test('attack cards only change the shell count, never the damage', () => {
 
 test('sequential attack replays the same launch vector', () => {
   const m = newMatch();
-  m.selectedSkill = 'extra2';
+  m.command({ type: 'skill', skill: 'extra2' });
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
   const all = [...m.shots, ...m.queuedShots];
   assert.equal(all.length, 3);
@@ -161,7 +174,7 @@ test('sequential attack replays the same launch vector', () => {
 
 test('sequential attack launches the next shell on finishFlight', () => {
   const m = newMatch();
-  m.selectedSkill = 'extra1';
+  m.command({ type: 'skill', skill: 'extra1' });
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
   assert.equal(m.shots.length, 1);
   assert.equal(m.queuedShots.length, 1);
@@ -214,15 +227,14 @@ test('pressing a skill twice plays two cards instead of cancelling', () => {
   assert.equal(m.selectedBuffs.length, 0);
 });
 
-test('two attack cards fire two volleys', () => {
+test('two +1 cards add two attacks to the base attack', () => {
   const m = newMatch();
   m.phase = 'player';
   m.command({ type: 'skill', skill: 'extra1' });
   m.command({ type: 'skill', skill: 'extra1' });
   assert.equal(m.attackStacks, 2);
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
-  // extra1 = 2 shells per card, played twice = 4 shells.
-  assert.equal(m.shots.length + m.queuedShots.length, 4);
+  assert.equal(m.shots.length + m.queuedShots.length, 3);
 });
 
 test('skills are refused without enough stamina', () => {
@@ -593,4 +605,30 @@ test('worker timeout falls back to a playable default plan', () => {
   assert.equal(m.aiPending, false, 'fallback must release the turn');
   assert.equal(m.aiPlan.angle, m.enemyWeapon().startAngle);
   assert.equal(m.aiPlan.force, 1200);
+});
+
+test('adding +2, +1 and scatter fires four three-way attacks in any selection order', () => {
+  for (const first of ['extra1', 'extra2', 'scatter']) {
+    const rest = ['extra1', 'extra2', 'scatter'].filter((id) => id !== first);
+    for (const order of [[first, ...rest], [first, ...rest.reverse()]]) {
+      const m = newMatch();
+      assert.equal(m.stamina, 2000);
+      for (const skill of order) m.command({ type: 'skill', skill });
+      assert.equal(m.stamina, 1670);
+      assert.ok(fireLocked(m, 0, 45, 50));
+      for (let wave = 0; wave < 4; wave++) {
+        assert.deepEqual(m.shots.map((p) => p.elevation), [45, 40, 50]);
+        assert.deepEqual(m.shots.map((p) => p.slot), [0, 1, 2].map((lane) => 3 * wave + lane));
+        // Even a lethal first wave completes the attack already paid for.
+        if (wave === 0) {
+          m.actors[1].alive = false;
+          m.pendingWinner = 0;
+        }
+        for (const shot of m.shots) shot.alive = false;
+        finishFlightLocked(m);
+      }
+      assert.equal(m.stats.playerShots, 12);
+      assert.equal(m.queuedShots.length, 0);
+    }
+  }
 });

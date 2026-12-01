@@ -191,7 +191,7 @@ async function loadMapBytes(mapId) {
   }
 }
 
-async function boot() {
+async function boot(source) {
   if (bootPromise) return bootPromise;
   bootPromise = (async () => {
     const params = new URLSearchParams(location.search);
@@ -201,6 +201,7 @@ async function boot() {
     const mapId = MAP_IDS.includes(params.get('map')) ? params.get('map') : '1156';
     window.__GUNNY_MAP_ID__ = mapId;
     const map = await loadMapBytes(mapId);
+    if (source !== activeSource) return;
     const debug = params.get('test') === '1' || params.get('cheat') === '1';
     const error = engine.init(map, null, null, null, debug);
     if (error) throw new Error(error);
@@ -225,7 +226,7 @@ class LocalEventSource extends EventTarget {
     this._started = false;
     this._timer = null;
     activeSource = this;
-    this._boot = boot().then(() => {
+    this._boot = boot(this).then(() => {
       if (this._closed) return;
       this.readyState = 1;
       this._started = true;
@@ -247,6 +248,7 @@ class LocalEventSource extends EventTarget {
       const now = performance.now();
       let dt = (now - last) / 1000;
       last = now;
+      if (this.paused) return;
       if (dt > 0.12) dt = 0.04;
       engine.update(dt);
       flush(this);
@@ -258,6 +260,14 @@ class LocalEventSource extends EventTarget {
     this._closed = true;
     this.readyState = 2;
     if (this._timer) window.clearInterval(this._timer);
+    if (activeSource !== this) return;
+    activeSource = null;
+    bootPromise = null;
+    engine.setAISolver(null);
+    engine.match = null;
+    search?.worker.terminate();
+    search = null;
+    delete window.__GUNNY_SEARCH__;
   }
 }
 
@@ -267,9 +277,17 @@ const nativeFetch = window.fetch.bind(window);
 window.fetch = (input, init = {}) => {
   const url = typeof input === 'string' ? input : input?.url || '';
   if (!url.includes(API_COMMAND)) return nativeFetch(input, init);
-  return boot().then(() => {
+  const source = activeSource;
+  if (!source) return Promise.resolve(new Response('战斗尚未开始', { status: 409 }));
+  return source._boot.then(() => {
+    if (source !== activeSource) return new Response('战斗已结束', { status: 409 });
     let body = {};
     try { body = JSON.parse(init.body || '{}'); } catch { /* handled below */ }
+    if (body.type === 'pause' || body.type === 'resume') {
+      source.paused = body.type === 'pause';
+      return Response.json({ ok: true });
+    }
+    if (source.paused) return new Response('战斗已暂停', { status: 409 });
     const error = engine.command(JSON.stringify(body));
     if (error) {
       return new Response(error, {

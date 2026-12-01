@@ -104,44 +104,20 @@
 }
 .room-seat-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-/* 空位文字（原版是位图字，位置在卡片下缘居中） */
 .room-seat-caption {
-  position: absolute; left: 0; right: 0; bottom: 12px;
-  text-align: center; font-size: 15px; font-weight: 700; letter-spacing: 1px;
-  color: #5b3a16;
-  text-shadow: 0 1px 0 rgba(255, 246, 214, .9);
+  position: absolute; inset: auto 0 12px; text-align: center;
+  color: #674625; font-size: 14px;
 }
-.room-seat.is-closed .room-seat-caption { color: #8d7c5c; }
-
-/* 有玩家：红/蓝底卡片上的信息（room.xml 坐标：
-   host 10,158 / guild 7,25 / level 132,21 / 人物容器 121,32） */
-.room-seat-host-top {
-  position: absolute; left: 7px; top: 22px; width: 120px; height: 20px;
-  font-size: 10px; color: #ffe9ad; text-shadow: 0 1px 2px #2b1200;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-}
-.room-seat-vip { position: absolute; right: 6px; top: 5px; }
-.room-seat-vip img { width: 32px; height: 14px; object-fit: contain; }
-.room-seat-avatar {
-  position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%);
-  width: 96px; height: 150px; overflow: visible;
-}
-.room-seat-avatar img { width: 96px; height: auto; object-fit: contain; display: block; }
-.room-seat-lv {
-  position: absolute; right: 10px; top: 24px;
-  font: 700 13px/1 "Arial Black", Arial, sans-serif; color: #ffe9a8;
-  text-shadow: 0 1px 0 #5a1a06, 1px 0 0 #5a1a06, -1px 0 0 #5a1a06, 0 2px 3px rgba(0, 0, 0, .8);
-}
+.room-seat-avatar { position: absolute; inset: 8px 10px 53px; }
+.room-seat-avatar img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .room-seat-name {
-  position: absolute; left: 0; right: 0; top: 132px; text-align: center;
-  font-size: 13px; font-weight: 700; color: #fff4cf;
-  text-shadow: 0 1px 0 #3a1c00, 0 2px 3px rgba(0, 0, 0, .85);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px;
+  position: absolute; left: 8px; right: 8px; bottom: 34px; text-align: center;
+  color: #482b16; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* 房主标识：原版 roomPlayerItemHostAsset 是越南语位图，这里保留位置与红底，
    文字改为中文（提示词允许无中文素材时用文字，不自行画图） */
 .room-seat-host {
-  position: absolute; left: 8px; top: 152px; width: 58px; height: 19px;
+  position: absolute; left: 5px; top: 5px; width: 44px; height: 19px;
   line-height: 19px; text-align: center;
   background: #8e1c0c; border: 1px solid #ffcf7a;
   font-size: 11px; font-weight: 700; color: #fff4d0;
@@ -153,10 +129,10 @@
 .room-seat-signal { position: absolute; right: 8px; bottom: 8px; width: 12px; height: 13px; }
 .room-seat-equip { position: absolute; left: 0; right: 0; top: 174px; text-align: center; }
 .room-seat-equip .ddt-equipped-name {
-  font-size: 10px; font-weight: 700; color: #ffe6a0; text-shadow: 0 1px 2px #2b1200;
+  font-size: 10px; font-weight: 700; color: #573923; text-shadow: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 6px;
 }
-.room-seat-equip .ddt-equipped-name span { color: #fff; }
+.room-seat-equip .ddt-equipped-name span { color: inherit; }
 .room-seat-equip .ddt-attr,
 .room-seat-equip .ddt-label { display: none; }
 
@@ -169,46 +145,15 @@
   height: 400px;
 }
 .room-match-art { width: 100%; height: 100%; display: block; }
-/* 原版信息条上的大字倒计时（room.xml room.timeTxt 178,330 / Arial 38） */
-.room-count {
-  position: absolute; right: 16px; top: 304px;
-  font: 700 34px/1 "Arial Black", Arial, sans-serif;
-  color: #ffd24a; letter-spacing: 4px;
-  text-shadow: 0 2px 0 #6b3800, 0 3px 6px rgba(0, 0, 0, .9);
+.room-match-state {
+  position: absolute; inset: auto 6px 0; min-height: 70px; display: flex;
+  align-items: center; justify-content: space-between; padding: 0 18px;
+  background: #3e2b20; color: #f5dfb1; border-top: 2px solid #c7985e;
 }
-/* 自由战图标 + 文案（asset.room.view.bigMapInfoPanel.freeModeIconAsset 39,339） */
-.room-free-box { position: absolute; left: 8px; top: 330px; width: 72px; text-align: center; }
-.room-free-box img { width: 38px; height: 38px; object-fit: contain; }
-.room-free-box b {
-  display: block; font-size: 12px; line-height: 14px; color: #ffe36a;
-  text-shadow: 0 1px 2px #000;
-}
-/* matchingTxtAsset「撮合中，请等待……」bitmap 117,373 */
-.room-matching {
-  position: absolute; left: 92px; right: 10px; top: 356px;
-  font-size: 13px; letter-spacing: 1px; color: #efe9d8;
-  text-shadow: 0 1px 3px #000;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-
-/* 右上：原版 RoomRightPropView 顶部木牌上是房间号 / 频道（roomIDText 77,-10 / roomChanelNameText 154,19） */
-.room-head {
-  position: absolute; left: 764px; top: 100px; width: 226px; height: 44px;
-}
-.room-head-title {
-  display: flex; align-items: baseline; gap: 5px;
-  font-size: 20px; font-weight: 700; color: #3a230c;
-  text-shadow: 0 1px 0 rgba(255, 232, 176, .9);
-}
-.room-head-title b { font-size: 24px; color: #2c1a08; }
-.room-head-title .room-channel {
-  margin-left: auto; font-size: 11px; font-weight: 700; color: #4a2c08;
-}
-/* 标语：原版是位图条，这里用纯文字，不拉伸 descriptionBg 冒充素材 */
-.room-slogan {
-  margin-top: 3px; font-size: 11px; font-weight: 700; color: #ffefc0;
-  text-shadow: 0 1px 2px #3a1c00; text-align: center;
-}
+.room-match-state b { font-size: 21px; }
+.room-match-state span { font-size: 13px; }
+.room-head { position: absolute; left: 778px; top: 46px; }
+.room-head-title { color: #ffedc8; font-size: 24px; font-weight: 800; text-shadow: 0 2px 3px #382313; }
 
 /* 右侧道具栏：RoomRightPropViewBGAsset 244×414（room.xml x=762 y=15）
    素材自带：顶部木牌 / 3 格 / 8 格 / 底部观战块，格子位置直接按素材坐标叠放 */
@@ -251,9 +196,9 @@
   overflow-y: auto; overflow-x: hidden;
   scrollbar-width: thin; scrollbar-color: #a9772c transparent;
 }
-.room-cells-8 .ddt-label { display: none; }
+.room-weapon-family, .room-cells-8 .ddt-label { display: none; }
 .room-cells-8 .ddt-weapon-row {
-  display: grid; grid-template-columns: repeat(4, 48px); gap: 4px;
+  display: grid; grid-template-columns: repeat(4, 48px); gap: 4px; max-height: none; overflow: visible;
 }
 .room-cells-8 .ddt-weapon {
   position: relative; width: 48px; height: 52px; padding: 0; overflow: hidden;
@@ -291,100 +236,26 @@
   width: 41px; height: 43px;
 }
 
-/* 邀请 / 跨区（inviteBtnAsset 53×72 @761,453；crossZoneBtnAsset 66×78 @825,451） */
-.room-actions { position: absolute; left: 758px; top: 528px; width: 236px; height: 156px; }
-.room-mini-btn {
-  position: absolute; top: 0; padding: 0; background: none; border: 0;
-  cursor: pointer; text-align: center;
+.room-actions {
+  position: absolute; left: 775px; top: 527px; width: 200px;
+  display: flex; flex-direction: column; gap: 9px;
 }
-.room-mini-btn img { display: block; margin: 0 auto; object-fit: contain; }
-.room-mini-btn span {
-  display: block; margin-top: 1px; font-size: 11px; font-weight: 700; color: #ffeec0;
-  text-shadow: 0 1px 0 #2b1606, 0 2px 3px #000;
-}
-.room-mini-btn.invite { left: 2px; }
-.room-mini-btn.invite img { width: 53px; height: 60px; }
-.room-mini-btn.cross { left: 62px; }
-.room-mini-btn.cross img { width: 60px; height: 60px; }
-
-/* 开始战斗：原版 cancelBtnAsset（126×148）位于 room.xml cancelButton 901,420。
-   单机版没有「取消房间/退出撮合」语义，该位置承担唯一可执行动作「开始战斗」。 */
 .room-start {
-  position: absolute; right: 2px; top: -31px; width: 126px; height: 148px;
-  border: 0; background: none; cursor: pointer; padding: 0; z-index: 4;
+  min-height: 48px; padding: 8px 18px; cursor: pointer;
+  color: #37230c; background: #ffd17f; border: 2px solid #6f4521; border-radius: 8px;
+  box-shadow: inset 0 1px #fff3cb, 0 3px #6b4329;
+  font-family: inherit; font-size: 19px; font-weight: 800;
 }
-/* 透明命中层：向左覆盖「邀请/跨区」整块区域。手机端 transform 缩放后，
-   用户点星形图案左缘会落到逻辑上的邀请按钮（当时还是 disabled，完全无反应）。
-   这层让整块动作区都归到「开始战斗」。 */
-.room-start-hit {
-  position: absolute; left: -132px; top: 20px; width: 132px; height: 150px;
-  display: block; z-index: 5;
-}
-.room-start img { width: 126px; height: 148px; display: block; }
-.room-start-label {
-  position: absolute; left: 0; right: 0; top: 62px; text-align: center;
-  font-size: 24px; font-weight: 900; letter-spacing: 2px;
-  color: #7a2a00;
-  text-shadow: 0 1px 0 #fff3b8, 0 -1px 0 #fff3b8, 1px 0 0 #fff3b8, -1px 0 0 #fff3b8;
-}
-.room-start:disabled { cursor: default; filter: grayscale(.6); }
-.room-start-tip {
-  position: absolute; right: 4px; top: 132px; width: 124px; text-align: center;
-  font-size: 10px; color: #ffe9a8; text-shadow: 0 1px 2px #000;
-}
+.room-start:active { background: #f6be65; }
+.room-start:disabled { opacity: .65; cursor: progress; }
+.room-cards { min-height: 32px; }
 
-/* 机器人信息：本轮不实现对决系统，只保留服务端只读数据，弱化呈现 */
-.room-bot {
-  position: absolute; left: 0; top: 78px; width: 118px;
-  font-size: 9px; line-height: 1.45; color: #e9dab4;
-  text-shadow: 0 1px 2px #000;
-}
-.room-bot .ddt-label { display: none; }
-.room-bot img { width: 18px; height: 18px; vertical-align: middle; }
-.room-bot b { font-size: 10px; color: #ffd45a; }
-.room-bot small { display: block; font-size: 8px; color: #cdbb96; }
-
-/* 左下聊天框：本轮不实现聊天，仅保留原版位置与外观，不接输入 */
 .room-chat {
-  position: absolute; left: 10px; top: 440px; width: 408px; height: 158px;
-  border: 3px solid #4a3016;
-  background: #efe2c2;
-  color: #3a2a14; overflow: hidden;
+  position: absolute; left: 14px; top: 445px; width: 394px; height: 158px;
+  border: 2px solid #76532e; padding: 13px 18px; background: #eddfbe; color: #4d381e;
 }
-.room-chat-log {
-  position: absolute; left: 6px; right: 40px; top: 5px; height: 112px;
-  overflow: hidden; font-size: 11px; line-height: 1.6;
-}
-.room-chat-log p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.room-chat-log .sys { color: #6a4a18; }
-.room-chat-tabs {
-  position: absolute; right: 4px; top: 4px; width: 30px;
-  display: flex; flex-direction: column; gap: 4px;
-}
-.room-chat-tabs span {
-  padding: 6px 2px; text-align: center; font-size: 10px; line-height: 1.2;
-  color: #4a3418; background: #dcc79c; border: 1px solid #8a6a34;
-}
-.room-chat-tabs span.is-active { background: #8a6224; color: #fff2c8; }
-.room-chat-input {
-  position: absolute; left: 6px; right: 6px; bottom: 5px; height: 26px;
-  display: flex; align-items: center; gap: 5px;
-  border: 2px solid #4a3016; background: #2c2a26;
-}
-.room-chat-input b {
-  padding: 0 8px; height: 100%; display: flex; align-items: center;
-  font-size: 11px; color: #ffe08a; border-right: 1px solid #5a4520;
-}
-.room-chat-input i { flex: 1; }
-.room-chat-input em {
-  font-style: normal; font-size: 12px; color: #d8c9a4; padding: 0 5px;
-}
-.room-materials {
-  position: absolute; left: 6px; right: 40px; bottom: 34px; height: 18px;
-  display: flex; align-items: center; gap: 6px; overflow: hidden;
-  font-size: 9px; color: #5a421c;
-}
-
+.room-chat h3 { font-size: 13px; margin: 0 0 8px; }
+.room-chat ol { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.65; }
 /* 中下房间信息：roomSmallMapPanelBgAsset 244×119（room.xml x=505 y=425） */
 .room-mapinfo {
   position: absolute; left: 505px; top: 442px; width: 244px; height: 119px;
@@ -416,12 +287,11 @@
   text-shadow: 0 1px 2px #2b1200;
 }
 .room-map-time img { width: 34px; height: 15px; object-fit: contain; }
-/* 原版设置齿轮（roomSmallMapInfoPanelBtnAsset 49×50 @183,59）→ 本轮作为「选择地图」入口 */
 .room-map-set {
-  position: absolute; right: 6px; bottom: 4px; width: 40px; height: 41px;
-  padding: 0; border: 0; background: url("assets/room/map-btn.png") center / 100% 100% no-repeat;
-  cursor: pointer;
+  position: absolute; right: 8px; bottom: 8px; padding: 4px 8px;
+  background: #4e321e; color: #ffe7ae; border-radius: 4px; font-size: 12px;
 }
+.room-map-select { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; cursor: pointer; }
 .room-map-trait { display: none; }
 /* 房间信息面板内不放钱包（原版 roomGoldText 在道具栏，不放这里） */
 .room-mapinfo .ddt-wallet { display: none; }
@@ -529,23 +399,13 @@
 }
 .room-map-picker .cmp-ok:hover { background: #71461c; }
 
-/* 底部功能栏：toolbar.swf 的 9 个按钮（ToolBar.xml y=547，48×48 递进排列）
-   本轮只有「背包」可用（进入现有铁匠铺），其余按原版顺序保留图标并置灰 */
-.room-footbar {
-  position: absolute; left: 505px; top: 616px; width: 489px; height: 52px;
-  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
-}
+.room-footbar { position: absolute; right: 30px; bottom: 18px; }
 .room-tool {
-  width: 50px; height: 50px; padding: 0; border: 0; background: none;
-  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  display: inline-flex; gap: 6px; align-items: center; justify-content: center; min-height: 40px;
+  padding: 0 12px; border: 1px solid #b18a55; border-radius: 6px; color: #ffe2a4; background: #4f3521; cursor: pointer;
 }
-.room-tool img { width: 46px; height: 46px; object-fit: contain; display: block; }
-.room-tool.is-disabled { cursor: default; }
-.room-tool.is-disabled img { filter: grayscale(1) brightness(.72); }
-.room-tool:not(.is-disabled):hover img { filter: brightness(1.12); }
-.room-tool:not(.is-disabled):active img { transform: translateY(1px); }
-
-/* 开发期状态提示：默认不显示，只在出错时出现 */
+.room-tool img { width: 24px; height: 24px; object-fit: contain; }
+.room-status:empty { display: none; }
 /* 状态条：有文字即显示（加载中/成功/报错都可见）。位置放在聊天框上方，
    不遮挡开始按钮；字号在手机端随房间缩放仍清晰。 */
 .room-status.is-visible, .room-status.is-alert {
@@ -565,9 +425,6 @@
   z-index: 10050 !important;
 }
 
-/* 黑白家电四态外观面板：已启用，样式见文件末尾 .ddt-appearance-panel 规则。
-   若要临时关闭显示，只需在这里加回 .ddt-appearance-panel { display: none !important; } */
-
 /* 房间舞台尺寸：同样放在末尾，确保不被基础样式表的 .ddt-room 覆盖
    （基础样式是 width:min(1100px,96vw) / max-height:94vh / overflow:auto） */
 #ddtRoom.ddt-room.room-classic {
@@ -586,56 +443,72 @@
   transform-origin: center center;
 }
 
-/* 黑白家电四态外观：装备该武器时在房间中下方浮出四张可点击缩略图。
-   面板挂 .room-props（定位基准）内，用负偏移落到房间中下方的空白区。 */
-.ddt-appearance-panel {
-  position: absolute; left: -340px; top: 308px; z-index: 30;
-  width: 240px; padding: 6px; border-radius: 6px;
-  background: rgba(20, 14, 6, .92); border: 1px solid #a9772c;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
-}
-.ddt-appearance-panel[hidden] { display: none; }
-.ddt-appearance-title {
-  font-size: 11px; color: #ffd45a; text-shadow: 0 1px 2px #000;
-  margin-bottom: 5px; text-align: center;
-}
-.ddt-appearance-panel .ddt-appearance-row {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
-}
-.ddt-appearance-panel .ddt-appearance {
-  position: relative; display: flex; flex-direction: column; align-items: center;
-  gap: 2px; padding: 3px 2px 2px; background: transparent;
-  border: 1px solid transparent; border-radius: 3px; color: #ffe9b0; cursor: pointer;
-}
-.ddt-appearance-panel .ddt-appearance img {
-  width: 42px; height: 42px; object-fit: contain; image-rendering: pixelated;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .8));
-}
-.ddt-appearance-panel .ddt-appearance span {
-  font-size: 9px; line-height: 1; color: #ffe9b0; text-shadow: 0 1px 2px #000;
-  white-space: nowrap;
-}
-.ddt-appearance-panel .ddt-appearance.is-active {
-  border-color: #ffd45a; background: rgba(255, 212, 90, .18);
-}
-
-/* 手机端固定「开始战斗」兜底按钮：默认隐藏，触摸/窄屏显示。
-   挂在 #ddtServerLayer 下但 position:fixed，不参与 #ddtRoom 的 transform:scale，
-   所以点击热区与视觉永远一致，彻底规避缩放后「点开始没反应」。 */
-.room-start-fixed { display: none; }
-@media (pointer: coarse), (max-width: 820px) {
-  .room-start-fixed {
-    display: flex; align-items: center; justify-content: center;
-    position: fixed; right: 14px;
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-    z-index: 10060; width: 128px; height: 50px; padding: 0 14px;
-    border: 2px solid #ffd45a; border-radius: 26px;
-    background: linear-gradient(180deg, #ffcf4d, #e9861f);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .5);
-    color: #5a2400; font-size: 17px; font-weight: 900; letter-spacing: 1px;
-    text-shadow: 0 1px 0 rgba(255, 255, 255, .35); cursor: pointer;
-    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+/* Short landscapes use real CSS pixels so aiming a tap at a weapon does not depend on stage scale. */
+@media (orientation: landscape) and (max-height: 550px) {
+  #ddtServerLayer.ddt-layer.room-mode {
+    padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+             max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
   }
-  .room-start-fixed:active { transform: scale(.96); filter: brightness(1.06); }
-  .room-start-fixed:disabled { filter: grayscale(.5); opacity: .75; }
+  #ddtRoom.ddt-room.room-classic {
+    width: 100%; height: 100%; transform: none;
+    display: grid; grid-template-columns: minmax(110px, .8fr) minmax(155px, 1.55fr) minmax(208px, 1fr);
+    grid-template-rows: 30px minmax(0, 1fr) 46px; gap: 8px 12px;
+    padding: 12px 16px; isolation: isolate;
+  }
+  .room-frame { z-index: -1; border-width: 10px; border-image-width: 10px; }
+  .room-shell, .room-match, .room-seat:not(.is-host), .room-viewer, .room-chat,
+  .room-props-bg, .room-props-title:not(.t2), .room-cells-3, .ddt-build-version { display: none; }
+  .room-head, .room-seats, .room-seat, .room-mapinfo, .room-props, .room-actions, .room-footbar {
+    position: relative; inset: auto; width: auto; height: auto; min-width: 0;
+  }
+  .room-head { grid-area: 1 / 1 / 2 / 4; align-self: center; }
+  .room-head-title { font-size: 20px; }
+  .room-seats { display: block; grid-area: 2 / 1; }
+  .room-seat.is-host { height: 100%; background: #f0e1c3; border: 2px solid #774b2b; border-radius: 8px; }
+  .room-seat-bg, .room-seat-signal { display: none; }
+  .room-seat-avatar { inset: 14px 8px 56px; }
+  .room-seat-name { font-size: 14px; bottom: 33px; }
+  .room-seat-equip { inset: auto 4px 9px; }
+  .room-seat-equip .ddt-equipped-name, .room-seat-equip .ddt-equipped-name span { color: #624323; text-shadow: none; font-size: 11px; }
+  .room-mapinfo {
+    grid-area: 2 / 2; overflow: hidden; border: 2px solid #68452b; border-radius: 8px;
+    display: grid; grid-template-rows: 28px minmax(0, 1fr) 44px;
+    background: #352b24;
+  }
+  .room-mapinfo-title, .room-map-thumb, .room-map-name { position: static; width: auto; height: auto; }
+  .room-mapinfo-title { text-align: left; padding: 4px 10px; color: #fff1d6; font-size: 14px; }
+  .room-map-thumb { grid-row: 2; min-height: 0; }
+  .room-map-name { align-self: center; text-align: left; padding-left: 10px; padding-right: 74px; color: #fff0d5; font-size: 15px; }
+  .room-map-set { font-size: 13px; box-shadow: inset 0 0 0 1px #b38754; }
+  .room-props {
+    grid-area: 2 / 3; display: flex; flex-direction: column; gap: 8px; align-self: stretch;
+    padding: 8px; border: 1px solid #986a3f; border-radius: 8px; background: #422d20;
+  }
+  .room-props-title.t2 { position: static; height: auto; color: #ffe5ac; font-size: 14px; }
+  .room-cells-8 { position: static; flex: 1; width: auto; height: auto; min-height: 0; }
+  .room-weapon-family { display: block; grid-column: 1 / -1; font-size: 12px; line-height: 1; color: #f5deb5; }
+  .room-cells-8 .ddt-weapon-row { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 5px 3px; }
+  .room-cells-8 .ddt-weapon {
+    width: 100%; height: clamp(44px, 15vh, 72px); border: 1px solid #8d6948; border-radius: 6px; background: #2f251e;
+  }
+  .room-cells-8 .ddt-weapon.is-active { border-color: #ffd472; background: #594428; }
+  .room-cells-8 .ddt-weapon img { top: 38%; width: min(78%, 40px); height: 62%; }
+  .room-cells-8 .ddt-weapon span { font-size: 10px; bottom: 4px; }
+  .room-actions { grid-area: 3 / 2 / 4 / 4; flex-direction: row-reverse; align-items: center; gap: 10px; }
+  .room-start { width: max(170px, 38%); min-height: 44px; }
+  .room-footbar { grid-area: 3 / 1; align-self: center; }
+  .room-status { position: absolute; margin: 0; }
+  .room-status.is-visible, .room-status.is-alert { left: 30%; top: 14px; width: 66%; text-align: right; }
+  .room-map-picker .cmp-frame { width: min(640px, 100%); height: 100%; padding: 5px 9px; gap: 4px; border-width: 8px; }
+  .room-map-picker .cmp-head { height: 28px; align-items: center; }
+  .room-map-picker .cmp-mode { display: none; }
+  .room-map-picker .cmp-round { position: static; margin: 0 50px 0 auto; }
+  .room-map-picker .cmp-preview { height: clamp(48px, 18vh, 90px); gap: 8px; }
+  .room-map-picker .cmp-preview-img { width: 32%; }
+  .room-map-picker .cmp-preview-side { gap: 0; }
+  .room-map-picker .cmp-preview-desc { padding: 2px 8px; overflow: auto; }
+  .room-map-picker .ddt-map-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+  .room-map-picker .ddt-map, .room-map-picker .ddt-map img { width: 100%; }
+  .room-map-picker .ddt-map .ddt-map-sel { inset: 0; width: auto; height: auto; border: 3px solid #ffc555; background: none; }
+  .room-map-picker .cmp-foot, .room-map-picker .cmp-ok { min-height: 40px; }
 }

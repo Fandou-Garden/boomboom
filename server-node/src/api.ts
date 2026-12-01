@@ -98,6 +98,7 @@ export function createApiRouter({ store, session }: Deps): Router {
       ok: true,
       mode: config.mode,
       rules: publicRules(),
+      debug: config.debug,
       version: 1,
       /** 前端据此切换统一数据访问接口；站点版静态部署时此路由 404 -> offline。 */
       contract: 'ddt-server-mode-v1',

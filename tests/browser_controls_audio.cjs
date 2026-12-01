@@ -35,6 +35,9 @@ async function open(browser, { width = 844, height = 390, hasTouch = false, bloc
   }
   await page.goto(`${URL}&fresh=${Date.now()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
+  await page.waitForSelector('[data-action="start-battle"]', { visible: true });
+  await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
+  await page.waitForFunction(() => window.__GUNNY_HOOKS__?.battleState().active);
   await sleep(500);
   if (weapon) {
     await page.evaluate((id) => window.__GUNNY_TEST__.selectWeapon(id), weapon);

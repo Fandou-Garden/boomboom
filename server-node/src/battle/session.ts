@@ -154,6 +154,7 @@ export class BattleSession {
       this.paused = false;
       return { ok: true };
     }
+    if (this.paused) return { ok: false, status: 409, error: '战斗已暂停' };
     if (type === 'select_weapon') {
       const owned = this.store.room().weapons.some((w: any) => w.weaponId === cmd.weapon);
       if (!owned) return { ok: false, status: 403, error: '该武器不属于当前玩家' };
@@ -218,7 +219,7 @@ export class BattleSession {
       result: Number(winner) === 0 ? 'win' : 'lose',
       boardId: settled.boardId, stats,
     });
-    try { this.broadcast('reward_board', this.store.rewardBoard(this.battleId)); } catch { /* no board yet */ }
+    if (settled.boardId) this.broadcast('reward_board', this.store.rewardBoard(this.battleId));
     this.broadcast('room', this.store.room());
   }
 }

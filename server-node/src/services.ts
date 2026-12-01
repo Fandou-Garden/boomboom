@@ -204,8 +204,8 @@ export class GameStore {
 
   private pendingBoard(): any | null {
     return one(this.db,
-      `SELECT b.id, b.battle_id, b.max_picks, b.picks_used, b.status, b.created_at
-       FROM reward_boards b WHERE b.player_id = ? AND b.status = 'open'
+      `SELECT b.id, b.battle_id, b.max_picks, b.picks_used, b.status, b.created_at, game.winner, game.stats_json
+       FROM reward_boards b JOIN battles game ON game.id = b.battle_id WHERE b.player_id = ? AND b.status = 'open'
        ORDER BY b.created_at DESC LIMIT 1`, config.playerId) ?? null;
   }
 
@@ -278,6 +278,7 @@ export class GameStore {
         attackScale: config.bot.attackScale, ruleSource: config.bot.ruleSource,
       },
       pendingReward: pending ? {
+        winner: pending.winner, stats: JSON.parse(pending.stats_json || '{}'),
         battleId: pending.battle_id, picksUsed: Number(pending.picks_used),
         maxPicks: Number(pending.max_picks), status: pending.status,
       } : null,
@@ -483,6 +484,8 @@ export class GameStore {
         `UPDATE battles SET status = 'finished', result = ?, winner = ?, stats_json = ?, ended_at = ?
          WHERE id = ?`,
         won ? 'win' : 'lose', winner, JSON.stringify(stats || {}), t, battleId);
+      run(this.db, `UPDATE rooms SET status = 'result', updated_at = ? WHERE player_id = ?`, t, config.playerId);
+      if (!won) return { alreadyFinished: false, boardId: null, battleId, result: 'lose', maxPicks: 0 };
       const cards = buildRewardCards(Number(battle.seed), won);
       const boardId = newId('board');
       run(this.db,
@@ -495,7 +498,6 @@ export class GameStore {
         config.rewards.poolMode === 'test' ? config.rewards.testPoolNote : null,
         config.rewards.poolVersion,
         `forge=${config.forge.ruleSource}`);
-      run(this.db, `UPDATE rooms SET status = 'result', updated_at = ? WHERE player_id = ?`, t, config.playerId);
       return {
         alreadyFinished: false, boardId, battleId, result: won ? 'win' : 'lose',
         maxPicks: config.rewards.maxPicks,

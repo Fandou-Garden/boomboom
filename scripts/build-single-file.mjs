@@ -94,15 +94,12 @@ async function bundleJs() {
   const entry = path.join(DIST, '.single-entry.js');
   await fs.writeFile(entry, `
 import './standalone-api.js';
-import { dataApi } from './js/data-api.js';
+import { dataApi } from './js/data-api.js?v=53';
+window.__GUNNY_SERVER_MODE__ = 'offline';
 await dataApi.init();
-await import('./js/main.js');
-try {
-  const { initServerMode } = await import('./js/server-mode.js');
-  await initServerMode();
-} catch (error) {
-  console.warn('服务端模式界面初始化失败', error);
-}
+window.__GUNNY_BACKEND__ = 'js';
+const { boot } = await import('./js/main.js?v=57');
+await boot();
 `, 'utf8');
 
   const result = await build({

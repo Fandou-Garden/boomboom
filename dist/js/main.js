@@ -2,13 +2,12 @@ import { RenderQuality } from './render-quality.js?v=1';
 import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=53';
 import { loadImage, Terrain } from './terrain.js?v=53';
 import { RemoteMatch } from './net-client.js?v=57';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=57';
+import { Renderer } from './renderer.js?v=57';
 import { Camera, projectPoint } from './camera.js?v=53';
 import { InputController } from './input.js?v=53';
 import { solvePerfect } from './ai.js?v=53';
 import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=53';
-import { MAPS, getMap, resolveMapId } from './maps.js?v=53';
-import { MAP_MANIFEST, EXTRA_IDS, LOADED_KEY_PREFIX, mapAssetUrls, isCoreMap } from './map-manifest.js?v=53';
+import { getMap, resolveMapId } from './maps.js?v=53';
 import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=53';
 import { dataApi } from './data-api.js?v=53';
 import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=53';
@@ -25,7 +24,7 @@ const els = {
   playerCard: document.querySelector('.player-card'), enemyCard: document.querySelector('.enemy-card'),
   round: $('round'), turn: $('turn'), countdown: $('countdown'),
   buildVersion: $('buildVersion'),
-  windArrow: $('windArrow'), windValue: $('windValue'), windDir: $('windDir'), windBars: $('windBars'),
+  windArrow: $('windArrow'), windValue: $('windValue'), windDir: $('windDir'), previousWind: $('previousWind'), windBars: $('windBars'),
   minimap: $('minimap'), minimapWrap: $('minimapWrap'), minimapDistance: $('minimapDistance'),
   recenter: $('recenter'), elevationNote: $('elevationNote'), lastShot: $('lastShot'),
   angle: $('angle'), angleNote: $('angleNote'), joystick: $('joystick'),
@@ -38,8 +37,6 @@ const els = {
   heal: $('heal'), healCount: $('healCount'),
   weaponButton: $('weaponButton'), weaponPicker: $('weaponPicker'), weaponGrid: $('weaponGrid'),
   weaponConfirm: $('weaponConfirm'), weaponSource: $('weaponSource'),
-  mapButton: $('mapButton'), mapPicker: $('mapPicker'), mapGrid: $('mapGrid'),
-  mapConfirm: $('mapConfirm'), mapSource: $('mapSource'),
   skillExtra2: $('skillExtra2'), skillScatter: $('skillScatter'), skillExtra1: $('skillExtra1'),
   skillBoost50: $('skillBoost50'), skillBoost40: $('skillBoost40'), skillBoost30: $('skillBoost30'),
   skillBoost20: $('skillBoost20'), skillBoost10: $('skillBoost10'),
@@ -49,7 +46,7 @@ const els = {
   sound: $('sound'), timerToggle: $('timerToggle'), help: $('help'), fullscreen: $('fullscreen'), restart: $('restart'),
   pause: $('pause'), pauseMenu: $('pauseMenu'), pauseResume: $('pauseResume'), pauseQuit: $('pauseQuit'), pauseBody: $('pauseBody'),
   modal: $('modal'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalAction: $('modalAction'), modalClose: $('modalClose'),
-  toast: $('toast'), turnFlash: $('turnFlash'), loading: $('loading'), fatal: $('fatal'), fatalText: $('fatalText'),
+  toast: $('toast'), turnFlash: $('turnFlash'), battleOutcome: $('battleOutcome'), loading: $('loading'), fatal: $('fatal'), fatalText: $('fatalText'),
   displayTip: $('displayTip'), displayTipTitle: $('displayTipTitle'), displayTipText: $('displayTipText'), displayTipClose: $('displayTipClose'),
   portraitHint: $('portraitHint'),
   rotateNotice: $('rotateNotice'), rotateFull: $('rotateFull'), rotateDismiss: $('rotateDismiss'),
@@ -109,7 +106,7 @@ let lastPausedDraw = 0;
  * 和说明/结算/选武器共用同一条冻结路径，不再各写一份判断。
  */
 function scenePaused() {
-  if (!els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden || !els.mapPicker.hidden) return true;
+  if (!els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden) return true;
   return !!els.pauseMenu && !els.pauseMenu.hidden;
 }
 let modalMode = 'help';
@@ -118,11 +115,11 @@ let displayTipTimer = 0;
 let flashTimer = 0;
 let countdownIntroTimer = 0;
 let resultCardTimer = 0;
-// RemoteMatch replaces every actor object on each snapshot, so the death
-// animation clock cannot live on the actor. Keep one age per actor index here
-// and stamp it back onto the current object every frame (actor.tombAge) for
-// the renderer; the result screen is gated on DEATH_SEQUENCE.total.
+// Snapshots replace actor objects, so keep their visual ages across network updates.
 const deathClocks = new Map();
+// GameOverAction uses 3000 ms by default (75 logical ticks at 40 ms).
+const OUTCOME_HOLD_SECONDS = 3;
+let outcomeAge = 0;
 let pendingResult = null;
 let lastTurnKey = '';
 // ArrowView.as: arrowClone_mc keeps the previous shot's angle line.
@@ -833,11 +830,7 @@ function effectiveCameraMode() {
   return 'player';
 }
 
-// Advance each dead actor's presentation clock. Runs every frame (even while a
-// menu is open) so the timeline never deadlocks; the draw itself is throttled
-// by the paused-scene path. dt is the same capped delta the renderer uses.
 function trackDeathClocks(dt) {
-  if (!game || !Number.isFinite(dt) || dt <= 0) return;
   game.actors.forEach((actor, index) => {
     if (!actor) return;
     if (actor.alive === false) {
@@ -851,31 +844,35 @@ function trackDeathClocks(dt) {
   });
 }
 
-// Every dead actor must have finished the full death sequence (tombstone
-// formed, soul risen, hold elapsed). With simultaneous deaths this naturally
-// waits for the later clock, so no grave is ever covered mid-animation.
-function tombstonesSettled() {
-  if (!game) return false;
-  let dead = 0;
-  // A plain loop: `return false` inside forEach would only skip that element
-  // and the gate would open while graves are still forming.
-  for (let index = 0; index < game.actors.length; index += 1) {
-    const actor = game.actors[index];
-    if (!actor || actor.alive !== false) continue;
-    dead += 1;
-    if ((deathClocks.get(index) ?? 0) < DEATH_SEQUENCE.total) return false;
-  }
-  return dead > 0;
+function clearBattleOutcome() {
+  deathClocks.clear();
+  outcomeAge = 0;
+  pendingResult = null;
+  els.battleOutcome.hidden = true;
 }
 
-function maybeShowPendingResult() {
-  if (!pendingResult || !tombstonesSettled()) return;
-  // 暂停菜单开着时不弹结算：否则两个全屏层叠在一起，玩家既看不清也点不准。
-  // 继续之后同一份 pendingResult 会立刻结算，不会丢这一局的奖励。
-  if (els.pauseMenu && !els.pauseMenu.hidden) return;
-  const data = pendingResult;
+function advanceBattleOutcome(dt) {
+  if (game.phase !== 'over' || outcomeAge === null) return;
+  // A reconnect can deliver the terminal snapshot without its one-off event.
+  if (!pendingResult) {
+    if (game.winner !== 0 && game.winner !== 1) return;
+    pendingResult = { winner: game.winner, round: game.round, stats: { ...game.stats } };
+  }
+  if (els.battleOutcome.hidden) {
+    const win = pendingResult.winner === 0;
+    els.battleOutcome.textContent = win ? '胜利' : '惜败';
+    sound.play(win ? 'win' : 'lose');
+    els.turnFlash.classList.remove('show');
+    els.battleOutcome.hidden = false;
+    return;
+  }
+  outcomeAge += dt;
+  if (outcomeAge < OUTCOME_HOLD_SECONDS) return;
+  const result = pendingResult;
+  outcomeAge = null;
   pendingResult = null;
-  showResult(data);
+  els.battleOutcome.hidden = true;
+  showResult(result, { outcomePlayed: true });
 }
 
 // ---- 帧内分段计时（性能日志 / 验收工具共用） --------------------------------
@@ -952,6 +949,7 @@ function perfLog(now) {
 
 window.__GUNNY_PERF__ = { snapshot: perfSnapshot, reset: perfReset };
 
+let battleFrame = 0;
 function frame(now) {
   if (!booted) return;
   // dt 上限 50ms（≈3 个 60fps 帧）：卡顿或切后台回来时丢掉多余时间，宁可动画
@@ -961,21 +959,16 @@ function frame(now) {
   lastFrame = now;
   if (document.hidden) {
     renderQuality.reset();
-    requestAnimationFrame(frame);
+    battleFrame = requestAnimationFrame(frame);
     return;
   }
   const tFrame = performance.now();
   paused = scenePaused();
-  // Advance the death clocks before the paused-scene early return so a menu
-  // opened mid-animation cannot freeze the settlement gate forever.
-  trackDeathClocks(dt);
-  maybeShowPendingResult();
-
   // Modals use backdrop-filter over the canvas. Redrawing the battlefield at
   // 60/120 Hz behind a static blur burns the main thread and makes the overlay
   // itself feel sticky, so keep the frozen scene but refresh it at ~10 Hz.
   if (paused && now - lastPausedDraw < 100) {
-    requestAnimationFrame(frame);
+    battleFrame = requestAnimationFrame(frame);
     return;
   }
   if (paused) {
@@ -988,6 +981,8 @@ function frame(now) {
   if (!paused) {
     applyPlayerControls(dt);
     game.update(dt);
+    trackDeathClocks(dt);
+    advanceBattleOutcome(dt);
   }
   const tUpdate = performance.now();
 
@@ -1027,7 +1022,7 @@ function frame(now) {
   const netMs = game.netMs || 0;
   perfPush(rawDt, netMs, Math.max(0, (tUpdate - tFrame) - netMs), tRender - tUpdate, tUi - tRender, tUi - tFrame);
   perfLog(now);
-  requestAnimationFrame(frame);
+  battleFrame = requestAnimationFrame(frame);
 }
 
 function setText(el, text) {
@@ -1068,6 +1063,7 @@ function angleNoteText() {
   return direction > 0 ? '朝右上' : '朝左上';
 }
 
+const skillButtonState = new WeakMap();
 function updateSkillButtons(phase) {
   const buffs = Array.isArray(game.selectedBuffs) ? game.selectedBuffs : [];
   for (const button of SKILL_BUTTONS) {
@@ -1081,20 +1077,26 @@ function updateSkillButtons(phase) {
     const highlighted = staged || played > 0;
     const disabled = phase !== 'player' || game.charging || uses <= 0;
     // Keep every selected attack/boost visible, including multi-select boosts.
+    const cost = BATTLE.skillDefs[id]?.staminaCost || 0;
+    const unaffordable = Number.isFinite(game.stamina) && game.stamina < cost;
+    const key = `${uses}/${highlighted}/${played}/${disabled}/${unaffordable}`;
+    if (skillButtonState.get(button) === key) continue;
+    skillButtonState.set(button, key);
     button.disabled = disabled;
     button.classList.toggle('is-selected', highlighted);
     button.classList.toggle('is-played', played > 0);
     button.setAttribute('aria-pressed', String(highlighted));
+    const badge = button.querySelector('.skill-badge');
+    badge.hidden = !played;
+    badge.textContent = played ? `已用${played}` : '';
     const label = uses > 0 ? `剩 ${uses} 张` : '本回合已出完';
     // SOURCE: PropCell.info -> ToolPropInfo(showThew, valueType=Energy) ->
     // ToolPropTip.update() shows ItemTemplateInfo.Property4 on hover. The web
     // build has no hover on touch, so pin the real cost (the number the engine
     // actually deducts) on the cell and include it in the accessible label.
-    const cost = BATTLE.skillDefs[id]?.staminaCost || 0;
     const costEl = button.querySelector('.skill-cost');
     if (costEl) costEl.textContent = cost ? String(cost) : '';
-    const staminaNow = Number.isFinite(game.stamina) ? game.stamina : null;
-    button.classList.toggle('is-unaffordable', cost > 0 && staminaNow != null && staminaNow < cost);
+    button.classList.toggle('is-unaffordable', unaffordable);
     button.title = cost
       ? `${skillName(id) || id} · 体力 ${cost} · ${label}`
       : `${skillName(id) || id} · ${label}`;
@@ -1149,12 +1151,14 @@ function syncUI() {
   if (uiCache.hp[0] !== p.hp) {
     els.hpBar0.style.width = `${Math.max(0, p.hp / p.maxHp * 100)}%`;
     setHpNumber(els.hp0, p.hp, p.maxHp, '蓝波');
+    els.playerCard.classList.toggle('is-defeated', !p.alive);
     if (uiCache.hp[0] != null) flashCard(els.playerCard);
     uiCache.hp[0] = p.hp;
   }
   if (uiCache.hp[1] !== e.hp) {
     els.hpBar1.style.width = `${Math.max(0, e.hp / e.maxHp * 100)}%`;
     setHpNumber(els.hp1, e.hp, e.maxHp, '芽芽');
+    els.enemyCard.classList.toggle('is-defeated', !e.alive);
     if (uiCache.hp[1] != null) flashCard(els.enemyCard);
     uiCache.hp[1] = e.hp;
   }
@@ -1375,6 +1379,15 @@ function syncUI() {
   }
   setText(els.statHp, Math.round(p.hp));
 
+  if (uiCache.previousWind !== game.previousWind) {
+    const previous = game.previousWind;
+    uiCache.previousWind = previous;
+    els.previousWind.hidden = previous == null;
+    if (previous != null) {
+      const reading = Math.abs(previous) < 0.05 ? '无风' : `${previous > 0 ? '→' : '←'} ${Math.abs(previous).toFixed(1)}`;
+      setText(els.previousWind, `上回合 ${reading}`);
+    }
+  }
   if (uiCache.wind !== wind) {
     uiCache.wind = wind;
     const abs = Math.abs(wind);
@@ -1480,6 +1493,7 @@ function handleEvent(type, data = {}) {
   } else if (type === 'sound') {
     sound.play(data.name, data.weapon, false, !!data.pow, !!data.carry);
   } else if (type === 'reset') {
+    clearBattleOutcome();
     lastTurnKey = '';
     lastDialAngle = null;
     els.joystick?.classList.remove('has-last-angle', 'is-coincident');
@@ -1556,12 +1570,7 @@ function handleEvent(type, data = {}) {
   } else if (type === 'volley-resolve') {
     if (data.shots > 1) showToast(`${data.shots} 发已全部结算，即将切换回合`, { duration: 1700 });
   } else if (type === 'gameover') {
-    // SOURCE: GameOverAction -> ExpView.showCard(). Do not open the settlement
-    // here: hold it until every tombstone has run the full DEATH_SEQUENCE
-    // (倒地 -> 落下成形 -> 灵魂升起 -> 停留一拍). maybeShowPendingResult() runs
-    // from the frame loop, so simultaneous deaths wait for both graves.
-    pendingResult = data;
-    maybeShowPendingResult();
+    if (outcomeAge !== null) pendingResult ??= data;
   } else if (type === 'translate') {
     // SOURCE: ActionType.TRANSLATE -> Living.transmit(). The carry ball moved
     // its owner to the landing point; flash a teleport ring at the new spot.
@@ -1742,6 +1751,7 @@ function setupResultCards(win, resultData = {}) {
   const refreshClaim = () => {
     if (!claimBtn) return;
     if (claimed) {
+      $('resultReplay').disabled = false;
       claimBtn.disabled = true;
       claimBtn.textContent = '本局奖励已领取';
       claimBtn.classList.add('is-claimed');
@@ -1837,28 +1847,24 @@ function setupResultCards(win, resultData = {}) {
   });
 }
 
-function showResult(data) {
+function showResult(data, { outcomePlayed = false } = {}) {
   input?.cancelAll('result');
   modalMode = 'result';
   if (dataApi.isServer() && !data.battleId) {
     data = { ...data, battleId: window.__GUNNY_SERVER_UI__?.currentBattleId };
   }
   const win = data.winner === 0;
-  const settleNote = dataApi.isServer()
-    ? '服务端单机规则 · 3×3 卡片每场最多翻 3 张 · 奖励由服务端事务结算（不代表原版所有模式默认值）'
-    : '每个玩家可免费进行两次翻牌 · 也可花费点券增加一次翻牌机会';
   const save = paintWallet();
-  sound.play(win ? 'win' : 'lose');
+  if (!outcomePlayed) sound.play(win ? 'win' : 'lose');
   const accuracy = data.stats.playerShots ? Math.round(data.stats.playerHits / data.stats.playerShots * 100) : 0;
   els.modal.classList.add('is-result');
   els.modalTitle.textContent = win ? '漂亮的一击，你赢了！' : '芽芽笑到了最后';
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
-        <span class="settle-index" aria-hidden="true"><img src="assets/ui/num-0.png?v=53" alt=""><img src="assets/ui/num-1.png?v=53" alt=""></span>
         <div class="settle-head-text">
           <h2>游戏结算</h2>
-          <p>${settleNote}</p>
+          <p>${win || data.restoreReward ? '点选卡牌领取本局奖励' : '再次挑战或返回房间'}</p>
         </div>
         <span class="settle-outcome ${win ? 'is-win' : 'is-lose'}">${win ? '胜利' : '惜败'}</span>
       </header>
@@ -1867,15 +1873,14 @@ function showResult(data) {
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
             <img class="hero-light" src="assets/ui/character-light.png?v=53" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/hero-figure.png?v=53" alt="" draggable="false">
-            <span class="hero-caption">${win ? '漂亮的收尾！' : '下一局再来'}</span>
+            <img class="hero-figure" src="assets/ui/room-character.png?v=37" alt="" draggable="false">
           </div>
           <div class="settle-team">
-            <div class="team-title">队友成绩</div>
+            <div class="team-title">对战记录</div>
             <div class="team-table">
-              <div class="team-row team-head"><span>名 称</span><span>经验值</span><span>功 勋</span></div>
-              <div class="team-row"><span>你</span><span>${data.stats.playerDamageDealt}</span><span>${data.stats.playerHits}</span></div>
-              <div class="team-row"><span>电脑</span><span>${data.stats.enemyHits}</span><span>${data.stats.enemyShots}</span></div>
+              <div class="team-row team-head"><span>角色</span><span>发射</span><span>命中</span></div>
+              <div class="team-row"><span>你</span><span>${data.stats.playerShots}</span><span>${data.stats.playerHits}</span></div>
+              <div class="team-row"><span>电脑</span><span>${data.stats.enemyShots}</span><span>${data.stats.enemyHits}</span></div>
             </div>
           </div>
           <div class="result-score">
@@ -1885,7 +1890,6 @@ function showResult(data) {
             <div class="result-stat"><b>${accuracy}%</b><span>命中率</span></div>
             <div class="result-stat"><b>${data.stats.playerDamageDealt}</b><span>伤害</span></div>
           </div>
-          <p class="source-note">本局电脑发射 ${data.stats.enemyShots} 发、命中 ${data.stats.enemyHits} 发。风场沿用原版 GetNextWind 规则。</p>
         </section>
 
         <section class="settle-right" aria-label="战后翻牌">
@@ -1901,14 +1905,16 @@ function showResult(data) {
         </section>
       </div>
 
+      <button id="resultReplay" class="reward-claim-btn" type="button" ${win || data.restoreReward ? 'disabled' : ''}>再战一局</button>
       <footer class="settle-ruler" aria-hidden="true">
         ${Array.from({ length: 10 }, (_, i) => `<span>${i + 1}</span>`).join('')}
       </footer>
     </div>
   `;
-  setupResultCards(win, data);
-  els.modalAction.textContent = (dataApi.isServer() || window.__GUNNY_ROOM_UI__?.isLocalRoom?.())
-    ? '返回房间' : '再战一局';
+  $('resultReplay').onclick = restartMatch;
+  if (win || data.restoreReward) setupResultCards(win, data);
+  else els.modalBody.querySelector('.settle-right').remove();
+  els.modalAction.textContent = '返回房间';
   els.modalClose.hidden = true;
   els.modal.hidden = false;
   lastFrame = performance.now();
@@ -1942,16 +1948,13 @@ function syncPauseButton() {
 
 /** 服务端权威：暂停必须写进服务端会话，否则倒计时与机器人在后台照跑。 */
 function pushPauseToAuthority(pausedNow) {
-  // 站点版的权威引擎就跑在本地、由帧循环直接驱动，暂停只需不调 update()，
-  // 不需要也不应该多发一条命令（离线 shim 会把它当成未知指令）。
-  if (!dataApi.isServer()) return;
-  try { game?.setServerPaused?.(pausedNow); } catch { /* 旧客户端没有这个方法 */ }
+  game?.setServerPaused(pausedNow);
 }
 
 function openPauseMenu() {
   if (!els.pauseMenu || !els.pauseMenu.hidden) return false;
   if (!game || !booted) return false;
-  if (game.phase === 'over' || !els.modal.hidden || !els.weaponPicker.hidden || !els.mapPicker.hidden) return false;
+  if (game.phase === 'over' || !els.modal.hidden || !els.weaponPicker.hidden) return false;
   // 松手取消蓄力：暂停不该把正在进行的一发打出去（input.cancelAll 会触发
   // onAbort → cancelPlayerCharge）。
   input?.cancelAll('pause');
@@ -1982,13 +1985,20 @@ function togglePauseMenu() {
 }
 
 /** 释放本局：站点版把引擎、地图、渲染器全部丢掉，回到选图入口（离线没有房间）。 */
-function releaseOfflineBattle(reason) {
+function releaseBattle(reason = 'leave') {
+  cancelAnimationFrame(battleFrame);
   input?.cancelAll(reason);
-  deathClocks.clear();
-  pendingResult = null;
+  clearBattleOutcome();
   window.clearInterval(resultCardTimer);
   resultCardTimer = 0;
   clearTimeout(flashTimer);
+  game?.dispose();
+  if (dataApi.isServer()) window.__GUNNY_SEARCH__?.dispose?.();
+  els.modal.classList.remove('is-result');
+  els.modal.hidden = true;
+  els.pauseMenu.hidden = true;
+  modalMode = 'help';
+  syncPauseButton();
   game = null;
   terrain = null;
   renderer = null;
@@ -2001,82 +2011,11 @@ function releaseOfflineBattle(reason) {
 }
 
 function quitBattleFromPause() {
-  const server = dataApi.isServer();
-  resumeFromPause();
-  if (server && window.__GUNNY_SERVER_UI__?.returnToRoom) {
-    // 服务端版：leaveBattle() 会释放本局会话并把未翻完的奖励盘留在房间里。
-    window.__GUNNY_SERVER_UI__.returnToRoom();
-    showToast('已结束本局 · 回到房间', { duration: 2400 });
-    return;
-  }
-  // SOURCE: SmallMapTitleBar.__responseHandler() → sendGamePlayerExit()
-  // → GAME_ROOM_REMOVEPLAYER，回到原房间且 RoomManager.current 保留。
-  releaseOfflineBattle('quit');
-  if (window.__GUNNY_ROOM_UI__?.returnToRoom?.()) {
-    showToast('已结束本局 · 回到房间', { duration: 2400 });
-    return;
-  }
-  openMapPicker();
-  showToast('已结束本局 · 重新选图开下一局', { duration: 2600 });
+  return window.__GUNNY_SERVER_UI__.returnToRoom();
 }
 
 function restartMatch() {
-  // 服务端权威：新一局必须从房间开始（本局武器属性在开局时冻结），
-  // 不能在客户端直接 reset 引擎。
-  if (dataApi.isServer() && window.__GUNNY_SERVER_UI__?.returnToRoom) {
-    window.__GUNNY_SERVER_UI__.returnToRoom();
-    return;
-  }
-  // SOURCE: TakeOutCardController.setState() → StateManager.setState(原房间)，
-  // RoomManager.current 不 reset —— 回房后可直接换图换武器开下一局。
-  if (window.__GUNNY_ROOM_UI__?.returnToRoom?.()) {
-    deathClocks.clear();
-    pendingResult = null;
-    window.clearInterval(resultCardTimer);
-    resultCardTimer = 0;
-    clearTimeout(flashTimer);
-    input?.cancelAll('restart');
-    els.modal.classList.remove('is-result');
-    els.modal.hidden = true;
-    modalMode = 'help';
-    releaseOfflineBattle('restart');
-    window.__GUNNY_ROOM_UI__.returnToRoom();
-    sound.play('008');
-    return;
-  }
-  // Drop any death presentation state so the next match starts at age 0 and a
-  // stale settlement can never appear mid-game.
-  deathClocks.clear();
-  pendingResult = null;
-  window.clearInterval(resultCardTimer);
-  resultCardTimer = 0;
-  clearTimeout(flashTimer);
-  input?.cancelAll('restart');
-  if (!game) return;
-  // New battle, new claim id: the settlement of the previous fight stays paid
-  // once, and this fight starts unpaid.
-  matchId = newMatchId();
-  game.reset();
-  camera.reset();
-  camera.clearPan();
-  els.modal.classList.remove('is-result');
-  els.modal.hidden = true;
-  uiCache.hp = [null, null];
-  uiCache.phase = '';
-  uiCache.fireLabel = '';
-  uiCache.forcePct = null;
-  uiCache.lastPower = undefined;
-  uiCache.recommendKey = '';
-  uiCache.healDisabled = null;
-  uiCache.healCount = null;
-  uiCache.powSelected = null;
-  uiCache.powPct = null;
-  uiCache.manualPan = null;
-  uiCache.weapon = null;
-  uiCache.weaponLocked = null;
-  uiCache.stamina = null;
-  lastFrame = performance.now();
-  showToast('已重开 · 观察本回合风力', { duration: 2400 });
+  return window.__GUNNY_SERVER_UI__.returnToRoom({ replay: true });
 }
 
 function isFullscreenActive() {
@@ -2444,7 +2383,7 @@ function setupInput() {
     aimButtons: [els.up, els.down],
     angleScrubSurface: document.querySelector('.joy-center'),
     canAcceptInput: () => !!game && !paused && game.phase === 'player'
-      && els.modal.hidden && els.rotateNotice.hidden && els.weaponPicker.hidden && els.mapPicker.hidden
+      && els.modal.hidden && els.rotateNotice.hidden && els.weaponPicker.hidden
       && (!els.pauseMenu || els.pauseMenu.hidden),
     onChargeStart: beginPlayerCharge,
     onChargeRelease: releasePlayerCharge,
@@ -2710,6 +2649,7 @@ function setupEvents() {
   els.restart.addEventListener('click', () => { restartMatch(); els.restart.blur(); });
   els.pause?.addEventListener('click', () => { togglePauseMenu(); els.pause.blur(); });
   els.pauseResume?.addEventListener('click', () => { resumeFromPause(); });
+  $('pauseRestart').addEventListener('click', restartMatch);
   els.pauseQuit?.addEventListener('click', () => { quitBattleFromPause(); });
   els.fullscreen.addEventListener('click', async () => { await toggleFullscreen(); els.fullscreen.blur(); });
   els.displayTipClose.addEventListener('click', () => { hideDisplayTip(); els.displayTipClose.blur(); });
@@ -2718,7 +2658,7 @@ function setupEvents() {
     if (event.target === els.modal && modalMode !== 'result') closeModal();
   });
   els.modalAction.addEventListener('click', () => {
-    if (modalMode === 'result') restartMatch();
+    if (modalMode === 'result') quitBattleFromPause();
     else closeModal();
   });
   els.rotateFull.addEventListener('click', async () => {
@@ -2771,7 +2711,7 @@ function setupEvents() {
       resumeFromPause();
       return;
     }
-    if (els.pauseMenu && els.modal.hidden && els.weaponPicker.hidden && els.mapPicker.hidden) {
+    if (els.pauseMenu && els.modal.hidden && els.weaponPicker.hidden) {
       event.preventDefault();
       openPauseMenu();
     }
@@ -2926,7 +2866,7 @@ function exposeTestApi() {
         rotateOpen: !els.rotateNotice.hidden,
         paused,
         layout: { ...layout },
-        mapId: currentMapId,
+        mapId: battleMapId || currentMapId,
         world: { width: WORLD.width, height: WORLD.height, chunkSize: WORLD.chunkSize },
         terrain: terrain ? { chunks: terrain.chunks.length, craters: terrain.craters.length, dirtyChunks: terrain.dirtyChunks.size } : null,
         camera: view ? {
@@ -2997,17 +2937,6 @@ function exposeTestApi() {
     charging: () => !!game?.charging,
     audioReady: () => sound.ready(),
     audioPlay: (name, weapon = null, pow = false, carry = false) => { sound.play(name, weapon, false, pow, carry); },
-    mapState: () => ({
-      currentMapId,
-      core: MAP_MANIFEST.core.map((m) => m.id),
-      extra: EXTRA_IDS.slice(),
-      loaded: [...loadedMaps],
-      statuses: Object.fromEntries([...mapLoadState].map(([id, s]) => [id, { status: s.status, progress: s.progress }])),
-      pickerOpen: !els.mapPicker.hidden,
-    }),
-    mapLoad: (id) => startMapLoad(id),
-    openMapPicker: () => openMapPicker(),
-    closeMapPicker: () => closeMapPicker(),
     /** 第二项验收：进入战斗才加载完整地图资源。 */
     enterBattle: (id) => enterBattle(id),
     battleState: () => ({
@@ -3224,7 +3153,7 @@ function setupCheatPanel() {
       <div class="cheat-line"><span>阶段</span><b data-cheat-phase>—</b></div>
       <button type="button" class="cheat-action" data-cheat-arm>能量拉满并选中 POW</button>
       <button type="button" class="cheat-action secondary" data-cheat-cancel>取消 POW</button>
-      <p class="cheat-status" data-cheat-status>仅 ?cheat=1 可见；静态 WASM 可直接使用。</p>
+      <p class="cheat-status" data-cheat-status>仅 ?cheat=1 可见；静态版可直接使用。</p>
     </section>
   `;
   document.body.append(dock);
@@ -3274,8 +3203,8 @@ function setupCheatPanel() {
     }
     game.setEnergy(BATTLE.energyMax);
     if (!game.powSelected) game.togglePow();
-    if (window.__GUNNY_BACKEND__ === 'go' && !location.hostname.match(/^(127\.0\.0\.1|localhost)$/)) {
-      setStatus('HTTP 模式需要服务端以 -debug 启动；静态 WASM 不受影响。');
+    if (dataApi.isServer() && !dataApi.config?.debug) {
+      setStatus('服务端调试请使用 npm run start:debug。');
     } else {
       setStatus('能量已拉满并选中 POW；现在按住发射键开炮。');
     }
@@ -3288,141 +3217,9 @@ function setupCheatPanel() {
   });
 
   setOpen(false);
-  if (window.__GUNNY_BACKEND__ === 'go') {
-    setStatus('HTTP 模式需要服务端以 -debug 启动；静态 WASM 可直接使用。');
+  if (dataApi.isServer()) {
+    setStatus('服务端调试请使用 npm run start:debug。');
   }
-}
-
-/* ---------- Map picker (开局选图；全部封面一次加载) ----------
- * SOURCE: room/view/chooseMap/ChallengeChooseMapView.init() 一次性遍历
- * MapManager.getListByType(PVP_TRAIN_MAP)，为每张可选地图建一个 BaseMapItem；
- * BaseMapItem.mapId setter 随即 updateMapIcon() 加载 samll_map_s.jpg。
- * 没有「首屏五张 / 其余点击加载」：所有卡片在面板打开时就有封面，滚动只
- * 是浏览，点卡片只切选中边框（selected）并把同一张封面放进预览。
- * 这里对应：首次打开就为 MAPS 全部 12 张地图请求轻量缩略图并缓存，含屏幕外
- * 与额外地图；重开面板直接复用同一批 Image，只重绘选中态。完整地图资源
- * （fore/back/collision）不在选图阶段触碰。 */
-const hasExplicitMap = MAPS.some((m) => m.id === params.get('map'));
-let mapPickerBound = false;
-let selectedMapId = currentMapId;
-
-/** 全部地图封面的进程内缓存：id -> Image。同一 URL 复用浏览器 HTTP 缓存。 */
-const mapThumbs = new Map();
-
-function preloadMapThumbs() {
-  for (const map of MAPS) {
-    if (mapThumbs.has(map.id)) continue;
-    const image = new Image();
-    image.decoding = 'async';
-    image.alt = '';
-    image.src = `assets/map-${map.id}-thumb.jpg`;
-    mapThumbs.set(map.id, image);
-  }
-}
-
-const loadedMaps = new Set();
-try {
-  for (const id of EXTRA_IDS) {
-    if (localStorage.getItem(LOADED_KEY_PREFIX + id) === '1') loadedMaps.add(id);
-  }
-} catch { /* storage disabled: cards simply reload each visit */ }
-const mapLoadState = new Map(); // id -> { status: 'loading'|'ready'|'error', progress, promise }
-
-function isMapReady(id) {
-  return isCoreMap(id) || loadedMaps.has(String(id));
-}
-
-function startMapLoad(id) {
-  id = String(id);
-  if (isMapReady(id)) return Promise.resolve(true);
-  const existing = mapLoadState.get(id);
-  if (existing) return existing.promise;
-  const urls = mapAssetUrls(id);
-  const state = { status: 'loading', progress: 0, promise: null };
-  // Four artefacts in parallel. Images must actually decode; the collision
-  // map must be a 200 with a body. Any failure marks the card for retry and
-  // never affects the other maps.
-  const steps = [
-    () => loadImage(urls.thumb),
-    () => loadImage(urls.fore),
-    () => loadImage(urls.back),
-    () => fetch(`${urls.collision}?v=53`).then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.arrayBuffer();
-    }),
-  ];
-  state.promise = (async () => {
-    let done = 0;
-    try {
-      await Promise.all(steps.map((step) => step().then(() => {
-        done += 1;
-        state.progress = Math.round((done / steps.length) * 100);
-        paintMapPicker();
-      })));
-      loadedMaps.add(id);
-      try { localStorage.setItem(LOADED_KEY_PREFIX + id, '1'); } catch { /* storage disabled */ }
-      state.status = 'ready';
-      paintMapPicker();
-      showToast(`${getMap(id)?.name || id} 已就绪 · 可以进入战场`, { duration: 1800 });
-      return true;
-    } catch (error) {
-      state.status = 'error';
-      console.warn(`地图 ${id} 加载失败`, error);
-      paintMapPicker();
-      return false;
-    }
-  })();
-  mapLoadState.set(id, state);
-  paintMapPicker();
-  return state.promise;
-}
-
-let mapPickerBuilt = false;
-
-function buildMapPicker() {
-  // SOURCE: ChallengeChooseMapView 在 init() 里一次性把全部地图塞进
-  // SimpleTileList，BaseMapItem 用 samll_map_s.jpg 当卡片封面。这里每张卡片
-  // 直接指向同一张轻量 thumb，不再有 '?' / '点击加载' / 懒加载占位。
-  // preloadMapThumbs() 保证屏幕外的卡片也同时进入请求队列。
-  preloadMapThumbs();
-  // 复用同一批 DOM / <img>：重开面板不再重建节点，封面只请求一次。
-  if (mapPickerBuilt) return;
-  els.mapGrid.innerHTML = MAPS.map((map) => `
-    <button class="map-option" type="button" role="radio" data-map="${map.id}" aria-checked="false">
-      <span class="map-id">${map.id}</span>
-      <img src="assets/map-${map.id}-thumb.jpg" alt="${map.name}">
-      <span class="map-name">${map.name}</span>
-      <span class="map-trait">${map.trait}</span>
-    </button>
-  `).join('');
-  mapPickerBuilt = true;
-}
-
-function paintMapPicker() {
-  // 点卡片只更新选中边框 + 文案，预览直接复用已缓存的封面（不额外请求）。
-  for (const option of els.mapGrid.querySelectorAll('.map-option')) {
-    const active = option.dataset.map === String(selectedMapId);
-    option.classList.toggle('is-selected', active);
-    option.setAttribute('aria-checked', String(active));
-  }
-  const chosen = getMap(selectedMapId);
-  els.mapSource.textContent = `已选 ${chosen.name}（${chosen.id}）· ${chosen.trait}`;
-  els.mapConfirm.textContent = '进入战场';
-}
-
-function openMapPicker() {
-  selectedMapId = currentMapId;
-  buildMapPicker();
-  paintMapPicker();
-  els.mapPicker.hidden = false;
-  paused = true;
-  input?.cancelAll('map-picker');
-}
-
-function closeMapPicker() {
-  els.mapPicker.hidden = true;
-  paused = scenePaused();
-  lastFrame = performance.now();
 }
 
 /** 是否正在进入战斗（防止「进入战场」/「开始战斗」连点重复加载）。 */
@@ -3435,21 +3232,23 @@ let battleRetry = null;
  * 碰撞 map.gz（本地引擎）、以及战斗所需地图配置。资源全部就绪、game.ready() 后
  * 才启动帧循环与开局计时。失败保留重试入口，不静默吞错。
  *
- * 房间的「开始战斗」与离线的「进入战场」都走这里；不再用 ?map= 整页重载，
+ * 两种模式的房间都从这里开战。同步 URL，
  * 避免重载时提前拉取默认地图或上一次选中的地图。URL 的 ?map= 仍同步到选中
  * 地图（replaceState，不重载），让 standalone-api 的碰撞加载读到正确 id。
  */
 async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } = {}) {
-  if (battleActive || battleEntering) return true;
+  if (battleEntering) return false;
+  if (battleActive) return true;
   battleEntering = true;
   battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId });
   const id = String(mapId);
   battleMapId = id;
   const t0 = performance.now();
   try {
+    window.__GUNNY_BATTLE_ERROR__ = '';
     prepareLoadingScreen();
     setLoadProgress(6);
-    closeMapPicker();
+    matchId = newMatchId();
     // 同步 URL 但不重载：standalone-api 的 boot() 会从 ?map= 读碰撞数据文件。
     const url = new URL(location.href);
     url.searchParams.set('map', id);
@@ -3484,10 +3283,11 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     setLoadProgress(96);
 
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
+    const currentGame = game;
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
       void import('./recommendation-client.js?v=55')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
-          mapId: id,
+          mapId: id, isCurrent: () => game === currentGame,
           getCraters: () => terrain?.craters || [],
         }))
         .catch((error) => console.warn('recommendation worker unavailable, keeping in-thread search', error));
@@ -3504,9 +3304,9 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     syncPauseButton();
     setLoadProgress(100);
     sound.exitBattleLoading();
-    window.setTimeout(hideLoadingScreen, 220);
+    hideLoadingScreen();
     lastFrame = performance.now();
-    requestAnimationFrame(frame);
+    battleFrame = requestAnimationFrame(frame);
     if (wantWeaponPicker) openWeaponPicker({ force: true });
     if (window.__GUNNY_BATTLE_LOAD_MS__) window.__GUNNY_BATTLE_LOAD_MS__(Math.round(performance.now() - t0));
     return true;
@@ -3515,39 +3315,11 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     console.error('进入战斗失败', error);
     hideLoadingScreen();
     showToast(`地图 ${getMap(id)?.name || id} 加载失败，请重试`, { alert: true, duration: 5000 });
-    // 失败后 game 可能处于半初始化状态，清掉以便重试时干净重建。
-    game = null;
-    terrain = null;
-    renderer = null;
-    camera = null;
-    minimapBase = null;
-    battleActive = false;
-    booted = false;
+    releaseBattle('load-error');
     return false;
   } finally {
     battleEntering = false;
   }
-}
-
-function setupMapPicker() {
-  if (mapPickerBound) return;
-  mapPickerBound = true;
-  els.mapGrid.addEventListener('click', (event) => {
-    const option = event.target.closest('.map-option');
-    if (!option) return;
-    // 点卡片只切选中边框与预览，不触碰任何完整地图资源（第二项才加载）。
-    selectedMapId = option.dataset.map;
-    paintMapPicker();
-  });
-  els.mapConfirm.addEventListener('click', () => {
-    // 「进入战场」= 明确的战斗意图，此时才加载选中地图的完整资源。
-    void enterBattle(selectedMapId);
-  });
-  els.mapButton?.addEventListener('click', (event) => {
-    if (event.detail === 0) return;
-    openMapPicker();
-    els.mapButton.blur();
-  });
 }
 
 /* ---------- 横屏加载过场 ----------
@@ -3570,7 +3342,7 @@ function hideLoadingScreen() {
   const finish = () => {
     if (el.classList.contains('is-leaving')) return;
     el.classList.add('is-leaving');
-    window.setTimeout(() => el.classList.add('is-hidden'), 420);
+    window.setTimeout(() => { if (el.classList.contains('is-leaving')) el.classList.add('is-hidden'); }, 420);
   };
   // 真实资源还没解码完就先别淡出，否则用户只会看到一张空白加载页。
   // 这里只等图片本身，不设任何人为最短展示时长。
@@ -3596,22 +3368,7 @@ function prepareLoadingScreen() {
   return true;
 }
 
-/**
- * 静态站的房间层由 index.html 在 main.js 之后 import；boot 是异步的，
- * 等一小会儿让房间钩子挂载，避免先闪一下选图面板再切房间。
- * SOURCE: 原版 DDT.lunch() → StartupResourceLoader CORE_SETUP_COMPLETE
- * → StateManager.setState(MAIN/ROOM)，房间是首屏之后的第一个可交互状态。
- */
-async function waitForPersonalRoom(timeoutMs = 2500) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (window.__GUNNY_ROOM_UI__?.isLocalRoom?.()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  }
-  return !!window.__GUNNY_ROOM_UI__?.isLocalRoom?.();
-}
-
-async function boot() {
+export async function boot() {
   try {
     setViewportVariables();
     // 不再按 isServer() 分流：无论连不连房间服务，都显示同一张加载页，
@@ -3748,39 +3505,17 @@ async function boot() {
     setupInput();
     setupEvents();
     setupMinimap();
-    setupMapPicker();
     exposeTestApi();
     if (isCheat) setupCheatPanel();
     syncOrientationNotice();
     setLoadProgress(100);
     paintWallet();
     sound.exitBattleLoading();
-    window.setTimeout(hideLoadingScreen, 220);
     sound.preload();
-    // 阶段1只决定「入口UI」，不启动战斗、不启动 frame：
-    //  - 服务端版 / 静态站普通入口：房间层由 initServerMode 显示，
-    //    房内选图选武器，等「开始战斗」才 enterBattle；
-    //  - ?map= / test / cheat：保持原直达战斗或选图面板，供既有测试使用。
-    const serverMode = dataApi.isServer();
-    const personalRoom = !serverMode && !hasExplicitMap && !isCheat
-      && params.get('test') !== '1' && await waitForPersonalRoom();
-    const showMapPicker = !hasExplicitMap && !isCheat && !serverMode && !personalRoom;
-    if (serverMode) {
-      els.weaponPicker.hidden = true;
-      showToast('房间已就绪 · 选择地图与武器后开始战斗', { duration: 5200 });
-    } else if (personalRoom) {
-      // 房间层已经 showLayer()，这里不要再弹选图/武器面板。
-      els.weaponPicker.hidden = true;
-      closeMapPicker();
-      showToast('房间已就绪 · 选好地图和武器后点开始', { duration: 5200 });
-    } else if (showMapPicker) {
-      openMapPicker();
-      showToast('开局先选地图 · 封面已全部就绪', { duration: 4200 });
-    } else {
-      // 有明确 ?map= 或作弊模式直达战斗；武器选择器在资源就绪后弹出。
-      const wantWeaponPicker = hasExplicitMap && !isCheat;
-      void enterBattle(currentMapId, { wantWeaponPicker });
-    }
+    els.weaponPicker.hidden = true;
+    const { initServerMode } = await import('./server-mode.js?v=56');
+    await initServerMode();
+    hideLoadingScreen();
   } catch (error) {
     window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);
     console.error(error);
@@ -3792,12 +3527,12 @@ async function boot() {
   }
 }
 
-boot();
 
 // 服务端版 UI 层通过钩子复用现有结算界面、钱包绘制与音效实现，
 // 不复制第二套前端；站点版（offline）不会加载 UI 层，行为完全不变。
 window.__GUNNY_HOOKS__ = {
   showResult,
+  releaseBattle,
   paintWallet,
   restartMatch,
   showToast,

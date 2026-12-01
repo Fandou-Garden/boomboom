@@ -38,7 +38,7 @@ export function fireLocked(m, index, angle, force) {
   let offsets = [0];
   let scales = [1];
   let firedSkill = '';
-  let sequential = false;
+  let waves = 1;
   const carry = index === 0 && m.carryArmed && m.canCarry;
   const pow = index === 0 && !carry && m.powSelected && m.energy >= ENERGY_MAX;
   // SOURCE: bombconfig.xml Common/Special -> BallList.xml. A normal shot uses
@@ -54,26 +54,16 @@ export function fireLocked(m, index, angle, force) {
     // SOURCE: BallList Amount=3 POW balls fire the same vector sequentially;
     // every scale must be 1 (a zero-filled slice would clamp the force to 1
     // and drop the shells straight down).
-    offsets = new Array(ball.amount).fill(0);
-    scales = new Array(ball.amount).fill(1);
-    sequential = true;
-  } else if (index === 0 && m.selectedSkill !== '') {
-    const def = SKILL_DEFS[m.selectedSkill];
-    if (def && def.kind === 'attack') {
-      // Cards already spent at selection time, so no uses check here: the last
-      // card must still fire after its use counter reaches zero. Two attack
-      // cards stack, so the volley is repeated once per card played.
-      // 攻击牌只影响弹数与弹道，不再带任何伤害倍率。
-      const stacks = Math.max(1, m.attackStacks || 1);
-      offsets = [];
-      scales = [];
-      for (let s = 0; s < stacks; s += 1) {
-        offsets.push(...def.offsets);
-        scales.push(...def.forceScales);
-      }
-      sequential = !!def.sequential;
-      firedSkill = def.id;
+    waves = ball.amount;
+  } else if (index === 0 && m.selectedSkill) {
+    // Gunny AddAttackSpell changes ShootCount; AddBallSpell changes BallCount.
+    const { extra1 = 0, extra2 = 0, scatter = 0 } = m.skillPlayed;
+    waves += extra1 + 2 * extra2;
+    if (scatter) {
+      offsets = SKILL_DEFS.scatter.offsets;
+      scales = SKILL_DEFS.scatter.forceScales;
     }
+    firedSkill = scatter ? 'scatter' : m.selectedSkill;
   }
   // 增伤技能：同一回合多个增伤按百分比相加（不叠乘）。大招的 +50% 在
   // 命中结算时与这里的百分比同池相加。
@@ -83,17 +73,18 @@ export function fireLocked(m, index, angle, force) {
   const baseAngle = clamp(angle, weapon.angleMin, weapon.angleMax);
   const volleyId = `${m.round}-${m.turn}-${Math.trunc(m.time * 1000)}`;
   const shots = [];
-  for (let i = 0; i < offsets.length; i += 1) {
-    const elevation = baseAngle + offsets[i];
-    let scale = 1.0;
-    if (i < scales.length) scale = scales[i];
+  const shells = waves * offsets.length;
+  for (let i = 0; i < shells; i += 1) {
+    const lane = i % offsets.length;
+    const elevation = baseAngle + offsets[lane];
+    const scale = scales[lane];
     const f = clamp(safeForce * scale, 1, FORCE_MAX);
     const { x: mx, y: my } = muzzlePoint(a, elevation, direction);
     const { vx, vy } = launch(f, elevation, direction);
     const p = {
       owner: index, x: mx, y: my, prevX: mx, prevY: my, vx, vy, ax: 0, ay: 0,
       age: 0, alive: true, impact: '', direction, elevation, force: f,
-      trail: [{ x: mx, y: my }], volleyId, slot: i, shells: offsets.length,
+      trail: [{ x: mx, y: my }], volleyId, slot: i, shells,
       skill: firedSkill, weapon: weapon.id, craterArt: ball.crater,
       blastRadius: ball.radii, boostPercent,
       pow, carry: false, resolved: false,
@@ -107,13 +98,10 @@ export function fireLocked(m, index, angle, force) {
     shots.push(p);
   }
 
-  let activeShots = shots;
-  m.queuedShots = [];
+  m.volleyWidth = offsets.length;
+  const activeShots = shots.slice(0, m.volleyWidth);
+  m.queuedShots = shots.slice(m.volleyWidth);
   m.volleyTotal = shots.length;
-  if (sequential && shots.length > 1) {
-    activeShots = [shots[0]];
-    m.queuedShots = shots.slice(1);
-  }
   m.shots = activeShots;
   m.shot = activeShots[0];
   m.phase = 'flight';
@@ -320,14 +308,15 @@ export function resolveImpactLocked(m, p) {
 
 export function launchQueuedShotLocked(m) {
   if (!m.queuedShots.length) return false;
-  const p = m.queuedShots.shift();
-  m.shots = [p];
+  m.shots = m.queuedShots.splice(0, m.volleyWidth);
+  const p = m.shots[0];
+  m.actors[p.owner].fireTimer = 0.28;
   m.shot = p;
   m.phase = 'flight';
   m.timer = 0;
   m.flightAccumulator = 0;
-  if (p.owner === 0) m.stats.playerShots += 1;
-  else m.stats.enemyShots += 1;
+  if (p.owner === 0) m.stats.playerShots += m.shots.length;
+  else m.stats.enemyShots += m.shots.length;
   m.emit('sound', { name: 'fire', weapon: p.weapon });
   const fireEvent = {
     actor: p.owner, x: p.x, y: p.y, angle: p.elevation, force: p.force,
@@ -341,7 +330,8 @@ export function launchQueuedShotLocked(m) {
 
 export function finishFlightLocked(m) {
   if (m.phase !== 'flight') return;
-  if (m.pendingWinner === null && launchQueuedShotLocked(m)) return;
+  const next = m.queuedShots[0];
+  if (next && m.actors[next.owner].alive && launchQueuedShotLocked(m)) return;
   let shotCount = m.volleyTotal;
   if (shotCount === 0) shotCount = m.shots.length;
   m.shot = null;
@@ -396,6 +386,7 @@ export function beginTurnLocked(m, index, rollWind) {
   }
   // 换回合时立刻按双方当前位置重算朝向，与 Match.syncFacingLocked() 同源。
   m.syncFacingLocked?.();
+  m.previousWind = m.wind;
   if (rollWind && !m.fixedWind) {
     const next = m.nextWind();
     m.wind = next.wind;

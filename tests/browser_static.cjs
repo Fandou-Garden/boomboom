@@ -82,6 +82,9 @@ function serve() {
       timeout: 60000,
     });
     await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
+    await page.waitForSelector('[data-action="start-battle"]', { visible: true });
+    await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
+    await page.waitForFunction(() => window.__GUNNY_HOOKS__?.battleState().active);
     const backend = await page.evaluate(() => window.__GUNNY_BACKEND__);
     assert.equal(backend, 'js', 'static host must use the pure-JS backend');
 

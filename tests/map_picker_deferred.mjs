@@ -167,7 +167,8 @@ try {
     const reqs = []; page.on('request', (r) => reqs.push(new URL(r.url()).pathname));
     await page.goto(`${base}/?test=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => !!window.__GUNNY_TEST__?.battleState, { timeout: 30000 });
-    await page.waitForFunction(() => window.__GUNNY_TEST__.mapState().pickerOpen, { timeout: 5000 });
+    await page.waitForSelector('.room-map-select', { visible: true });
+    await page.click('.room-map-select');
     await sleep(400);
 
     const bs0 = await page.evaluate(() => window.__GUNNY_TEST__.battleState());
@@ -177,16 +178,17 @@ try {
     reqs.length = 0;
     const urlBefore = page.url();
     for (const [id, name] of [[A, 'A'], [B, 'B'], [C, 'C']]) {
-      await page.evaluate((mid) => document.querySelector(`.map-option[data-map="${mid}"]`).click(), id);
+      await page.evaluate((mid) => document.querySelector(`.ddt-map[data-map="${mid}"]`).click(), id);
       await sleep(150);
-      const sel = await page.evaluate(() => [...document.querySelectorAll('.map-option.is-selected')].map((e) => e.dataset.map));
+      const sel = await page.evaluate(() => [...document.querySelectorAll('.ddt-map.is-active')].map((e) => e.dataset.map));
       check(`离线：点 ${name}(${id}) 只高亮一张`, sel.length === 1 && sel[0] === id, JSON.stringify(sel));
     }
     check('离线：点 A/B/C 全程无完整地图资源请求', heavyOf(reqs).length === 0, heavyOf(reqs).join(',') || 'none');
 
     // 进入战场：只加载 C 的完整资源，并在当前页面开战（不重载 URL）。
     reqs.length = 0;
-    await page.evaluate(() => document.getElementById('mapConfirm').click());
+    await page.click('#roomMapPicker .cmp-ok');
+    await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
     await waitPhase(page);
     await sleep(1200);
     const bsC = await page.evaluate(() => window.__GUNNY_TEST__.battleState());

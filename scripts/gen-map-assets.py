@@ -6,6 +6,7 @@ Given <id> in Gunny/Tank.Flash/resource/v1.1/image/map/<id>/, produce:
   dist/assets/map-<id>-fore.webp  lossless WebP of the exact same pixels
   dist/assets/map-<id>-back.jpg   resampled 1843x1020 background
   dist/assets/map-<id>-thumb.jpg  240x133 picker thumbnail
+  dist/assets/map-<id>-preview.webp  720x398 selected room map
   dist/data/<id>.fore.map         [int32 w][int32 h][MSB-first rows], alpha>100 solid
   dist/data/<id>.fore.map.gz      pre-gzip for static hosting (DecompressionStream)
 
@@ -28,6 +29,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = Path("/Users/123jiaru/Desktop/project/game/Gunny/Tank.Flash/resource/v1.1/image/map")
 W, H = 1843, 1020
 THUMB = (240, 133)
+
+
+def save_room_preview(assets: Path, map_id: str) -> None:
+    """Use the shipped battle layers so the room shows the playable map."""
+    with Image.open(assets / f"map-{map_id}-back.jpg") as back, Image.open(assets / f"map-{map_id}-fore.png") as fore:
+        overview = back.convert("RGBA")
+        overview.alpha_composite(fore.convert("RGBA"))
+        overview.convert("RGB").resize((720, 398), Image.Resampling.LANCZOS).save(
+            assets / f"map-{map_id}-preview.webp", quality=80, method=6
+        )
 
 
 def gen(map_id: str) -> None:
@@ -56,6 +67,8 @@ def gen(map_id: str) -> None:
         assets / f"map-{map_id}-thumb.jpg", quality=82, optimize=True
     )
 
+    save_room_preview(assets, map_id)
+
     # Collision bitmask: alpha > 100 is solid (Tile.cs rule), MSB first,
     # row_bytes = w//8 + 1 (the +1 matches the original fore.map layout).
     alpha = rgba.getchannel("A")
@@ -78,6 +91,11 @@ def gen(map_id: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
-        sys.exit("usage: gen-map-assets.py <map-id>")
-    gen(sys.argv[1])
+    if sys.argv[1:] == ["--room-previews"]:
+        assets = ROOT / "dist" / "assets"
+        for thumb in sorted(assets.glob("map-*-thumb.jpg")):
+            save_room_preview(assets, thumb.name.split("-")[1])
+    elif len(sys.argv) == 2 and sys.argv[1].isdigit():
+        gen(sys.argv[1])
+    else:
+        sys.exit("usage: gen-map-assets.py <map-id> | --room-previews")

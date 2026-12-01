@@ -12,7 +12,7 @@ export const ACTOR_FRAMES = {
   // 该图集 3 行 x 11 帧（第 11/12 列空），帧序为：
   //   row0 (0..10)   蹲伏低姿态（训练场俯身，战斗不用）
   //   row1 col0..2 (13..15) 低伏持枪  col3..5 (16..18) 倒地受击  col6..10 (19..23) 站立序列
-  //   row2 col0..9 (26..35) 站立序列：待机/行走/举臂投掷   col10 (36) 死亡灵魂（战斗由 Canvas 单独画灵魂，不用）
+  //   row2 col0..9 (26..35) 站立序列：待机/行走/举臂投掷   col10 (36) 死亡灵魂
   // 平铺索引 = row*13 + col。
   // 待机 = row0 的趴伏帧。不做任何动作时人物必须整个人压在坑里、抱枪贴地
   // 往前看（原版 STAND 就是这一组），前几版误用 row2 的 26（半起身、上身
@@ -62,21 +62,10 @@ const HURT_ANIM_SECONDS = 0.5;
  */
 const ACTOR_VISUAL_FLIP = -1;
 
-// One shared timeline for the whole death presentation. 倒地 -> 墓碑落下成形 ->
-// 灵魂升起 -> 停留一拍 -> 结算。main.js advances each actor's `tombAge` and only
-// opens the result screen once every dead actor has passed `total`, so
-// simultaneous deaths wait for both tombstones and settlement can never cover
-// a half-built grave. Keep every phase length here — nowhere else.
-const DEATH_STONE_SECONDS = 0.45 + 0.38 + 0.47;
-export const DEATH_SEQUENCE = Object.freeze({
-  collapse: 0.45,
-  drop: 0.38,
-  form: 0.47,
-  soulDelay: DEATH_STONE_SECONDS,
-  soulRise: 1.05,
-  hold: 0.55,
-  total: DEATH_STONE_SECONDS + 1.05 + 0.55,
-});
+// GameCharacter.drawSoul uses frame 36. Both shipped actor sheets already contain
+// the complete grayscale soul in that cell. The short rise is local presentation.
+const SOUL_FRAME = 36;
+const SOUL_RISE_SECONDS = 0.4;
 
 function roundedRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
@@ -120,8 +109,6 @@ export class Renderer {
     this.dpr = 1;
     this.lastView = null;
     this.hintBoxes = [];
-    this._skyGradient = null;
-    this._skyGradientHeight = 0;
     this._overlayCanvas = null;
     this._glowSprite = null;
   }
@@ -133,9 +120,6 @@ export class Renderer {
     if (this.width === width && this.height === height && this.dpr === dpr && this._overlayCanvas) return;
     this.width = width;
     this.height = height;
-    // Sky gradient only depends on height; cache it instead of allocating a
-    // fresh CanvasGradient every frame (that churn shows up on mobile GPUs).
-    this._skyGradient = null;
     // Limit DPR on phones/tablets: a 4000 px world with chunk canvases does
     // not need 3× backing-store pixels.
     this.dpr = dpr;
@@ -191,16 +175,7 @@ export class Renderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
 
-    if (!this._skyGradient || this._skyGradientHeight !== height) {
-      const sky = ctx.createLinearGradient(0, 0, 0, height);
-      sky.addColorStop(0, '#8fd7ef');
-      sky.addColorStop(0.52, '#b7dfe1');
-      sky.addColorStop(1, '#edcda9');
-      this._skyGradient = sky;
-      this._skyGradientHeight = height;
-    }
-    ctx.fillStyle = this._skyGradient;
-    ctx.fillRect(0, 0, width, height);
+    this._drawBackground(ctx, view);
 
     const shake = game.effects.shake || 0;
     const t = game.visualTime ?? game.time;
@@ -211,7 +186,6 @@ export class Renderer {
     ctx.translate(view.left + sx, view.top + sy);
     ctx.scale(view.zoom, view.zoom);
 
-    this._drawBackground(ctx, view);
     this._drawWind(ctx, game, view);
     this.terrain.draw(ctx, view);
     this.terrain.drawDead(ctx, view);
@@ -236,61 +210,16 @@ export class Renderer {
 
   _drawBackground(ctx, view) {
     const back = this.images.back;
-    const tileW = back.naturalWidth || back.width;
-    const tileH = back.naturalHeight || back.height;
-    // Lower turn zoom can put the map edge on screen. Stretching the outermost
-    // source column outward keeps the water/sky tone continuous instead of
-    // exposing the flat sky gradient, which read as "unfinished" next to the
-    // Atlantis artwork. A soft darkening veil hides the 1 px streak.
-    const edgeH = Math.min(tileH, WORLD.height);
-    const leftGap = Math.max(0, -view.worldLeft);
-    if (leftGap > 0) {
-      // Blur the stretched column so the artwork's horizontal bands do not
-      // read as stripes on the exposed margin.
-      ctx.save();
-      ctx.filter = 'blur(14px)';
-      ctx.drawImage(back, 0, 0, Math.max(2, Math.round(tileW * 0.02)), edgeH, view.worldLeft - 8, 0, leftGap + 16, edgeH);
-      ctx.restore();
-      const fade = ctx.createLinearGradient(view.worldLeft, 0, view.worldLeft + leftGap, 0);
-      fade.addColorStop(0, 'rgba(2,18,28,0.04)');
-      fade.addColorStop(1, 'rgba(2,18,28,0.62)');
-      ctx.fillStyle = fade;
-      ctx.fillRect(view.worldLeft, 0, leftGap, edgeH);
-    }
-    const worldRight = Math.min(WORLD.width, view.worldLeft + view.viewW + 2);
-    const startIndex = Math.max(0, Math.floor(view.worldLeft / tileW));
-    const endIndex = Math.min(Math.ceil(WORLD.width / tileW), Math.ceil(worldRight / tileW) + 1);
-    for (let i = startIndex; i < endIndex; i += 1) {
-      const x = i * tileW;
-      if (x > worldRight || x + tileW < view.worldLeft - 2) continue;
-      ctx.save();
-      if (i % 2 === 1) {
-        ctx.translate(x + tileW, 0);
-        ctx.scale(-1, 1);
-      } else {
-        ctx.translate(x, 0);
-      }
-      ctx.drawImage(back, 0, 0, tileW, edgeH);
-      ctx.restore();
-    }
-    const rightGap = Math.max(0, view.worldLeft + view.viewW - WORLD.width);
-    if (rightGap > 0) {
-      ctx.save();
-      ctx.filter = 'blur(14px)';
-      ctx.drawImage(back, tileW - Math.max(2, Math.round(tileW * 0.02)), 0, Math.max(2, Math.round(tileW * 0.02)), edgeH, WORLD.width - 8, 0, rightGap + 16, edgeH);
-      ctx.restore();
-      const fade = ctx.createLinearGradient(WORLD.width, 0, WORLD.width + rightGap, 0);
-      fade.addColorStop(0, 'rgba(2,18,28,0.04)');
-      fade.addColorStop(1, 'rgba(2,18,28,0.62)');
-      ctx.fillStyle = fade;
-      ctx.fillRect(WORLD.width, 0, rightGap, edgeH);
-    }
-    // A little deep-water/ground tone below the original image if a device
-    // ever exposes the last few pixels at the bottom.
-    if (tileH < WORLD.height) {
-      ctx.fillStyle = '#7a5a3d';
-      ctx.fillRect(view.worldLeft, tileH, Math.min(view.viewW, WORLD.width - view.worldLeft), WORLD.height - tileH);
-    }
+    // The backdrop has no collision geometry. Cover the screen even when the
+    // camera pans into the sky or past the sides; only the foreground uses world bounds.
+    const w = back.naturalWidth || back.width;
+    const h = back.naturalHeight || back.height;
+    const scale = Math.max(this.width / w, this.height / h, view.zoom * 0.8);
+    const drawW = w * scale;
+    const drawH = h * scale;
+    const focusX = clamp((view.worldLeft + view.viewW / 2) / WORLD.width, 0, 1);
+    const focusY = clamp((view.worldTop + view.viewH / 2) / WORLD.height, 0, 1);
+    ctx.drawImage(back, (this.width - drawW) * focusX, (this.height - drawH) * focusY, drawW, drawH);
   }
 
   _drawWind(ctx, game, view) {
@@ -481,6 +410,7 @@ export class Renderer {
   }
 
   _frameForActor(game, actor) {
+    if (!actor.alive) return SOUL_FRAME;
     if ((actor.hurtTimer || 0) > 0) {
       const progress = clamp(1 - actor.hurtTimer / HURT_ANIM_SECONDS, 0, 0.999);
       return ACTOR_FRAMES.hit[Math.floor(progress * ACTOR_FRAMES.hit.length)];
@@ -516,186 +446,29 @@ export class Renderer {
     // 武器由 _drawThrownWeapon 单独叠加在后肩，人物无需做投掷挥臂动作。
     // 原版 AI 的 SHOWTHROWS 是「举臂准备」的静止姿态，而非循环挥臂，
     // 因此这里直接落到下方待机分支，避免持续播放 show/showthrows 挥出帧。
-    // SOURCE: GameCharacter.as STAND includes 0,6,7,8,9,10, but frames 6/7
-    // throw the head back and read as a reaction, not idle. Loop the calm
-    // forward-facing frames instead; frame 0 has the weapon stowed on the back.
-    const t = game.visualTime ?? game.time ?? 0;
-    const index = Math.floor(t * 5 + actor.index * 2) % ACTOR_FRAMES.stand.length;
-    return ACTOR_FRAMES.stand[index];
+    return ACTOR_FRAMES.stand[0];
   }
 
-  // SOURCE: GamePlayer death handler creates a TombView at the death spot and
-  // lifts the player to y-70 in the SOUL/SOUL_MOVE state; GhostMoveAction then
-  // drifts the soul upward. Here the whole presentation is a single timeline
-  // driven by `actor.tombAge` (stamped by main.js from DEATH_SEQUENCE):
-  //   倒地 -> 墓碑落下并刻好 -> 灵魂升起 -> 停留一拍.
-  // Nothing loops and nothing depends on wall-clock time, so the animation is
-  // deterministic and the settlement gate can measure exactly when it ends.
-  _drawTombAndSoul(ctx, game, actor, x, y) {
-    const D = DEATH_SEQUENCE;
-    const age = Math.max(0, Number.isFinite(actor.tombAge) ? actor.tombAge : 0);
-    const stoneStart = D.collapse;
-    const landed = stoneStart + D.drop;
-    const direction = Math.sign(actor.facing) || 1;
-
-    // 1) 倒地: the body topples around its feet and settles before the stone.
-    if (age < stoneStart) {
-      const p = clamp(age / D.collapse, 0, 1);
-      const ease = p * p * (3 - 2 * p);
-      const scale = COMBAT.characterScale;
-      const frame = ACTOR_FRAMES.hit[ACTOR_FRAMES.hit.length - 1];
-      const sheet = actor.index === 0 ? this.images.playerSheet : this.images.enemySheet;
-      ellipseShadow(ctx, x, y, 82, 0.24 - ease * 0.07);
-      ctx.save();
-      ctx.globalAlpha = 1 - ease * 0.4;
-      ctx.translate(x + direction * ease * 12, y - ease * 5);
-      ctx.rotate(direction * ease * 1.3);
-      // 死亡倒地也必须用同一个视觉翻转，否则阵亡瞬间人物会突然镜像回来。
-      ctx.scale(ACTOR_VISUAL_FLIP * direction * scale, scale);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(
-        sheet,
-        (frame % 13) * COMBAT.characterFrameWidth,
-        Math.floor(frame / 13) * COMBAT.characterFrameHeight,
-        COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
-        -COMBAT.characterFrameWidth / 2, -COMBAT.characterAnchorY,
-        COMBAT.characterFrameWidth, COMBAT.characterFrameHeight,
-      );
-      ctx.restore();
-      return;
-    }
-
-    const dropP = clamp((age - stoneStart) / D.drop, 0, 1);
-    const dropEase = 1 - Math.pow(1 - dropP, 3);
-    const sinceLand = age - landed;
-    // A single damped hop when the stone hits the ground; purely decorative.
-    const bounce = sinceLand > 0 && sinceLand < 0.24
-      ? Math.sin((sinceLand / 0.24) * Math.PI) * 9 * (1 - sinceLand / 0.24)
-      : 0;
-    const formP = clamp(sinceLand / D.form, 0, 1);
-    const moundP = clamp(age / landed, 0, 1);
-
+  _drawSoul(ctx, actor, x, y) {
+    const age = actor.tombAge || 0;
+    const progress = clamp(age / SOUL_RISE_SECONDS, 0, 1);
+    // GamePlayer.die places the soul 70 world pixels above the death position.
+    const rise = 70 * (1 - (1 - progress) ** 2);
+    const scale = COMBAT.characterScale;
+    const w = COMBAT.characterFrameWidth;
+    const h = COMBAT.characterFrameHeight;
+    if (y <= WORLD.height) ellipseShadow(ctx, x, y, 50, 0.2);
     ctx.save();
-    ctx.translate(x, y);
-
-    // 2) 墓碑: soil mound rises while the stone falls from above.
-    ctx.fillStyle = 'rgba(6,20,28,0.32)';
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 32 + 4 * moundP, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#5b4632';
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 26 + 6 * moundP, 6 + 4 * moundP, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Dust ring kicked up by the landing.
-    if (sinceLand >= 0 && sinceLand < 0.5) {
-      const dp = sinceLand / 0.5;
-      ctx.save();
-      ctx.globalAlpha = (1 - dp) * 0.5;
-      ctx.strokeStyle = 'rgba(214,232,214,0.9)';
-      ctx.lineWidth = 1 + 3 * (1 - dp);
-      ctx.beginPath();
-      ctx.ellipse(0, 1, 22 + dp * 48, 6 + dp * 12, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.save();
-    ctx.translate(0, -(1 - dropEase) * 84 + bounce);
-    ctx.globalAlpha = clamp(dropP * 4, 0, 1);
-    // stone slab
-    ctx.fillStyle = '#7d8a8f';
-    ctx.strokeStyle = '#3c4a50';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-18, 0);
-    ctx.lineTo(-18, -30);
-    ctx.arc(0, -30, 18, Math.PI, 0);
-    ctx.lineTo(18, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // bevel highlight reveals as the stone settles
-    if (formP > 0) {
-      ctx.save();
-      ctx.globalAlpha *= formP;
-      ctx.fillStyle = 'rgba(255,255,255,0.16)';
-      ctx.beginPath();
-      ctx.moveTo(-14, -2);
-      ctx.lineTo(-14, -30);
-      ctx.arc(-2, -30, 12, Math.PI, 0);
-      ctx.lineTo(10, -6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      // carved cross, engraved from the centre outwards
-      const cross = 0.25 + formP * 0.75;
-      ctx.strokeStyle = '#e9f2f4';
-      ctx.lineWidth = 3.4;
-      ctx.beginPath();
-      ctx.moveTo(0, -39); ctx.lineTo(0, -39 + 21 * cross);
-      ctx.moveTo(-8 * cross, -32); ctx.lineTo(8 * cross, -32);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Engraving glint right before the soul leaves the body.
-    if (age >= D.soulDelay - 0.3 && age < D.soulDelay + 0.15) {
-      const gp = clamp((age - (D.soulDelay - 0.3)) / 0.45, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = Math.sin(gp * Math.PI) * 0.8;
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = 'rgba(220,250,255,0.95)';
-      ctx.lineWidth = 1.6;
-      const s = 3 + gp * 7;
-      ctx.beginPath();
-      ctx.moveTo(-s, -32); ctx.lineTo(s, -32);
-      ctx.moveTo(0, -32 - s); ctx.lineTo(0, -32 + s);
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.restore();
-
-    // 3) 灵魂: rises once after the stone is complete, then fades. The hold
-    // phase (last `hold` seconds) is the quiet beat before settlement.
-    if (age < D.soulDelay) return;
-    const pS = clamp((age - D.soulDelay) / D.soulRise, 0, 1);
-    const riseEase = 1 - Math.pow(1 - pS, 2);
-    const rise = 26 + riseEase * 108;
-    const sway = Math.sin(pS * Math.PI * 2 + actor.index) * 5;
-    const fadeOut = clamp((pS - 0.7) / 0.3, 0, 1);
-    const alpha = Math.min(1, pS / 0.15) * (1 - fadeOut);
-    if (alpha <= 0.002) return;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, alpha) * 0.55;
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(x + sway, y - rise);
-    // halo
-    const halo = ctx.createRadialGradient(0, -18, 4, 0, -18, 40);
-    halo.addColorStop(0, 'rgba(180,240,255,0.55)');
-    halo.addColorStop(1, 'rgba(180,240,255,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(0, -18, 40, 0, Math.PI * 2);
-    ctx.fill();
-    // ghost body (rounded head + tapered tail)
-    ctx.fillStyle = 'rgba(198,244,255,0.85)';
-    ctx.beginPath();
-    ctx.arc(0, -30, 12, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-12, -26);
-    ctx.quadraticCurveTo(-16, 4, -6, 12);
-    ctx.quadraticCurveTo(0, 4, 4, 12);
-    ctx.quadraticCurveTo(12, 6, 12, -26);
-    ctx.closePath();
-    ctx.fill();
-    // eyes
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = 'rgba(30,80,110,0.85)';
-    ctx.beginPath(); ctx.arc(-4.5, -31, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(4.5, -31, 2, 0, Math.PI * 2); ctx.fill();
+    // A fall through the map finishes below its bottom. Keep the soul at the lip
+    // of the viewport without changing the actor's authoritative coordinates.
+    ctx.translate(x, Math.min(y, WORLD.height) - rise);
+    ctx.scale(ACTOR_VISUAL_FLIP * (Math.sign(actor.facing) || 1) * scale, scale);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      actor.index === 0 ? this.images.playerSheet : this.images.enemySheet,
+      (SOUL_FRAME % 13) * w, Math.floor(SOUL_FRAME / 13) * h, w, h,
+      -w / 2, -COMBAT.characterAnchorY, w, h,
+    );
     ctx.restore();
   }
 
@@ -703,7 +476,7 @@ export class Renderer {
     const x = actor.renderX ?? actor.x;
     const y = actor.renderY ?? actor.y;
     if (!actor.alive) {
-      this._drawTombAndSoul(ctx, game, actor, x, y);
+      this._drawSoul(ctx, actor, x, y);
       return;
     }
     const opponent = game.actors[1 - actor.index];
@@ -721,9 +494,7 @@ export class Renderer {
     const visualTime = game.visualTime ?? game.time ?? 0;
     const walkPhase = actor.walkPhase ?? actor.walkTime ?? 0;
     const walkWave = actor.walkDirection ? Math.sin(walkPhase * 7.2) : 0;
-    const bob = actor.walkDirection
-      ? Math.abs(walkWave) * 2.2
-      : Math.sin(visualTime * 2.1 + actor.index * 1.7) * 0.7;
+    const bob = Math.abs(walkWave) * 2.2;
     // A short backward kick while the SHOT frames play; it decays before the
     // next turn so the prone sprite never drifts away from its terrain anchor.
     const fireProgress = (actor.fireTimer || 0) > 0
@@ -938,16 +709,19 @@ export class Renderer {
 
   _drawActorLabels(ctx, game, view) {
     const width = this.width;
-    const labelWidth = clamp(width * 0.14, 72, 104);
+    const labelWidth = clamp(64 * COMBAT.characterScale * view.zoom, 38, 80);
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const actor of game.actors) {
-      const projected = projectPoint(view, actor.renderX ?? actor.x, (actor.renderY ?? actor.y) - 112);
+      if (!actor.alive) continue;
+      // Keep labels clear of the tallest standing pose.
+      const headY = (actor.renderY ?? actor.y) - (COMBAT.characterAnchorY - 31) * COMBAT.characterScale;
+      const projected = projectPoint(view, actor.renderX ?? actor.x, headY);
       if (projected.x < -labelWidth || projected.x > width + labelWidth) continue;
       if (projected.y < -40 || projected.y > this.height + 30) continue;
       const x = clamp(projected.x, labelWidth / 2 + 8, width - labelWidth / 2 - 8);
-      const barY = clamp(projected.y, 54, this.height - 112);
+      const barY = clamp(projected.y - 17, 30, this.height - 16);
       const theme = actor.index === 0 ? COLORS.player : COLORS.enemy;
       const isActive = game.turn === actor.index
         && ['player', 'enemy_move', 'enemy_think', 'enemy_aim'].includes(game.phase);
@@ -1259,7 +1033,7 @@ export class Renderer {
 
   _drawShotRecords(ctx, game, view) {
     const record = game.playerVolley;
-    if (!record?.from) return;
+    if (!record?.from || game.phase === 'over' || game.actors.some(actor => !actor.alive)) return;
     const drawPin = (point, color, label, filled) => {
       const p = projectPoint(view, point.x, point.y);
       if (p.x < -60 || p.x > this.width + 60 || p.y < -40 || p.y > this.height + 40) return;
