@@ -27,7 +27,10 @@
     "build:static": "sh scripts/build-static.sh",
     "test:browser:static": "sh scripts/node.sh tests/browser_static.cjs",
     "test:engine": "sh scripts/node.sh --test tests/engine/match.test.mjs tests/engine/parity.test.mjs tests/engine/embed.test.mjs tests/assets_case.test.mjs tests/render-quality.test.mjs",
-    "serve:dist": "python3 -m http.server 8077 --directory dist"
+    "serve:dist": "python3 -m http.server 8077 --directory dist",
+    "build:search:wasm": "sh scripts/build-search-wasm.sh",
+    "test:search": "sh scripts/node.sh --test tests/rust_search.test.mjs",
+    "test:browser:search": "sh scripts/node.sh tests/browser_wasm_search.cjs"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

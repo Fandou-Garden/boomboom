@@ -58,3 +58,5 @@ bin/rtk tsc --noEmit -p server-node/tsconfig.json
 - 批量素材转换写脚本（`scripts/`），脚本内部处理，不把素材内容读进上下文。
 - 搜索一律限定目录 + 文件类型 + 关键词；禁止无原因整文件读取大文件
   （`README-ZH.md` 45KB、`PROGRESS.md` 66KB、`参考FPS_game.html` 1.4MB 尤其不要整读）。
+
+- Rust/WASM AI 搜索（2026-12-01）：`dist/js/search-wasm.js`、`rust/ballistic-search/src/port.rs`；构建 `scripts/build-search-wasm.sh`；回归 `tests/rust_search.test.mjs`、`tests/browser_wasm_search.cjs`；实测见 `docs/RUST_SEARCH_OPTIMIZATION.md`。

@@ -18,9 +18,14 @@
 import { loadTerrainFromBytes } from './engine/terrain.js?v=53';
 import { solveShotForWeapon } from './engine/ai.js?v=53';
 import { solveForceForAngle } from './ai.js?v=53';
+import { encodeTerrainRuns, loadWasmSearch, solveWasmShot } from './search-wasm.js?v=1';
 
 let terrain = null;
 let applied = 0;
+let wasmSearch = null;
+let wasmLoading = null;
+let terrainRuns = null;
+const wasmEnabled = new URL(self.location.href).searchParams.get('wasm') !== 'off';
 
 // The host posts crater diffs, not the whole list: {reset:true} before a delta
 // after a match reset, and {list} holding only craters added since the last
@@ -32,6 +37,7 @@ function applyCraters(msg) {
     terrain.reset();
     applied = 0;
   }
+  terrainRuns = null;
   const list = Array.isArray(msg.list) ? msg.list : [];
   for (const c of list) {
     if (!c) continue;
@@ -53,6 +59,12 @@ self.onmessage = (event) => {
       // (50/401/4/121/131/411/321/331) is baked into crater-masks.js.
       terrain = loadTerrainFromBytes(new Uint8Array(msg.map));
       applied = 0;
+      terrainRuns = null;
+      // Do not delay readiness; JS handles requests while WASM downloads.
+      if (msg.ai !== false && wasmEnabled && !wasmLoading) {
+        wasmLoading = loadWasmSearch().then((search) => { wasmSearch = search; })
+          .catch((error) => console.warn('WASM search unavailable; using JS', describe(error)));
+      }
       self.postMessage({ type: 'ready', mapId: msg.mapId || null });
     } catch (error) {
       self.postMessage({ type: 'init-error', error: describe(error) });
@@ -74,7 +86,17 @@ self.onmessage = (event) => {
       return;
     }
     try {
-      const result = solveShotForWeapon(
+      let result;
+      if (wasmSearch) {
+        try {
+          terrainRuns ??= encodeTerrainRuns(terrain.mask);
+          result = solveWasmShot(wasmSearch, terrain, terrainRuns, job);
+        } catch (error) {
+          wasmSearch = null;
+          console.warn('WASM search failed; using JS', describe(error));
+        }
+      }
+      result ??= solveShotForWeapon(
         job.shooter, job.target, job.wind, terrain,
         { startAngle: job.startAngle, angleMin: job.angleMin, angleMax: job.angleMax },
         job.maxSeconds, job.forceMax,
@@ -103,7 +125,7 @@ self.onmessage = (event) => {
   if (msg.type === 'hash') {
     self.postMessage({
       type: 'hash', id: msg.id,
-      value: terrain ? { hash: terrain.hash(), applied } : null,
+      value: terrain ? { hash: terrain.hash(), applied, backend: wasmSearch ? 'wasm' : 'js' } : null,
     });
   }
 };

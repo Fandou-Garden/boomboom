@@ -365,7 +365,7 @@
         // Static hosting: run the pure-JS engine as a local EventSource/fetch
         // backend. This must be installed before main.js constructs RemoteMatch.
         try {
-          await import('./standalone-api.js?v=53');
+          await import('./standalone-api.js?v=55');
         } catch (error) {
           console.error('离线引擎加载失败', error);
         }
@@ -380,7 +380,7 @@
       }
       let mainLoaded = false;
       try {
-        await import('./js/main.js?v=54');
+        await import('./js/main.js?v=55');
         mainLoaded = true;
       } catch (error) {
         console.error('前端入口加载失败', error);

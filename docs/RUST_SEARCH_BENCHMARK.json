@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-01",
+  "environment": "Local macOS Chrome headless; not an iPhone device measurement",
+  "method": "Same inputs; 4 warmups; 20 samples with alternating JS/WASM order; includes JS/WASM bridge and final JS trajectory, excludes one-time init and cached terrain encoding",
+  "browser": {
+    "cases": 48,
+    "initMs": 8.599999994039536,
+    "encodeTerrainMs": 3.2000000178813934,
+    "js": {
+      "p50": 46.19999998807907,
+      "p95": 50.5,
+      "mean": 45.09500000178814
+    },
+    "wasm": {
+      "p50": 15.099999994039536,
+      "p95": 20.5,
+      "mean": 15.304999996721744
+    },
+    "speedup": 2.9464227384153716,
+    "workerWasm": "wasm",
+    "workerJS": "js",
+    "workerFallback": "js",
+    "gameRound": {
+      "phase": "player",
+      "shots": {
+        "playerShots": 1,
+        "playerHits": 0,
+        "enemyShots": 1,
+        "enemyHits": 1,
+        "playerDamageDealt": 0,
+        "playerDamageTaken": 340,
+        "playerHeals": 0,
+        "playerHealed": 0
+      },
+      "backend": "wasm"
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "unit": "search.js",
+  "files": 3,
+  "fingerprint": "73bb46d7247f66b0",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false
+  },
+  "cases": 321,
+  "cases_hash": "af7dc98e37c86185",
+  "coverage": {
+    "lines": 320,
+    "reached": 142,
+    "files": [
+      {
+        "file": "/Users/123jiaru/Desktop/project/game/boomboom/dist/js/engine/ai.js",
+        "lines": 77,
+        "reached": 53,
+        "missed": "57-68, 71-75, 78-82, 85-86"
+      },
+      {
+        "file": "/Users/123jiaru/Desktop/project/game/boomboom/dist/js/engine/terrain.js",
+        "lines": 210,
+        "reached": 56,
+        "missed": "12-17, 19-28, 31-54, 67-71, 81-83, 86-93, 105-113, 119-131, 134-154, 162-190, 192-196, 205-222, 224-226"
+      },
+      {
+        "file": "search.js",
+        "lines": 33,
+        "reached": 33,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 321,
+  "dropped": 0,
+  "inapplicable": 0
+}

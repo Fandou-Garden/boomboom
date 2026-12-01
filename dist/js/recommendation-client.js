@@ -10,7 +10,7 @@ export async function startRecommendationWorker({ mapId, getCraters }) {
   const response = await fetch(`data/${mapId}.fore.map?v=53`);
   if (!response.ok) throw new Error(`recommendation map: HTTP ${response.status}`);
   const map = new Uint8Array(await response.arrayBuffer());
-  const worker = new Worker(new URL('./search-worker.js?v=53', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./search-worker.js?v=55', import.meta.url), { type: 'module' });
   const state = {
     ready: false, recSeq: 0, hashSeq: 0, applied: 0,
     pendingRec: new Map(), pendingHash: new Map(),
@@ -88,6 +88,6 @@ export async function startRecommendationWorker({ mapId, getCraters }) {
   };
 
   const copy = map.slice();
-  worker.postMessage({ type: 'init', mapId, map: copy.buffer }, [copy.buffer]);
+  worker.postMessage({ type: 'init', ai: false, mapId, map: copy.buffer }, [copy.buffer]);
   return window.__GUNNY_SEARCH__;
 }

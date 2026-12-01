@@ -42,7 +42,7 @@ function startSearchWorker(mapId, map) {
   if (typeof Worker !== 'function') return;
   let worker;
   try {
-    worker = new Worker(new URL('./js/search-worker.js?v=33', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./js/search-worker.js?v=55', import.meta.url), { type: 'module' });
   } catch (error) {
     console.warn('search worker unavailable, keeping in-thread search', error);
     return;
