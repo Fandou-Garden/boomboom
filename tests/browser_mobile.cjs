@@ -123,6 +123,19 @@ async function openPage(browser, port, width, height, tag) {
     assert.equal(overlaps, false, 'power ruler and fire key must not overlap');
     assert.equal(layout.fullscreenTitle, '如何全屏', 'iPhone fullscreen control must explain instead of fail');
 
+    // Merge regression: the shared pause predicate must survive render adaptation.
+    await page.evaluate(() => window.__GUNNY_TEST__.setCountdown(true, 60));
+    await page.click('#pause');
+    await page.waitForFunction(() => !document.getElementById('pauseMenu').hidden);
+    const pausedCountdown = await page.evaluate(() => window.__GUNNY_TEST__.snapshot().countdown);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assert.equal(await page.evaluate(() => window.__GUNNY_TEST__.snapshot().countdown), pausedCountdown,
+      'pause must freeze the simulation with adaptive rendering enabled');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('pauseMenu').hidden);
+    await page.waitForFunction((before) => window.__GUNNY_TEST__.snapshot().countdown < before,
+      { timeout: 5000 }, pausedCountdown);
+
     await page.evaluate(() => {
       document.documentElement.requestFullscreen = undefined;
       document.documentElement.webkitRequestFullscreen = undefined;
