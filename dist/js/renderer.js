@@ -127,21 +127,25 @@ export class Renderer {
   }
 
   resize(width, height, dpr) {
-    this.width = Math.max(1, width);
-    this.height = Math.max(1, height);
+    width = Math.max(1, width);
+    height = Math.max(1, height);
+    dpr = Math.max(0.1, Math.min(2, dpr || 1));
+    if (this.width === width && this.height === height && this.dpr === dpr && this._overlayCanvas) return;
+    this.width = width;
+    this.height = height;
     // Sky gradient only depends on height; cache it instead of allocating a
     // fresh CanvasGradient every frame (that churn shows up on mobile GPUs).
     this._skyGradient = null;
     // Limit DPR on phones/tablets: a 4000 px world with chunk canvases does
     // not need 3× backing-store pixels.
-    this.dpr = Math.max(1, Math.min(2, dpr || 1));
+    this.dpr = dpr;
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     // Full-screen finish (vignette + bottom shade) and the muzzle glow are
     // static; bake them once per resize instead of rebuilding gradients in the
     // per-frame hot path. Redrawing here keeps them correct after a rotate.
     this._bakeOverlay();
-    this._bakeGlow();
+    if (!this._glowSprite) this._bakeGlow();
   }
 
   _bakeOverlay() {

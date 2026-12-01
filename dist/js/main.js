@@ -1,7 +1,8 @@
+import { RenderQuality } from './render-quality.js?v=1';
 import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=53';
 import { loadImage, Terrain } from './terrain.js?v=53';
 import { RemoteMatch } from './net-client.js?v=53';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=53';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=54';
 import { Camera, projectPoint } from './camera.js?v=53';
 import { InputController } from './input.js?v=53';
 import { solvePerfect } from './ai.js?v=53';
@@ -108,7 +109,7 @@ let lastPausedDraw = 0;
  * 和说明/结算/选武器共用同一条冻结路径，不再各写一份判断。
  */
 function scenePaused() {
-  if (!els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden) return true;
+  if (!els.modal.hidden || !els.rotateNotice.hidden || !els.weaponPicker.hidden || !els.mapPicker.hidden) return true;
   return !!els.pauseMenu && !els.pauseMenu.hidden;
 }
 let modalMode = 'help';
@@ -699,15 +700,15 @@ function setViewportVariables() {
   els.app.classList.toggle('app-mini', width <= 435);
 }
 
+const renderQuality = new RenderQuality();
+
 function measureLayout() {
   if (!booted) return;
   const appRect = els.app.getBoundingClientRect();
   const width = Math.max(1, appRect.width);
   const height = Math.max(1, appRect.height);
-  // Phones/tablets cap the backing store at 1.5×: the world already uses
-  // chunk canvases, and 3× DPR fill-rate is the main mobile frame cost.
-  const dprCap = game?.lowPower ? 1.5 : 2;
-  const dpr = Math.min(dprCap, window.devicePixelRatio || 1);
+  // Bound both DPR and total pixels, then adapt to sustained frame pressure.
+  const dpr = renderQuality.dpr(width, height, window.devicePixelRatio, game?.lowPower);
   layout = { width, height, dpr, topInset: 0, bottomInset: 0 };
   renderer?.resize(width, height, dpr);
   // The viewport frame is derived from the live view on every draw, but redraw
@@ -741,7 +742,9 @@ function applyPlayerControls(dt) {
   const taps = input?.consumeAngleTaps?.(CONTROLS.angleTapMaxPerFrame) || 0;
   if (taps) game.setAngle(taps * CONTROLS.angleTapStep);
   const aim = input?.getAimDirection() || 0;
-  if (aim) game.setAngle(aim * CONTROLS.angleSpeed * dt);
+  // Taps and held input share one budget, including slow mobile frames.
+  const aimBudget = Math.max(0, (CONTROLS.angleTapMaxPerFrame - Math.abs(taps)) * CONTROLS.angleTapStep);
+  if (aim) game.setAngle(aim * Math.min(aimBudget, CONTROLS.angleSpeed * dt));
 }
 
 // 落点镜头的 volley 级状态。原版 PhysicalObjFocusAnimation.canReplace() 规定
@@ -888,7 +891,7 @@ const perfStats = {
 
 function perfPush(dt, net, update, render, ui, total) {
   const i = perfStats.index;
-  perfStats.dt[i] = dt;
+  perfStats.dt[i] = dt * 1000;
   perfStats.net[i] = net;
   perfStats.update[i] = update;
   perfStats.render[i] = render;
@@ -909,6 +912,7 @@ function perfSnapshot() {
   const n = perfStats.count;
   return {
     frames: n,
+    quality: { scale: renderQuality.scale, dpr: layout.dpr },
     dt: perfQuantiles(perfStats.dt, n),
     net: perfQuantiles(perfStats.net, n),
     update: perfQuantiles(perfStats.update, n),
@@ -917,7 +921,7 @@ function perfSnapshot() {
     total: perfQuantiles(perfStats.total, n),
     longFrames: (() => {
       let long = 0;
-      for (let i = 0; i < n; i += 1) if (perfStats.dt[i] > 0.05) long += 1;
+      for (let i = 0; i < n; i += 1) if (perfStats.dt[i] > 50) long += 1;
       return long;
     })(),
   };
@@ -947,6 +951,11 @@ function frame(now) {
   const rawDt = Math.max(0, (now - lastFrame) / 1000);
   const dt = Math.min(0.05, rawDt);
   lastFrame = now;
+  if (document.hidden) {
+    renderQuality.reset();
+    requestAnimationFrame(frame);
+    return;
+  }
   const tFrame = performance.now();
   paused = scenePaused();
   // Advance the death clocks before the paused-scene early return so a menu
@@ -961,7 +970,12 @@ function frame(now) {
     requestAnimationFrame(frame);
     return;
   }
-  if (paused) lastPausedDraw = now;
+  if (paused) {
+    lastPausedDraw = now;
+    renderQuality.reset();
+  } else if (renderQuality.sample(rawDt * 1000)) {
+    measureLayout();
+  }
 
   if (!paused) {
     applyPlayerControls(dt);

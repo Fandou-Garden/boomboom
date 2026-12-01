@@ -1084,8 +1084,8 @@ svg { display: block; }
 }
 .pow-button:active { transform: scale(0.94); }
 @keyframes powReady {
-  0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.2); }
+  0%, 100% { opacity: 0.82; }
+  50% { opacity: 1; }
 }
 .fire-button {
   --charge: 0%;

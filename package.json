@@ -26,7 +26,7 @@
     "build:wasm": "sh scripts/build-wasm.sh",
     "build:static": "sh scripts/build-static.sh",
     "test:browser:static": "sh scripts/node.sh tests/browser_static.cjs",
-    "test:engine": "sh scripts/node.sh --test tests/engine/match.test.mjs tests/engine/parity.test.mjs tests/engine/embed.test.mjs tests/assets_case.test.mjs",
+    "test:engine": "sh scripts/node.sh --test tests/engine/match.test.mjs tests/engine/parity.test.mjs tests/engine/embed.test.mjs tests/assets_case.test.mjs tests/render-quality.test.mjs",
     "serve:dist": "python3 -m http.server 8077 --directory dist"
   },
   "devDependencies": {

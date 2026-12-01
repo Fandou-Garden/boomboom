@@ -77,6 +77,9 @@ async function openPage(browser, port, width, height, tag) {
     timeout: 60000,
   });
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
+  // Boot now stops at map selection; enter battle before testing its controls.
+  await page.click('#mapConfirm');
+  await page.waitForFunction(() => window.__GUNNY_TEST__?.snapshot()?.actors?.length > 0, { timeout: 60000 });
   return { page, logs };
 }
 

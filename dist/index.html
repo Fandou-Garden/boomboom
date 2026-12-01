@@ -16,7 +16,7 @@
   <!-- 加载页主体资源与 JS 并行下载，避免首屏先出现一块没画完的黑色面板。 -->
   <link rel="preload" as="image" href="assets/ui/load-manga.png">
   <link rel="preload" as="image" href="assets/ui/load-retro-bg.png">
-  <link rel="stylesheet" href="styles.css?v=53">
+  <link rel="stylesheet" href="styles.css?v=54">
   <!-- 经典对战房间布局：仅作用于 .ddt-room.room-classic（服务端版房间覆盖层） -->
   <link rel="stylesheet" href="styles-room.css?v=53">
 </head>
@@ -380,7 +380,7 @@
       }
       let mainLoaded = false;
       try {
-        await import('./js/main.js?v=53');
+        await import('./js/main.js?v=54');
         mainLoaded = true;
       } catch (error) {
         console.error('前端入口加载失败', error);
