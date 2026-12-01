@@ -18,7 +18,7 @@
   <link rel="preload" as="image" href="assets/ui/load-retro-bg.png">
   <link rel="stylesheet" href="styles.css?v=54">
   <!-- 经典对战房间布局：仅作用于 .ddt-room.room-classic（服务端版房间覆盖层） -->
-  <link rel="stylesheet" href="styles-room.css?v=53">
+  <link rel="stylesheet" href="styles-room.css?v=56">
 </head>
 <body>
   <div id="app" class="app">
@@ -391,7 +391,7 @@
       }
       if (mainLoaded) {
         try {
-          const { initServerMode } = await import('./js/server-mode.js?v=53');
+          const { initServerMode } = await import('./js/server-mode.js?v=56');
           await initServerMode();
         } catch (error) {
           console.error('服务端模式界面初始化失败', error);

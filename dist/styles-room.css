@@ -311,7 +311,14 @@
    单机版没有「取消房间/退出撮合」语义，该位置承担唯一可执行动作「开始战斗」。 */
 .room-start {
   position: absolute; right: 2px; top: -31px; width: 126px; height: 148px;
-  border: 0; background: none; cursor: pointer; padding: 0;
+  border: 0; background: none; cursor: pointer; padding: 0; z-index: 4;
+}
+/* 透明命中层：向左覆盖「邀请/跨区」整块区域。手机端 transform 缩放后，
+   用户点星形图案左缘会落到逻辑上的邀请按钮（当时还是 disabled，完全无反应）。
+   这层让整块动作区都归到「开始战斗」。 */
+.room-start-hit {
+  position: absolute; left: -132px; top: 20px; width: 132px; height: 150px;
+  display: block; z-index: 5;
 }
 .room-start img { width: 126px; height: 148px; display: block; }
 .room-start-label {
@@ -539,13 +546,15 @@
 .room-tool:not(.is-disabled):active img { transform: translateY(1px); }
 
 /* 开发期状态提示：默认不显示，只在出错时出现 */
-.room-status { display: none; }
-.room-status.is-alert {
+/* 状态条：有文字即显示（加载中/成功/报错都可见）。位置放在聊天框上方，
+   不遮挡开始按钮；字号在手机端随房间缩放仍清晰。 */
+.room-status.is-visible, .room-status.is-alert {
   display: block;
-  position: absolute; left: 12px; bottom: 6px; width: 470px; height: 18px;
-  font-size: 11px; line-height: 18px; color: #ff9a7a;
-  text-shadow: 0 1px 2px #000;
+  position: absolute; left: 12px; top: 434px; width: 470px; min-height: 18px;
+  font-size: 11px; line-height: 18px; color: #ffe9a8;
+  text-shadow: 0 1px 2px #000; z-index: 6;
 }
+.room-status.is-alert { color: #ff9a7a; }
 
 /* 铁匠铺覆盖层在新房间布局下仍居中显示 */
 .ddt-layer.room-mode .ddt-forge { z-index: 10; }
@@ -608,4 +617,25 @@
 }
 .ddt-appearance-panel .ddt-appearance.is-active {
   border-color: #ffd45a; background: rgba(255, 212, 90, .18);
+}
+
+/* 手机端固定「开始战斗」兜底按钮：默认隐藏，触摸/窄屏显示。
+   挂在 #ddtServerLayer 下但 position:fixed，不参与 #ddtRoom 的 transform:scale，
+   所以点击热区与视觉永远一致，彻底规避缩放后「点开始没反应」。 */
+.room-start-fixed { display: none; }
+@media (pointer: coarse), (max-width: 820px) {
+  .room-start-fixed {
+    display: flex; align-items: center; justify-content: center;
+    position: fixed; right: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    z-index: 10060; width: 128px; height: 50px; padding: 0 14px;
+    border: 2px solid #ffd45a; border-radius: 26px;
+    background: linear-gradient(180deg, #ffcf4d, #e9861f);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .5);
+    color: #5a2400; font-size: 17px; font-weight: 900; letter-spacing: 1px;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, .35); cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  .room-start-fixed:active { transform: scale(.96); filter: brightness(1.06); }
+  .room-start-fixed:disabled { filter: grayscale(.5); opacity: .75; }
 }

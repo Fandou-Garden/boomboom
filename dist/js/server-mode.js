@@ -245,15 +245,20 @@ function buildLayer() {
       <!-- 邀请 / 跨区 / 开始：inviteBtnAsset(761,453) / crossZoneBtnAsset(825,451) /
            cancelBtnAsset(901,420)。单机版无房间列表可退，星形按钮位承担「开始战斗」 -->
       <div class="room-actions">
-        <button class="room-mini-btn invite is-disabled" type="button" disabled aria-disabled="true"
+        <button class="room-mini-btn invite is-disabled" type="button"
+                data-action="room-tip" data-tip="邀请：本轮为个人房间，暂无多人撮合"
                 title="邀请：本轮未实现多人房间">
           <img src="assets/room/btn-invite.png?v=37" alt=""><span>邀请</span></button>
-        <button class="room-mini-btn cross is-disabled" type="button" disabled aria-disabled="true"
+        <button class="room-mini-btn cross is-disabled" type="button"
+                data-action="room-tip" data-tip="跨区：本轮未实现跨区匹配"
                 title="跨区：本轮未实现跨区匹配">
           <img src="assets/room/btn-crosszone.png?v=37" alt=""><span>跨区</span></button>
         <button class="room-start" type="button" data-action="start-battle" title="开始战斗" aria-label="开始战斗">
           <img src="assets/room/cancel.png?v=37" alt="">
           <span class="room-start-label">开始</span>
+          <!-- 扩大点击热区：手机端 transform 缩放后，星形图案视觉中心与按钮命中区会偏移，
+               用户点到图案边缘就落到旁边的禁用按钮上。透明命中层覆盖整块动作区。 -->
+          <span class="room-start-hit" aria-hidden="true"></span>
         </button>
         <span class="room-start-tip">进入战斗</span>
         <div class="room-bot" id="ddtBot"></div>
@@ -344,6 +349,13 @@ function buildLayer() {
 
       <p class="ddt-status room-status" id="ddtStatus"></p>
     </section>
+
+    <!-- 手机端固定「开始战斗」兜底按钮：挂在房间层上但 position:fixed，
+         不参与 #ddtRoom 的 transform:scale，避免缩放后热区与视觉错位。
+         仅在窄屏/触摸设备显示，桌面端隐藏（仍用房间内原版星形按钮）。 -->
+    <button class="room-start-fixed" type="button" data-action="start-battle" aria-label="开始战斗">
+      <span>开始战斗</span>
+    </button>
 
     <section class="ddt-forge" id="ddtForge" aria-label="铁匠铺" hidden>
       <div class="ddt-forge-frame" data-asset-slot="forge-panel">
@@ -806,7 +818,11 @@ async function onLayerClick(event) {
 
 function setStatus(text, alert = false) {
   const el = $('ddtStatus');
-  if (el) { el.textContent = text; el.classList.toggle('is-alert', alert); }
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('is-alert', alert);
+  // 只要有待办文字就显示：加载中/成功提示也要可见，不再只有报错才出现。
+  el.classList.toggle('is-visible', !!text);
 }
 
 async function doStrengthen(button) {
@@ -863,7 +879,15 @@ async function doStrengthen(button) {
 }
 
 async function startBattle(button) {
-  button.disabled = true;
+  // 两个开始按钮（房间内原版 / 手机端固定兜底）同步禁用与反馈，避免重复点击。
+  const allStarts = [...document.querySelectorAll('[data-action="start-battle"]')];
+  allStarts.forEach((b) => { b.disabled = true; });
+  // 立即给出可见反馈：手机端点开始后房间层可能短暂"看起来没变化"，
+  // 按钮文字与状态条同时更新，明确已进入加载流程。
+  const labels = allStarts.map((b) => b.querySelector('.room-start-label')).filter(Boolean);
+  const fixed = document.querySelector('.room-start-fixed span');
+  labels.forEach((el) => { el.textContent = '加载中'; });
+  if (fixed) fixed.textContent = '加载中…';
   const local = isLocalRoom();
   const loadout = local ? readLocalRoom() : null;
   const mapId = local ? loadout.mapId : state.room?.mapId;
@@ -892,7 +916,9 @@ async function startBattle(button) {
     setStatus('', false);
     window.__GUNNY_HOOKS__?.playSound?.('008');
   } finally {
-    button.disabled = false;
+    allStarts.forEach((b) => { b.disabled = false; });
+    labels.forEach((el) => { el.textContent = '开始'; });
+    if (fixed) fixed.textContent = '开始战斗';
   }
 }
 
