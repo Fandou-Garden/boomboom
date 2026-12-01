@@ -1,8 +1,8 @@
 import { RenderQuality } from './render-quality.js?v=1';
 import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=53';
 import { loadImage, Terrain } from './terrain.js?v=53';
-import { RemoteMatch } from './net-client.js?v=53';
-import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=54';
+import { RemoteMatch } from './net-client.js?v=57';
+import { Renderer, DEATH_SEQUENCE } from './renderer.js?v=57';
 import { Camera, projectPoint } from './camera.js?v=53';
 import { InputController } from './input.js?v=53';
 import { solvePerfect } from './ai.js?v=53';
@@ -246,7 +246,11 @@ class SoundEngine {
       '063': 'assets/audio/sound-063-win.mp3',
       '064': 'assets/audio/sound-064-lose.mp3',
       '100': 'assets/audio/sound-100-boom-appliance.mp3',
-      // BallList ID=10016（飞行传送弹）：ShootSound=114 / BombSound=102。
+      // SOURCE: 飞行弹实际是 Bomb.FLY_BOMB=3（LocalPlayer.useFlyImp 里
+      // currentBomb=3），发射/落点音取 BallList ID=3 的 023 / 096；
+      // 10016 只是道具模板 ID，其 114/102 属备用弹配置，不用于飞机。
+      '023': 'assets/audio/sound-023-fire-cannon.mp3',
+      '096': 'assets/audio/sound-096-boom-fly.mp3',
       '102': 'assets/audio/sound-102-boom-fruit.mp3',
       '114': 'assets/audio/sound-114-fire-fruit.mp3',
       '107': 'assets/audio/sound-107-boom-brick.mp3',
@@ -629,11 +633,15 @@ class SoundEngine {
     if (name === 'hit') return;
     let id = this.sampleMap[name];
     if (name === 'fire') {
-      // SOURCE: BallList ID=10016 ShootSound="114"。飞行弹出手不能用当前武器的开火音。
-      id = carry ? '114' : (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
+      // SOURCE: ShootBombAction.executeImp() 用 BallManager.findBall(currentBomb)，
+      // useFlyImp() 把 currentBomb 设为 Bomb.FLY_BOMB=3 → BallList ID=3 ShootSound="023"。
+      // 飞行弹出手不能用当前武器的开火音，也不是模板 10016 的 114。
+      id = carry ? '023' : (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
     } else if (name === 'explosion') {
-      // SOURCE: BallList ID=10016 BombSound="102"。落点传送同样吃这颗弹的命中音。
-      id = carry ? '102' : (pow ? this.specialBoomSamples : this.boomSamples)[weapon] || id;
+      // SOURCE: SimpleBomb.bomb() 播 this._info.Template.BombSound →
+      // BallList ID=3 BombSound="096"。传送本身无独立音效（BombAction.TRANSLATE
+      // / GameLiving.__transmit 均无 SoundManager 调用），落点只有这一次爆炸音。
+      id = carry ? '096' : (pow ? this.specialBoomSamples : this.boomSamples)[weapon] || id;
     }
     const buffer = id ? this.buffers.get(id) : null;
     // Every sound with a real SoundID must play that original sample. The old
@@ -1336,7 +1344,7 @@ function syncUI() {
       els.carryButton.disabled = !canCarry;
       els.carryButton.title = armed
         ? '飞行已选中：下一发为传送弹，落在哪里你就飞到哪里'
-        : canCarry ? '飞行（原版 10016 传送弹，每回合一次）' : '本回合飞行已使用';
+        : canCarry ? '飞行（原版 F 槽道具 10016 · 发射 Ball 3 纸飞机弹，每回合一次）' : '本回合飞行已使用';
     }
   }
 
@@ -2192,9 +2200,16 @@ function canUsePlayerUi() {
  * → bomb/bullet/bullet<BombPartical>.swf 的 blastOutMovie<BombPartical>。
  * 每组 51 帧、原始 24fps，按 BallList 的 BombPartical 321/331/381/391 分组。
  */
+// SOURCE: SimpleBomb.createBallAsset() → BallManager.createBlastOutMovie(3)
+// → bullet3.swf 的 blastOutMovie3（DefineSprite_28），15 帧 323×182 青白传送光柱。
+// 这是飞行弹 ID=3 的 BombPartical="3" 落点爆炸，与 10016 模板无关。
+const FLY_BLAST = { id: '3', frames: 15, fps: 24, dir: 'assets/balls/boom-3' };
+
 async function loadExplosionSheets(target) {
   target.images.explosions = target.images.explosions || {};
-  const entries = Object.entries(BALL_ASSETS.explosions || {});
+  // 飞行弹落点特效单独加载：BALL_ASSETS 由 extract_weapon_assets.py 生成，
+  // 只覆盖八形态武器弹，不把 Ball 3 混进自动生成文件。
+  const entries = [...Object.entries(BALL_ASSETS.explosions || {}), [FLY_BLAST.id, FLY_BLAST]];
   for (const [id, meta] of entries) {
     const frames = await Promise.all(Array.from({ length: meta.frames }, (_, i) => {
       const name = `f${String(i + 1).padStart(3, '0')}.png`;
@@ -2209,6 +2224,25 @@ async function loadExplosionSheets(target) {
       width: first.naturalWidth || first.width,
       height: first.naturalHeight || first.height,
       scale: 0.85,
+    };
+  }
+  // SOURCE: PrepareShootAction.as:84 → BallManager.createShootMovieMovie(currentBomb)
+  // → blastout3.swf 的 shootMovie3（DefineSprite_10），飞行弹专属出手挥动轨迹。
+  const shoot = await loadImage('assets/balls/shoot-3.png').catch(() => null);
+  if (shoot) {
+    target.images.shoot = target.images.shoot || {};
+    target.images.shoot.carry = shoot;
+  }
+  // SOURCE: GameLocalPlayer.as:271 → asset.game.transmittedEffoct
+  // → game.swf DefineSprite_745，14 帧 124×279 人物传送光柱。
+  const teleportFrames = await Promise.all(Array.from({ length: 14 }, (_, i) =>
+    loadImage(`assets/balls/teleport/f${String(i + 1).padStart(3, '0')}.png`).catch(() => null)));
+  const readyTeleport = teleportFrames.filter(Boolean);
+  if (readyTeleport.length) {
+    target.images.teleport = {
+      frames: readyTeleport, fps: 24,
+      width: readyTeleport[0].naturalWidth || readyTeleport[0].width,
+      height: readyTeleport[0].naturalHeight || readyTeleport[0].height,
     };
   }
 }
@@ -2798,6 +2832,14 @@ function actorScreenRect(actor) {
 function exposeTestApi() {
   if (!isTest) return;
   window.__GUNNY_TEST__ = {
+    // 飞行弹三份原版特效帧是否加载完成（落点光柱 / 人物传送 / 出手轨迹）。
+    flyArt: () => ({
+      blast: renderer?.images?.explosions?.['3']?.frames?.length || 0,
+      teleport: renderer?.images?.teleport?.frames?.length || 0,
+      shoot: renderer?.images?.shoot?.carry ? 1 : 0,
+      teleportEffects: game?.effects?.teleports?.length || 0,
+      blastEffects: (game?.effects?.booms || []).filter((b) => b.art === '3').length,
+    }),
     // 性能录制专用的轻量状态：snapshot() 会同步求一次完整推荐，不能放在
     // rAF 轮询里，否则测试探针本身就制造长任务并污染 Chrome Performance。
     combatState() {

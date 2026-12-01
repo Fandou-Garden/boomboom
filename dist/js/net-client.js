@@ -16,7 +16,7 @@ const SHOT_EXTRAPOLATE_MAX = 0.06;
 const ACTOR_SMOOTH_TAU = 22;
 
 function emptyEffects() {
-  return { particles: [], floats: [], muzzle: [], heal: [], booms: [], shake: 0, flash: 0 };
+  return { particles: [], floats: [], muzzle: [], heal: [], booms: [], teleports: [], shake: 0, flash: 0 };
 }
 
 function signTo(fromX, toX) {
@@ -468,12 +468,19 @@ export class RemoteMatch {
     const muzzle = muzzlePoint(actor, data.angle, direction);
     this.effects.muzzle.push({
       x: muzzle.x, y: muzzle.y, angle: data.angle, direction, life: 0.2, maxLife: 0.2,
-      weapon: actor.weapon, pow: !!data.pow,
+      weapon: actor.weapon, pow: !!data.pow, carry: !!data.carry,
     });
     this.effects.shake = Math.max(this.effects.shake, 3);
   }
 
   _spawnImpact(data) {
+    // SOURCE: BallList ID=3 BombPartical="3" Crater=""。飞行弹落点只播
+    // blastOutMovie3 青白光柱 + 人物传送特效；原版不挖坑、不生成泥土粒子，
+    // 也不显示 MISS/伤害浮字（这一发不造成伤害，只是把 owner 传到落点）。
+    if (data?.type === 'carry') {
+      this.effects.booms.push({ x: data.x, y: data.y, art: '3', age: 0 });
+      return;
+    }
     // 爆炸动画按命中弹的 BombPartical 选择：Crater 与 BombPartical 在原版
     // BallList 中同源（321/331/381/391），炮弹落地/命中才播放，飞出战场不播。
     if (data && data.type !== 'out' && data.craterArt) {
@@ -623,6 +630,9 @@ export class RemoteMatch {
     // 原版命中爆炸 blastOutMovie<BombPartical> 是 24fps × 51 帧 ≈ 2.1s。
     for (const b of e.booms) b.age += dt;
     e.booms = e.booms.filter((b) => b.age < 2.2);
+    // asset.game.transmittedEffoct 14 帧 @24fps ≈ 0.58s。
+    for (const t of (e.teleports || [])) t.age += dt;
+    e.teleports = (e.teleports || []).filter((t) => t.age < 0.6);
     e.shake *= Math.exp(-5.5 * dt);
     e.flash = Math.max(0, e.flash - dt * 1.8);
   }
@@ -794,24 +804,12 @@ export class RemoteMatch {
     return true;
   }
 
-  // SOURCE: ActionType.TRANSLATE -> Living.transmit() + TransmissionGate
-  // ("asset.game.transmitted"). A short ring of pale-blue sparks marks the
-  // spot the owner was teleported to by the carry ball.
+  // SOURCE: GameLocalPlayer.as:271 — ClassUtils.CreatInstance(
+  // "asset.game.transmittedEffoct") → game.swf DefineSprite_745，14 帧
+  // 124×279 青绿光柱 + 白色星芒，挂在被传送的人物身上。
+  // 原版没有程序化粒子环；这里只记录落点，帧由 Renderer 播放。
   spawnTranslateEffect(x, y) {
-    for (let i = 0; i < 22; i += 1) {
-      const angle = (i / 22) * Math.PI * 2;
-      this.effects.particles.push({
-        x, y: y - 32,
-        vx: Math.cos(angle) * (60 + Math.random() * 40),
-        vy: Math.sin(angle) * (60 + Math.random() * 40) - 30,
-        size: 2 + Math.random() * 4,
-        color: i % 2 ? '#bff0ff' : '#6fd0f5',
-        shape: 'dirt', smoke: false,
-        life: 0.5 + Math.random() * 0.4,
-        maxLife: 0.9,
-      });
-    }
-    this.effects.flash = Math.max(this.effects.flash, 0.22);
+    this.effects.teleports.push({ x, y, age: 0 });
   }
 
   canHeal() {

@@ -223,6 +223,7 @@ export class Renderer {
     this._drawHeal(ctx, game);
     this._drawParticles(ctx, game.effects.particles);
     this._drawBooms(ctx, game);
+    this._drawTeleports(ctx, game);
 
     ctx.restore();
 
@@ -1136,13 +1137,39 @@ export class Renderer {
     }
   }
 
+  // SOURCE: GameLocalPlayer.as:271-275 — asset.game.transmittedEffoct 挂在
+  // _player.x/_player.y，14 帧 124×279 青绿光柱 + 白色星芒，从脚底向上罩住人物。
+  // 原版落点同时有 blastOutMovie3 光柱（_drawBooms 的 art='3'），两者是不同资源。
+  _drawTeleports(ctx, game) {
+    const list = game.effects?.teleports;
+    const sheet = this.images.teleport;
+    if (!list?.length || !sheet?.frames?.length) return;
+    const fps = sheet.fps || 24;
+    for (const t of list) {
+      const idx = Math.min(sheet.frames.length - 1, Math.floor(t.age * fps));
+      const img = sheet.frames[Math.max(0, idx)];
+      if (!img) continue;
+      const w = sheet.width || img.width;
+      const h = sheet.height || img.height;
+      ctx.save();
+      // 末 3 帧淡出，避免 14 帧播完突然消失。
+      const left = sheet.frames.length - idx;
+      ctx.globalAlpha = left <= 3 ? Math.max(0, left / 3) : 1;
+      ctx.imageSmoothingEnabled = true;
+      // 帧内光柱居中、下沿贴近脚底，锚点即原版 _player.x/_player.y。
+      ctx.drawImage(img, t.x - w / 2, t.y - h * 0.82, w, h);
+      ctx.restore();
+    }
+  }
+
   _drawMuzzle(ctx, game) {
     for (const m of game.effects.muzzle) {
       const alpha = m.life / m.maxLife;
-      // SOURCE: PrepareShootAction → BallManager.createShootMovieMovie(currentBomb)
-      // → blastout<ID>.swf 的 shootMovie<ID>。原版出手特效，大招用 Special 弹的那份。
-      const key = m.pow ? `${m.weapon}::pow` : m.weapon;
-      const shoot = this.images.shoot?.[key] || this.images.shoot?.[m.weapon];
+      // SOURCE: PrepareShootAction.as:84 → createShootMovieMovie(currentBomb)。
+      // 飞行弹 currentBomb=3，出手特效是 shootMovie3（blastout3.swf），
+      // 不是当前武器那份；大招用 Special 弹的那份。
+      const key = m.carry ? 'carry' : (m.pow ? `${m.weapon}::pow` : m.weapon);
+      const shoot = this.images.shoot?.[key] || (m.carry ? null : this.images.shoot?.[m.weapon]);
       if (shoot) {
         const w = shoot.naturalWidth || shoot.width;
         const h = shoot.naturalHeight || shoot.height;

@@ -105,13 +105,38 @@ try {
   await page.touchscreen.touchStart(fire.x + fire.width / 2, fire.y + fire.height / 2);
   await sleep(700);
   await page.touchscreen.touchEnd();
+  // 落点瞬间：原版 blastOutMovie3 光柱 + transmittedEffoct 人物传送同时出现。
+  // 传送特效只有 0.6s，3.7s 后采样必然已消失，这里先高频捕捉并截图。
+  let artAtImpact = null;
+  try {
+    await page.waitForFunction(() => {
+      const a = window.__GUNNY_TEST__.flyArt();
+      return a.blastEffects > 0 && a.teleportEffects > 0;
+    }, { timeout: 8000, polling: 40 });
+    artAtImpact = await page.evaluate(() => window.__GUNNY_TEST__.flyArt());
+    await page.screenshot({ path: path.join(OUT, `plane-${LABEL}-impact.png`) });
+  } catch { /* 落点未命中或时序差异，下面用资源加载断言兜底 */ }
+  check('落点瞬间同时播放光柱与人物传送特效', !!artAtImpact, JSON.stringify(artAtImpact));
   await sleep(3700);
   const fireAudio = await page.evaluate((n) => window.__GUNNY_TEST__.audioDebug().events.slice(n)
     .map((e) => ({ name: e.name, sample: e.sample })), audioBeforeFire);
-  check('飞行弹出手音 114（BallList 10016 ShootSound）',
-    fireAudio.some((e) => e.name === 'fire' && e.sample === '114'), JSON.stringify(fireAudio));
-  check('飞行弹命中音 102（BallList 10016 BombSound）',
-    fireAudio.some((e) => e.name === 'explosion' && e.sample === '102'), JSON.stringify(fireAudio));
+  // SOURCE: useFlyImp() sets currentBomb = Bomb.FLY_BOMB = 3; ShootBombAction
+  // uses BallList ID=3 (ShootSound=023 / BombSound=096). Item template 10016's
+  // 114/102 are a different ball group and must NOT be used for the plane.
+  check('飞行弹出手音 023（BallList ID=3 ShootSound）',
+    fireAudio.some((e) => e.name === 'fire' && e.sample === '023'), JSON.stringify(fireAudio));
+  check('飞行弹落点音 096（BallList ID=3 BombSound）',
+    fireAudio.some((e) => e.name === 'explosion' && e.sample === '096'), JSON.stringify(fireAudio));
+  check('飞行弹不再误用 114/102',
+    !fireAudio.some((e) => e.sample === '114' || e.sample === '102'), JSON.stringify(fireAudio));
+  // SOURCE: 三份原版美术必须真的加载并参与渲染（不是只改了音效）。
+  // - 落点：bullet3.swf blastOutMovie3（15 帧）
+  // - 人物传送：game.swf asset.game.transmittedEffoct（14 帧）
+  // - 出手：blastout3.swf shootMovie3（1 帧）
+  const flyArt = await page.evaluate(() => window.__GUNNY_TEST__.flyArt());
+  check('落点光柱 blastOutMovie3 15 帧已加载', flyArt.blast === 15, JSON.stringify(flyArt));
+  check('人物传送 transmittedEffoct 14 帧已加载', flyArt.teleport === 14, JSON.stringify(flyArt));
+  check('出手特效 shootMovie3 已加载', flyArt.shoot === 1, JSON.stringify(flyArt));
   const after = await st();
   console.log('shots', JSON.stringify(after.shots?.map((s) => ({ ball: s.ball, type: s.type, kind: s.kind }))), 'carryArmed after fire', after.carryArmed);
   check('发射后消耗飞行（每回合一次，carryArmed 复位）', after.carryArmed === false, `carryArmed=${after.carryArmed}`);

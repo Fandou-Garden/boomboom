@@ -287,7 +287,8 @@ func (m *Match) resolveCarryImpactLocked(p *Projectile, ix, iy int, impactType s
 	m.EmitLocked("translate", map[string]any{
 		"actor": p.Owner, "x": float64(lx), "y": float64(landY), "shell": p.Slot,
 	})
-	// BallList 10016 BombSound=102: carry impact uses the shell's own boom, not the 039 item sound.
+	// SOURCE: SimpleBomb.bomb() plays BallList ID=3 BombSound="096" (Bomb.FLY_BOMB=3,
+	// not item template 10016). Translate itself has no separate sound in the original.
 	m.EmitLocked("sound", map[string]any{"name": "explosion", "carry": true})
 	m.EmitLocked("impact", impact)
 }

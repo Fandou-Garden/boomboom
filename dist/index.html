@@ -228,9 +228,14 @@
       </section>
 
       <div class="fire-cluster">
-        <!-- SOURCE: WeaponPropBar.drawCells() — the 10016 fly prop is the
-             WeaponPropCell("f") slot (F key) next to the R deputy slot. -->
-        <button id="carryButton" class="carry-key" type="button" aria-label="飞行：传送弹（F）" aria-keyshortcuts="F" aria-pressed="false" title="飞行（原版 10016 传送弹，每回合一次，快捷键 F）">
+        <!-- SOURCE: WeaponPropBar.drawCells() — F slot is WeaponPropCell("f"),
+             next to the R deputy slot. It shows the 10016 item template icon
+             (Pic=2 → corei.swf game.crazyTank.view.Prop2Asset, 61×61).
+             Arming it emits 008 + 039; LocalPlayer.useFlyImp() then sets
+             currentBomb = Bomb.FLY_BOMB = 3, so the fired shell is BallList
+             ID=3: bullet3 (blastout3.swf), ShootSound=023, BombSound=096,
+             blastOutMovie3. 10016 is only the ITEM id, never the ball id. -->
+        <button id="carryButton" class="carry-key" type="button" aria-label="飞行：传送弹（F）" aria-keyshortcuts="F" aria-pressed="false" title="飞行（原版 F 槽传送道具 10016，发射 Ball 3 纸飞机弹，每回合一次，快捷键 F）">
           <kbd class="skill-key" aria-hidden="true">F</kbd>
           <img class="carry-icon" src="assets/skill-10016.png?v=53" alt="" draggable="false">
           <span class="carry-copy">飞行</span>
@@ -380,7 +385,7 @@
       }
       let mainLoaded = false;
       try {
-        await import('./js/main.js?v=55');
+        await import('./js/main.js?v=57');
         mainLoaded = true;
       } catch (error) {
         console.error('前端入口加载失败', error);

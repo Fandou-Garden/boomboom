@@ -230,8 +230,10 @@ function resolveCarryImpactLocked(m, p, ix, iy, impactType) {
   m.lastImpact = impact;
   if (p.owner === 0) m.lastPlayerSummary = `第 ${m.round} 回合 · 传送到落点`;
   m.emit('translate', { actor: p.owner, x: lx, y: landY, shell: p.slot });
-  // SOURCE: BallList ID=10016 BombSound="102"。仍发 sound 事件保持事件序列与
-  // parity/服务端一致，但采样改为这颗传送弹自己的命中音，不再是 039 道具音。
+  // SOURCE: SimpleBomb.bomb() → BallList ID=3 BombSound="096"（飞行弹是
+  // Bomb.FLY_BOMB=3，不是道具模板 10016）。仍发 sound 事件保持事件序列与
+  // parity/服务端一致，采样用这颗弹自己的命中音，不再是 039 道具音。
+  // 传送（TRANSLATE / __transmit）在原版无独立音效，落点只有这一次爆炸音。
   m.emit('sound', { name: 'explosion', carry: true });
   m.emit('impact', impact);
 }

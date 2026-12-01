@@ -47,6 +47,22 @@
 | 失败 | `ExpView` 失败分支 | 064 | `sound-064-lose.mp3` |
 | 受击（仅扣血） | 原版无独立 SoundID | — | **不播放**，爆炸声即受击反馈 |
 | 炮弹出界 / 落地 | 原版无独立 SoundID | — | 不播放额外音效 |
+| 飞行（F 槽）点击 | `WeaponPropBar.as:61` `play("008")` | 008 | `sound-008-ui.mp3` |
+| 飞行道具生效动画 | `GamePlayer.as:515` / `GameLiving.as:1550` `play("039")` | 039 | `sound-039-item.mp3` |
+| 飞行弹发射 | `ShootBombAction.as:156` 读 `BallManager.findBall(currentBomb)`；`LocalPlayer.as:445` 设 `currentBomb=3` → `BallList.xml:4` ID=3 `ShootSound="023"` | **023** | `sound-023-fire-cannon.mp3` |
+| 飞行弹落点 | `SimpleBomb.as:283` 读 `Template.BombSound` → ID=3 `BombSound="096"` | **096** | `sound-096-boom-fly.mp3` |
+
+> **飞行弹用哪个 Ball（重要）**：`10016` 是**道具模板 ID**（`TemplateAlllist.xml` 的
+> F 槽道具，决定图标 `Pic=2` 与使用动画），**不是发射出去的炮弹 ID**。
+> `LocalPlayer.useFlyImp()` 在 `Source Flash/src/game/model/LocalPlayer.as:445`
+> 设置 `currentBomb = 3`（`Bomb.FLY_BOMB`），服务端 `Player.cs:2766` 同样是
+> `SetBall(3)`、`BallMgr.cs:48` `case 3: FLY`。因此发射/落点音必须取
+> `BallList.xml` **ID=3** 的 `023` / `096`。
+> `BallList.xml:476` 的 ID=10016 那一行 `ShootSound="114" BombSound="102"`
+> 属于 10010~10017 备用弹配置，**不参与 F 键飞行弹**；此前误用 114/102 已更正。
+> 飞行过程中无循环音（`FlyingPartical=""`，`SimpleBomb.startMoving()` 无音调用），
+> 传送本身亦无独立音效（`BombAction.as:130` / `GameLiving.as:1132` /
+> `GameLocalPlayer.as:271` 均无 `SoundManager` 调用），落点只有 `096` 一次。
 
 ## 触发规则
 
@@ -95,6 +111,12 @@ ffmpeg -i in.mp3 -af "volume=+0.9dB" -codec:a libmp3lame -b:a 128k out.mp3
 | `sound-102-boom-fruit.mp3` | 102 | `e7ae8feb8dced81d1f263a5ae9cc8dba7df8534a556b84f77c5196872d965f30` |
 | `sound-110-fire-appliance.mp3` | 110 | `b479e2f67205e021d61943fcb6b73e5703c2e884b0cab079253be89726f236fb` |
 | `sound-114-fire-fruit.mp3` | 114 | `a445268b44e986b27bbdea034c9a3de0764ba386983572daed6a13f8ccdff705` |
+| `sound-096-boom-fly.mp3` | 096 | `4d3b55e272a177ad18260421a62c6199e67950c69e4a1cfb4a87beadd4c1bf78` |
+
+> `096` 来源：`Tank.Flash/flash/audio.swf` 的 `Sound096`（FFDec `-export sound`
+> 得到 `26_Sound096.flv`，Nellymoser 22050Hz mono），用 FFmpeg 解码为
+> 44100Hz / 128k MP3 并 `volume=+4.8dB` 归一化到峰值 -2.2dB，与 008/039/023
+> 等既有采样同规格。
 
 ## 进入战斗 / 加载音效（核实结论）
 

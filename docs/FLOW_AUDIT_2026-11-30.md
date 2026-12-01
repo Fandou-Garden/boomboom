@@ -49,7 +49,7 @@ Chrome（浏览器触屏模拟，非真机）里走普通玩家入口。
 | --- | --- | --- | --- |
 | 图标 | `corei.swf` Prop2Asset（10016/Pic=2） | `assets/skill-10016.png` | 已核实：逐字节相同 |
 | 选中 | `LocalPlayer.useFlyImp()`：点一次选中、每回合一次 | `useCarryShortcut()` | 已核实：触屏点一次即 `carryArmed=true`、`aria-pressed=true`、再点不取消 |
-| 音效时机 | 选中 039 / 出手 114 / 落点 102（`BallList.xml` 10016 ShootSound/BombSound） | `sound.play('carry'/'fire'/'explosion')` | 已核实：`tests/plane_touch.mjs` 12/12 通过，三处各响一次 |
+| 音效时机 | 点击 008 / 道具动画 039 / 出手 **023** / 落点 **096**（`BallList.xml` **ID=3**，非模板 10016 的 114/102） | `sound.play('select'/'carry'/'fire'/'explosion')` | 2026-12-01 更正：飞行弹是 `Bomb.FLY_BOMB=3`；原记录误用 10016 弹配置 |
 
 ## 6. 暂停 / 结束 / 结算
 
