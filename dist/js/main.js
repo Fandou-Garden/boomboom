@@ -1899,7 +1899,8 @@ function showResult(data) {
     </div>
   `;
   setupResultCards(win, data);
-  els.modalAction.textContent = dataApi.isServer() ? '返回房间' : '再战一局';
+  els.modalAction.textContent = (dataApi.isServer() || window.__GUNNY_ROOM_UI__?.isLocalRoom?.())
+    ? '返回房间' : '再战一局';
   els.modalClose.hidden = true;
   els.modal.hidden = false;
   lastFrame = performance.now();
@@ -2000,7 +2001,13 @@ function quitBattleFromPause() {
     showToast('已结束本局 · 回到房间', { duration: 2400 });
     return;
   }
+  // SOURCE: SmallMapTitleBar.__responseHandler() → sendGamePlayerExit()
+  // → GAME_ROOM_REMOVEPLAYER，回到原房间且 RoomManager.current 保留。
   releaseOfflineBattle('quit');
+  if (window.__GUNNY_ROOM_UI__?.returnToRoom?.()) {
+    showToast('已结束本局 · 回到房间', { duration: 2400 });
+    return;
+  }
   openMapPicker();
   showToast('已结束本局 · 重新选图开下一局', { duration: 2600 });
 }
@@ -2011,7 +2018,25 @@ function restartMatch() {
   if (dataApi.isServer() && window.__GUNNY_SERVER_UI__?.returnToRoom) {
     window.__GUNNY_SERVER_UI__.returnToRoom();
     return;
-  }  // Drop any death presentation state so the next match starts at age 0 and a
+  }
+  // SOURCE: TakeOutCardController.setState() → StateManager.setState(原房间)，
+  // RoomManager.current 不 reset —— 回房后可直接换图换武器开下一局。
+  if (window.__GUNNY_ROOM_UI__?.returnToRoom?.()) {
+    deathClocks.clear();
+    pendingResult = null;
+    window.clearInterval(resultCardTimer);
+    resultCardTimer = 0;
+    clearTimeout(flashTimer);
+    input?.cancelAll('restart');
+    els.modal.classList.remove('is-result');
+    els.modal.hidden = true;
+    modalMode = 'help';
+    releaseOfflineBattle('restart');
+    window.__GUNNY_ROOM_UI__.returnToRoom();
+    sound.play('008');
+    return;
+  }
+  // Drop any death presentation state so the next match starts at age 0 and a
   // stale settlement can never appear mid-game.
   deathClocks.clear();
   pendingResult = null;
@@ -3372,10 +3397,10 @@ let battleRetry = null;
  * 避免重载时提前拉取默认地图或上一次选中的地图。URL 的 ?map= 仍同步到选中
  * 地图（replaceState，不重载），让 standalone-api 的碰撞加载读到正确 id。
  */
-async function enterBattle(mapId, { wantWeaponPicker = false } = {}) {
+async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } = {}) {
   if (battleActive || battleEntering) return true;
   battleEntering = true;
-  battleRetry = () => enterBattle(mapId, { wantWeaponPicker });
+  battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId });
   const id = String(mapId);
   battleMapId = id;
   const t0 = performance.now();
@@ -3410,11 +3435,15 @@ async function enterBattle(mapId, { wantWeaponPicker = false } = {}) {
     game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
     // 碰撞数据解压 + 引擎初始化 + 首帧快照，全部就绪后才开局。
     await game.ready();
+    // 个人房间选中的武器在开局前落到权威引擎（等价于原版 slot 6 主武器
+    // 随 GAME_START 下发后再 RoomLoadingState → GameView）。必须在玩家
+    // 出手前完成，否则这一局用的是默认武器。
+    if (weaponId && game.weapon !== weaponId) game.selectWeapon(weaponId);
     setLoadProgress(96);
 
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=53')
+      void import('./recommendation-client.js?v=55')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: id,
           getCraters: () => terrain?.craters || [],
@@ -3523,6 +3552,21 @@ function prepareLoadingScreen() {
   setLoadProgress(6);
   // 音频由整页首次手势统一解锁，加载页不再额外堆放按钮。
   return true;
+}
+
+/**
+ * 静态站的房间层由 index.html 在 main.js 之后 import；boot 是异步的，
+ * 等一小会儿让房间钩子挂载，避免先闪一下选图面板再切房间。
+ * SOURCE: 原版 DDT.lunch() → StartupResourceLoader CORE_SETUP_COMPLETE
+ * → StateManager.setState(MAIN/ROOM)，房间是首屏之后的第一个可交互状态。
+ */
+async function waitForPersonalRoom(timeoutMs = 2500) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < timeoutMs) {
+    if (window.__GUNNY_ROOM_UI__?.isLocalRoom?.()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  return !!window.__GUNNY_ROOM_UI__?.isLocalRoom?.();
 }
 
 async function boot() {
@@ -3672,16 +3716,21 @@ async function boot() {
     window.setTimeout(hideLoadingScreen, 220);
     sound.preload();
     // 阶段1只决定「入口UI」，不启动战斗、不启动 frame：
-    //  - 服务端版：房间层由 initServerMode 显示，等「开始战斗」再 enterBattle；
-    //  - 离线无 ?map=：先显示选图面板，点「进入战场」再 enterBattle；
-    //  - 离线 ?map= 直达 / test / cheat：自动进入战斗。
+    //  - 服务端版 / 静态站普通入口：房间层由 initServerMode 显示，
+    //    房内选图选武器，等「开始战斗」才 enterBattle；
+    //  - ?map= / test / cheat：保持原直达战斗或选图面板，供既有测试使用。
     const serverMode = dataApi.isServer();
-    // 离线版只要没有明确 ?map=，一律先选图（含 test 模式）——「进入战场」
-    // 才是加载完整地图资源的触发点。作弊模式直达；服务端版等「开始战斗」。
-    const showMapPicker = !hasExplicitMap && !isCheat && !serverMode;
+    const personalRoom = !serverMode && !hasExplicitMap && !isCheat
+      && params.get('test') !== '1' && await waitForPersonalRoom();
+    const showMapPicker = !hasExplicitMap && !isCheat && !serverMode && !personalRoom;
     if (serverMode) {
       els.weaponPicker.hidden = true;
       showToast('房间已就绪 · 选择地图与武器后开始战斗', { duration: 5200 });
+    } else if (personalRoom) {
+      // 房间层已经 showLayer()，这里不要再弹选图/武器面板。
+      els.weaponPicker.hidden = true;
+      closeMapPicker();
+      showToast('房间已就绪 · 选好地图和武器后点开始', { duration: 5200 });
     } else if (showMapPicker) {
       openMapPicker();
       showToast('开局先选地图 · 封面已全部就绪', { duration: 4200 });
@@ -3711,8 +3760,9 @@ window.__GUNNY_HOOKS__ = {
   restartMatch,
   showToast,
   /** 房间「开始战斗」：资源就绪后才开局计时。 */
-  enterBattle: (mapId) => enterBattle(mapId),
+  enterBattle: (mapId, options) => enterBattle(mapId, options),
   battleState: () => ({ active: battleActive, entering: battleEntering, mapId: battleMapId,
+    weaponId: game?.weapon || null,
     error: window.__GUNNY_BATTLE_ERROR__ || '', retry: !!battleRetry }),
   retryBattle: () => battleRetry?.(),
   playSound: (name, weapon = null, pow = false, carry = false) => sound.play(name, weapon, false, pow, carry),

@@ -18,6 +18,9 @@
  *    1/2 号强化石槽、3 神恩符槽、4 幸运符槽在单机规则下置灰禁用。
  */
 import { dataApi } from './data-api.js?v=53';
+import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=53';
+import { loadSave } from './save.js?v=53';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -80,6 +83,68 @@ function weaponIconOf(w) {
   const id = String(w?.weaponId || '');
   if (w?.icon) return w.icon;
   return ROOM_WEAPON_ICONS.has(id) ? `assets/weapon-${id}.png` : '';
+}
+
+// ---------------------------------------------------------------- 离线个人房间
+/**
+ * SOURCE: StateManager.isExitRoom() + TakeOutCardController.setState()
+ * 结算回房时目标 state 是 MATCH_ROOM/CHALLENGE_ROOM，isExitRoom() 返回 false，
+ * 因此 RoomManager.current 不 reset —— 地图与房间设置完整保留到下一局。
+ * 静态站没有服务端，这里用 localStorage 扮演同一份「RoomManager.current」。
+ *
+ * SOURCE: RoomInfo.mapId 的 setter 派发 RoomEvent.MAP_CHANGED；
+ * BaseRoomView.checkCanStartGame() 检查 slot 6 主武器后才 sendGameStart()。
+ * 因此离线房间同样把「选中地图 + 当前武器」作为唯一持久状态。
+ */
+const LOCAL_ROOM_KEY = 'boomboom.local-room.v1';
+/** 普通入口一律进个人房间；?map= / test / cheat 保留直达战斗，供既有测试使用。 */
+const isLocalRoom = () => !dataApi.isServer()
+  && !params.has('map')
+  && params.get('test') !== '1'
+  && params.get('cheat') !== '1';
+
+function readLocalRoom() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(LOCAL_ROOM_KEY) || '{}') || {}; } catch { /* 首次进入 */ }
+  const mapId = MAPS.some((m) => m.id === String(saved.mapId)) ? String(saved.mapId) : DEFAULT_MAP_ID;
+  const weaponId = WEAPON_ORDER.includes(saved.weaponId) ? saved.weaponId : 'sbrick-1';
+  const save = loadSave();
+  const map = getMap(mapId);
+  return {
+    mapId,
+    mapName: map?.name || '',
+    playerName: save?.playerName || '本地玩家',
+    wallet: { coins: Number(save?.coins || 0), items: [{ quantity: Number(save?.stones || 0) }] },
+    maps: MAPS.map((m) => ({ ...m })),
+    weapons: WEAPON_ORDER.map((id) => ({
+      id,
+      weaponId: id,
+      label: WEAPON_DEFS[id]?.label || id,
+      level: 0,
+      icon: `assets/weapon-${id}.png`,
+      normalBallId: WEAPON_DEFS[id]?.ballId || '',
+      specialBallId: WEAPON_DEFS[id]?.specialBallId || '',
+      equipped: id === weaponId,
+    })),
+    equipped: {
+      weaponId,
+      label: WEAPON_DEFS[weaponId]?.label || weaponId,
+      level: 0,
+      attackPrecise: 0,
+      attack: 0,
+    },
+    bot: { label: '弱机器人', angle: 45, force: 70, attackScale: 1 },
+    pendingReward: null,
+    lastResult: null,
+  };
+}
+
+/** 写回「RoomManager.current」后重新派生整份房间视图，保证武器高亮同步。 */
+function persistLocalRoom(patch) {
+  const cur = readLocalRoom();
+  const next = { mapId: cur.mapId, weaponId: cur.equipped.weaponId, ...patch };
+  try { localStorage.setItem(LOCAL_ROOM_KEY, JSON.stringify(next)); } catch { /* 隐私模式 */ }
+  return readLocalRoom();
 }
 
 /** 顶部钱包 chip 始终显示服务端余额（刷新/重启后一致）。 */
@@ -388,6 +453,11 @@ function renderRoom(room) {
   state.room = room;
   paintWalletChips(room.wallet);
   $('ddtPlayerName').textContent = room.playerName || '本地玩家';
+  if (isLocalRoom()) {
+    // 个人房间：原版 RoomManager.current 单房间语义，房号固定 1。
+    const roomNo = state.layer?.querySelector('.room-head-title b');
+    if (roomNo) roomNo.textContent = '1';
+  }
 
   $('ddtWallet').innerHTML = `
     <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=53" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
@@ -417,7 +487,7 @@ function renderRoom(room) {
   }).join('');
 
   $('ddtBot').innerHTML = `
-    <div class="ddt-label">弱机器人（服务端固定规则）</div>
+    <div class="ddt-label">弱机器人（${isLocalRoom() ? '本地引擎规则' : '服务端固定规则'}）</div>
     <div class="ddt-bot-row">
       <div><b>${esc(room.bot.label)}</b><small>角度 ${room.bot.angle}° · 力度 ${room.bot.force} · 攻击倍率 ${room.bot.attackScale}</small>
       <small>不接大模型 · 无必中与额外伤害</small></div></div>`;
@@ -645,15 +715,23 @@ async function onLayerClick(event) {
     if (action === 'map') {
       const mapId = target.dataset.map;
       // 点卡片只更新选中态与预览（完整战斗资源留到开始战斗）。
+      // SOURCE: RoomInfo.mapId setter → RoomEvent.MAP_CHANGED；只改房间状态。
+      if (isLocalRoom()) { renderRoom(persistLocalRoom({ mapId })); return; }
       const room = await dataApi.setMap(mapId);
       renderRoom(room);
       return;
     }
     if (action === 'weapon') {
+      // SOURCE: RoomPlayer.currentWeapInfo ← PlayerInfo.WeaponID（slot 6 主武器）。
+      if (isLocalRoom()) {
+        renderRoom(persistLocalRoom({ weaponId: target.dataset.weapon }));
+        return;
+      }
       renderRoom(await dataApi.equipWeapon(target.dataset.weapon));
       return;
     }
     if (action === 'open-forge') {
+      if (isLocalRoom()) { setStatus('个人房间的铁匠铺暂未接入'); return; }
       state.forgeOpen = true;
       $('ddtRoom').hidden = true;
       $('ddtForge').hidden = false;
@@ -786,20 +864,27 @@ async function doStrengthen(button) {
 
 async function startBattle(button) {
   button.disabled = true;
-  const mapId = state.room?.mapId;
+  const local = isLocalRoom();
+  const loadout = local ? readLocalRoom() : null;
+  const mapId = local ? loadout.mapId : state.room?.mapId;
   try {
+    // SOURCE: BaseRoomView.__startClick() → checkCanStartGame() → startGame()
+    // → sendGameStart() → RoomLoadingState（加载所选地图）→ GameView。
     // 「开始战斗」是明确的战斗意图：先加载选中地图的完整资源并等游戏就绪，
-    // 资源就绪后才让服务端开局计时（避免加载期间倒计时空转）。
+    // 资源就绪后才开局计时（避免加载期间倒计时空转）。
     setStatus('正在加载地图资源…', false);
     const ready = window.__GUNNY_HOOKS__?.enterBattle
-      ? await window.__GUNNY_HOOKS__.enterBattle(mapId)
+      ? await window.__GUNNY_HOOKS__.enterBattle(mapId,
+        local ? { weaponId: loadout.equipped.weaponId } : undefined)
       : true;
     if (!ready) {
       setStatus('地图加载失败，请点击重试', true);
       return;
     }
-    const result = await dataApi.startBattle();
-    state.currentBattleId = result.battleId;
+    if (!local) {
+      const result = await dataApi.startBattle();
+      state.currentBattleId = result.battleId;
+    }
     // 原版 GameViewBase 按 LoadMapsItems.xml 的 BackMusic 播放战斗音乐；
     // 地图编号 ≠ 音乐编号（如 1157 -> 1071），映射见 audio-scenes.js。
     window.__GUNNY_HOOKS__?.audioScene?.('battle', mapId);
@@ -1045,13 +1130,37 @@ function createHooks() {
 
 export async function initServerMode() {
   createHooks();
-  if (!dataApi.isServer()) return; // 站点版：保持原样，不叠加任何 UI
+  const local = isLocalRoom();
+  if (!dataApi.isServer() && !local) return; // ?map= / test / cheat 直达战斗，保持原样
 
   buildLayer();
 
   // 先把房间骨架显示出来，再去取房间数据：首屏不再被「战斗加载」画面盖住，
   // 用户打开页面看到的就是房间，席位/武器等内容随后填充（通常不到一帧网络往返）。
   showLayer();
+
+  // 静态站没有服务端，房间层由本地状态驱动。暴露给 main.js：暂停结束 / 结算
+  // 翻牌后回房都走同一个入口，等价于原版 TakeOutCardController.setState()
+  // → StateManager.setState(MATCH_ROOM) 且 RoomManager.current 不重置。
+  if (local) {
+    window.__GUNNY_ROOM_UI__ = {
+      isLocalRoom: () => true,
+      returnToRoom() {
+        if (!state.layer) return false;
+        state.room = readLocalRoom();
+        renderRoom(state.room);
+        showLayer();
+        return true;
+      },
+      getLoadout() {
+        const room = readLocalRoom();
+        return { mapId: room.mapId, weaponId: room.equipped.weaponId };
+      },
+    };
+    renderRoom(readLocalRoom());
+    showLayer();
+    return;
+  }
 
   dataApi.on('wallet', (wallet) => paintWalletChips(wallet));
   dataApi.on('room', (room) => {
