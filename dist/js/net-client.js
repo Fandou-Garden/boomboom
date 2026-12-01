@@ -60,6 +60,12 @@ export class RemoteMatch {
     this.selectedSkill = null;
     this.selectedBuffs = [];
     this.skillUses = {};
+    // Skill cards are paid/highlighted optimistically. A snapshot captured
+    // before the server processed the skill command still carries the old
+    // counters; applying it would make the just-pressed card blink off. Hold
+    // the local skill block until the server echoes this press (or a short
+    // window expires), mirroring the `_pendingWeapon` guard below.
+    this._pendingSkill = null;
     this.powSelected = false;
     // SOURCE: FlyCommand / UseFlySkill — carry (fly/teleport) ball state.
     this.carryArmed = false;
@@ -264,11 +270,28 @@ export class RemoteMatch {
     this.lastPlayerSummary = s.lastPlayerSummary || '—';
     this.lastPower = s.lastPower ?? null;
     this.winner = s.winner ?? null;
-    this.selectedSkill = s.selectedSkill || null;
-    this.selectedBuffs = Array.isArray(s.selectedBuffs) ? s.selectedBuffs : [];
-    this.skillUses = s.skillUses || {};
-    this.skillPlayed = s.skillPlayed || {};
-    this.attackStacks = s.attackStacks || 0;
+    // A skill press spends a card and lights the slot locally at once. Keep
+    // that optimistic state through any stale snapshot captured before the
+    // server applied the command; otherwise the slot blinks off for the whole
+    // command round-trip. The guard clears on the first snapshot that echoes
+    // the press or after a bounded window if the server never answers.
+    let staleSkill = false;
+    if (this._pendingSkill) {
+      const p = this._pendingSkill;
+      const echoed = (s.skillPlayed?.[p.id] || 0) >= p.played;
+      if (echoed || nowMs >= p.until || s.round !== p.round) {
+        this._pendingSkill = null;
+      } else {
+        staleSkill = true;
+      }
+    }
+    if (!staleSkill) {
+      this.selectedSkill = s.selectedSkill || null;
+      this.selectedBuffs = Array.isArray(s.selectedBuffs) ? s.selectedBuffs : [];
+      this.skillUses = s.skillUses || {};
+      this.skillPlayed = s.skillPlayed || {};
+      this.attackStacks = s.attackStacks || 0;
+    }
     // Keep a just-selected weapon stable against in-flight stale snapshots.
     if (this._pendingWeapon && nowMs < this._pendingWeaponUntil && s.weapon !== this._pendingWeapon) {
       // ignore the stale weapon from this snapshot
@@ -293,7 +316,9 @@ export class RemoteMatch {
       this.energy = s.energy || 0;
     }
     // Stamina is a real resource now (skills spend it); mirror the engine value.
-    this.stamina = Number.isFinite(s.stamina) ? s.stamina : BATTLE.staminaMax;
+    // During the skill guard the local copy already reflects the card's cost,
+    // so a stale snapshot must not refund it visually.
+    if (!staleSkill) this.stamina = Number.isFinite(s.stamina) ? s.stamina : BATTLE.staminaMax;
     this.healsRemaining = s.healsRemaining ?? 0;
     this.countdown = s.countdown ?? 0;
     this.showCountdown = !!s.showCountdown;
@@ -723,6 +748,9 @@ export class RemoteMatch {
     if (Number.isFinite(this.stamina)) this.stamina = Math.max(0, this.stamina - cost);
     this.skillPlayed = { ...(this.skillPlayed || {}) };
     this.skillPlayed[id] = (this.skillPlayed[id] || 0) + 1;
+    // Guard this press until the authoritative snapshot echoes it. Bounded so
+    // a dropped command can never freeze the HUD permanently.
+    this._pendingSkill = { id, played: this.skillPlayed[id], round: this.round, until: performance.now() + 1500 };
     if (def?.kind === 'boost') {
       this.selectedBuffs = [...this.selectedBuffs, id];
     } else {
@@ -881,6 +909,7 @@ export class RemoteMatch {
     this._localCharging = false;
     this.charging = false;
     this.force = 0;
+    this._pendingSkill = null;
     this.angle = this.weapons.find((w) => w.id === this.weapon)?.startAngle ?? CONTROLS.startAngle;
     this._post({ type: 'restart' });
   }
