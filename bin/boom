@@ -1,7 +1,8 @@
 #!/bin/sh
 # boom — 快速编译校验 + 重启弹弹堂 Node 服务端 + 打开前端开始游戏。
-# 用法: boom [stop|status|logs|go]
+# 用法: boom [dev|stop|status|logs|go]
 #   无参数   = 编译校验 -> 停旧服务 -> 起 Node 服务 -> 打开浏览器
+#   dev      = 同步站点并重新部署发布到云端，终端输出连接
 #   stop     = 只停服务
 #   status   = 查看运行状态
 #   logs     = 查看服务日志
@@ -127,12 +128,18 @@ case "${1:-start}" in
     fi
     ;;
   logs|log) tail -n 100 -f "$LOG_FILE" 2>/dev/null || echo "无日志文件：$LOG_FILE";;
+  dev|deploy)
+    echo "== 同步 dist/ -> deploy/site/ =="
+    rsync -a --delete --exclude '.DS_Store' --exclude 'screenshots' "$ROOT/dist/" "$ROOT/deploy/site/"
+    python3 "$ROOT/bin/boom-deploy.py"
+    ;;
   go) stop_server; start_server; open_url;;
   -h|--help|help)
     cat <<'TXT'
-用法: boom [stop|status|logs|go]
+用法: boom [dev|stop|status|logs|go]
 
   boom       编译校验 -> 重启 Node 服务 -> 打开前端开始游戏
+  boom dev   同步 dist/ 到 deploy/site，重新部署发布到云端并输出连接
   boom go    跳过编译校验，直接重启并打开（最快）
   boom stop  停止服务
   boom status 查看运行状态
