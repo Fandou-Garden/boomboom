@@ -3493,13 +3493,17 @@ export async function boot() {
     exposeTestApi();
     if (isCheat) setupCheatPanel();
     syncOrientationNotice();
-    setLoadProgress(100);
     paintWallet();
     sound.exitBattleLoading();
     sound.preload();
     els.weaponPicker.hidden = true;
-    const { initServerMode } = await import('./server-mode.js?v=58');
+    // 进度不到 100 就先淡出加载页，会在房间木框/座位/武器图标/地图预览还没
+    // 解码完时露出只有文字的绿底房间。initServerMode 现在会等房间首屏素材
+    // 全部解码成功后才 showLayer 并 resolve，所以 100% 与隐藏加载页都推到
+    // 它之后，加载页淡出时房间已一次性完整可见。
+    const { initServerMode } = await import('./server-mode.js?v=59');
     await initServerMode();
+    setLoadProgress(100);
     hideLoadingScreen();
   } catch (error) {
     window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);

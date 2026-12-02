@@ -881,6 +881,49 @@ function hideLayer() {
   if (state.layer) state.layer.hidden = true;
 }
 
+/**
+ * 等房间首屏可见素材加载并解码成功：座位/人物/主插画/道具栏/观战位/武器图标/
+ * 所选地图缩略图，以及 CSS border-image 的木框（.room-frame/.room-shell 用同一张
+ * room-frame.png，单等 <img> 会漏掉它）。只等首屏可见区：选图弹窗(#roomMapPicker)
+ * 与铁匠铺(#ddtForge)默认 hidden，其内图片按需加载，不进首屏等待。
+ * 关键图片 404/大小写错误 → reject，冒泡到 boot() 的 fatal 重试面板。
+ */
+async function waitRoomFirstScreen() {
+  const layer = state.layer;
+  if (!layer) return;
+  const room = $('ddtRoom');
+  if (!room) return;
+  const imgs = Array.from(room.querySelectorAll('img')).filter((img) => {
+    if (img.closest('#roomMapPicker')) return false;
+    if (img.closest('#ddtForge')) return false;
+    return true;
+  });
+  // CSS border-image 的木框图片，<img> 等不到，单独建一个 Image 等。
+  const frame = new Image();
+  frame.src = 'assets/room/room-frame.png';
+  imgs.push(frame);
+  await Promise.all(imgs.map(decodeRoomImage));
+}
+
+function decodeRoomImage(img) {
+  const src = img.currentSrc || img.src;
+  if (!src) return Promise.resolve();
+  if (img.complete && img.naturalWidth > 0) return Promise.resolve(img.decode().catch(() => {}));
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      img.removeEventListener('load', onLoad);
+      img.removeEventListener('error', onError);
+    };
+    const onLoad = () => { cleanup(); img.decode().then(resolve, () => resolve()); };
+    const onError = () => {
+      cleanup();
+      reject(new Error(`房间首屏素材加载失败：${src}。请检查部署路径与文件名大小写。`));
+    };
+    img.addEventListener('load', onLoad, { once: true });
+    img.addEventListener('error', onError, { once: true });
+  });
+}
+
 /** 结算弹窗「再战一局」在服务端模式下改为返回房间。 */
 let leaving = false;
 export async function returnToRoom({ replay = false } = {}) {
@@ -1109,6 +1152,9 @@ export async function initServerMode() {
   const local = isLocalRoom();
 
   buildLayer();
+  // 房间层先隐藏，等首屏素材就绪后再一次性 showLayer，避免加载页淡出时
+  // 露出只有文字、没有木框/座位/武器图标/地图预览的半成品房间。
+  if (state.layer) state.layer.hidden = true;
 
   // 静态站没有服务端，房间层由本地状态驱动。暴露给 main.js：暂停结束 / 结算
   // 翻牌后回房都走同一个入口，等价于原版 TakeOutCardController.setState()
@@ -1123,6 +1169,7 @@ export async function initServerMode() {
       },
     };
     renderRoom(readLocalRoom());
+    await waitRoomFirstScreen();
     showLayer();
     return;
   }
@@ -1142,8 +1189,9 @@ export async function initServerMode() {
     if (state.forgeOpen) renderForge(forge);
   });
 
+  let room;
   try {
-    let room = await dataApi.getRoom();
+    room = await dataApi.getRoom();
     // 刷新后从可选图的房间重新开始，释放页面离开时的战斗会话。
     if (room.status === 'battle' || room.status === 'result') room = await dataApi.leaveBattle();
     // 服务端房间状态是权威。URL 的 ?map= 只做展示同步（replaceState，不重载），
@@ -1155,13 +1203,16 @@ export async function initServerMode() {
       next.searchParams.set('map', room.mapId);
       history.replaceState(null, '', next.href);
     }
-    renderRoom(room);
-    showLayer();
   } catch (error) {
     console.error('[ddt] 房间初始化失败', error);
     setStatus(`房间加载失败：${error.message}`, true);
     showLayer();
+    return;
   }
+  renderRoom(room);
+  // 首屏素材失败不让服务端 catch 吞掉：冒泡到 boot() 的 fatal 重试面板。
+  await waitRoomFirstScreen();
+  showLayer();
 }
 
 export default { initServerMode, renderServerCards, returnToRoom, paintWalletChips };
