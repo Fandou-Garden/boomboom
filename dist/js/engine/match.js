@@ -66,6 +66,8 @@ export class Match {
     this.draftRng = new GoRand((Number(seed) | 0) ^ 0x44524146);
     this.seq = 0;
     this.eventLog = [];
+    // 副本元数据由 GunnyEngine.init(...,setup) 注入；普通对战保持 null。
+    this.pve = null;
     this.actors = [];
     this.shots = [];
     this.queuedShots = [];
@@ -819,6 +821,47 @@ export class Match {
 
   defeatLocked(a) {
     if (!a.alive) return;
+    // 副本阶段切换：1173 巴罗夫死亡只是“过关”，不是最终胜负，交给宿主转场；
+    // 1176 的 1105→1106 则在同一地图内即时换阶段，只有第二阶段死亡才判胜。
+    if (a.index === 1 && this.pve && !this.pve.transitioned) {
+      if (this.pve.stageId === 'barlow') {
+        this.pve.stageCleared = true;
+        this.pve.transitioned = true;
+        this.phase = 'over';
+        this.timer = 0;
+        this.countdown = 0;
+        this.showCountdown = false;
+        this.emit('pve_stage', {
+          dungeonId: this.pve.dungeonId, from: this.pve.stageId,
+          to: this.pve.next || 'king', mapId: '1076',
+        });
+        return;
+      }
+      if (this.pve.phases && this.pve.phaseIndex + 1 < this.pve.phases.length) {
+        const phase = this.pve.phases[this.pve.phaseIndex + 1];
+        this.pve.phaseIndex += 1;
+        a.alive = true;
+        a.hp = phase.hp;
+        a.maxHp = phase.hp;
+        a.name = phase.bossName;
+        a.id = phase.npcId;
+        a.subtitle = '第二阶段';
+        a.falling = false;
+        a.grounded = true;
+        a.tombY = undefined;
+        a.tombStartY = undefined;
+        a.tombSlope = undefined;
+        a.slope = this.terrain.slopeAt(a.x, a.y, 22);
+        this.pendingWinner = null;
+        this.emit('sound', { name: 'death' });
+        this.emit('pve_phase', {
+          dungeonId: this.pve.dungeonId, stageId: this.pve.stageId,
+          npcId: phase.npcId, name: phase.bossName, hp: phase.hp,
+          telegraph: '马迪亚斯不要再控制我！', windupMs: 3000,
+        });
+        return;
+      }
+    }
     const ground = this.terrain.findGroundY(Math.trunc(a.x), Math.trunc(a.y) - 1, this.terrain.height - 1);
     a.tombY = ground.ok ? ground.y : this.terrain.height - 1;
     a.tombStartY = Math.min(a.y, a.tombY);

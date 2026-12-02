@@ -165,9 +165,11 @@ class DataApi {
     return result.room;
   }
 
-  async startBattle() {
+  async startBattle(payload = {}) {
     if (!this.isServer()) return null;
-    return this.request('/api/server/room/start', { method: 'POST', body: {} });
+    // 只允许副本 ID，关卡与地图由服务端校验派生。
+    const body = payload?.dungeonId === undefined ? {} : { dungeonId: payload.dungeonId };
+    return this.request('/api/server/room/start', { method: 'POST', body });
   }
 
   async leaveBattle() {

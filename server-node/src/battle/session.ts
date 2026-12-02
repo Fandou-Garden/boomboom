@@ -8,6 +8,7 @@
  * 战斗状态只走这条既有链路；WebSocket 只广播房间/钱包/奖励盘等低频事件。
  */
 import { config } from '../config.js';
+import { pveEngineSetup } from '../engine-loader.js';
 import type { Broadcaster } from '../services.js';
 import { GameStore } from '../services.js';
 import { EngineHost } from './engine-host.js';
@@ -84,13 +85,16 @@ export class BattleSession {
     return () => { this.subs.delete(id); };
   }
 
-  /** 房间点击「开始战斗」。 */
-  start(): any {
+  /** 房间点击「开始战斗」。payload 只允许携带副本 ID。 */
+  start(payload: any = {}): any {
     if (this.state === 'active' && this.battleId) {
       return { ok: true, battleId: this.battleId, resumed: true };
     }
-    const setup = this.store.startBattle();
-    this.host.initBattle(setup.mapId, setup);
+    const setup = this.store.startBattle(payload);
+    // 普通对战的 setup.pveSetup 为 null；副本的关卡由服务端从副本 ID 派生。
+    const pveSetup = setup.pveSetup
+      || (setup.dungeonId && setup.stageId ? pveEngineSetup(setup.dungeonId, setup.stageId, setup.seed) : null);
+    this.host.initBattle(setup.mapId, { ...setup, pveSetup });
     this.state = 'active';
     this.battleId = setup.battleId;
     this.settled = false;
@@ -100,9 +104,13 @@ export class BattleSession {
       battleId: setup.battleId, mapId: setup.mapId,
       weaponId: setup.weaponId, weaponLevel: setup.weaponLevel,
       weaponAttack: setup.weaponAttack, botAttack: setup.botAttack,
+      dungeonId: setup.dungeonId || null, stageId: setup.stageId || null,
     });
     this.broadcast('room', this.store.room());
-    return { ok: true, battleId: setup.battleId, resumed: setup.resumed ?? false };
+    return {
+      ok: true, battleId: setup.battleId, resumed: setup.resumed ?? false,
+      dungeonId: setup.dungeonId || null, stageId: setup.stageId || null,
+    };
   }
 
   /** 返回房间（未翻完的奖励盘保留，下一次回房间给出继续领取入口）。 */
@@ -178,6 +186,9 @@ export class BattleSession {
 
     const events = this.host.eventsSince(this.lastEventSeq);
     if (events.length) this.lastEventSeq = events[events.length - 1].seq;
+    // 先取走旧关事件，再把权威引擎切到国王关；stage 事件仍会随 events 广播，
+    // 客户端据此卸载旧场景并加载 1076，不会提前触发最终结算。
+    this.maybeAdvancePveStage();
     const snap = this.currentState();
     if (!snap || this.subs.size === 0) return;
 
@@ -203,6 +214,33 @@ export class BattleSession {
       if (changed) sub.send('state', statePayload);
       sub.lastSeq = this.lastEventSeq;
     }
+  }
+
+  /**
+   * 1173 巴罗夫死亡只推进关卡：沿用同一条 battle 记录，不生成奖励盘。
+   * 权威引擎切到 1076/NPC1105 后，前端用已经收集的 pve_stage 事件重载场景。
+   */
+  private maybeAdvancePveStage(): void {
+    const pve = this.host.match?.pve;
+    if (!pve?.stageCleared || pve.transitionAcknowledged || !this.battleId) return;
+    pve.transitionAcknowledged = true;
+    const nextId = pve.next;
+    const advanced = this.store.advanceBattleStage(this.battleId, nextId);
+    const setup = this.host.currentSetup;
+    if (!setup) return;
+    const pveSetup = pveEngineSetup(pve.dungeonId, advanced.stageId, setup.seed);
+    this.host.initBattle(advanced.mapId, {
+      ...setup, mapId: advanced.mapId, stageId: advanced.stageId, pveSetup,
+    });
+    this.state = 'active';
+    this.settled = false;
+    this.paused = false;
+    this.resetEventCursors();
+    this.broadcast('pve_stage', {
+      battleId: this.battleId, dungeonId: pve.dungeonId,
+      from: pve.stageId, to: advanced.stageId, mapId: advanced.mapId,
+    });
+    this.broadcast('room', this.store.room());
   }
 
   /** 胜负由服务端在引擎判定后落库，并创建奖励盘；前端无法指定结果。 */

@@ -334,7 +334,8 @@ test('旧存档迁移：WAL 安全副本 + 资产保留 + 004 一次性重算 + 
     assert.deepEqual(after.boards, before.boards, '旧奖励盘 cards_json 不得重新抽取或改写');
     assert.deepEqual(after.boardMeta, [{ id: 'board_legacy', pool_version: 'legacy-v1', rules_version: 'legacy-v1' }],
       '旧盘保留 legacy-v1 配置版本');
-    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4, 5, 6, 7]);
+    // 008 为啵咕王城双关副本新增 dungeon_id / stage_id；旧存档两列为 NULL，资产不变。
+    assert.deepEqual(after.migrations.map((r) => r.version), [1, 2, 3, 4, 5, 6, 7, 8]);
 
     // --- 6) 重复启动：迁移不重复执行，不二次加成、不重复发物品、不重复写备份 ---
     const port2 = await freePort();

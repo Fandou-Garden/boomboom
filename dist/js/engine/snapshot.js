@@ -27,6 +27,12 @@ export function buildSnapshot(m) {
     enemyWeapon: m.enemyWeaponId,
     weapons: WEAPON_ORDER.map((id) => ({ ...WEAPON_DEFS[id] })),
     actors: m.actors.map(actorJson),
+    pve: m.pve ? {
+      dungeonId: m.pve.dungeonId, stageId: m.pve.stageId, mission: m.pve.mission,
+      mapId: m.pve.mapId, phaseIndex: m.pve.phaseIndex,
+      bossName: m.actors[1]?.name || m.pve.bossName || '',
+      stageCleared: !!m.pve.stageCleared,
+    } : null,
     shots: !m.throwRemaining && m.shots.length ? m.shots.map(copyProjectile) : null,
     shot: !m.throwRemaining && m.shot ? copyProjectile(m.shot) : null,
     lastImpact: m.lastImpact,

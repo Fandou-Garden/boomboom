@@ -245,6 +245,7 @@ export class RemoteMatch {
     this.phase = s.phase;
     this.turn = s.turn;
     this.round = s.round;
+    this.pve = s.pve || null;
     this.enemyAimElapsed = s.enemyAimElapsed || 0;
     this.previousWind = Number.isFinite(s.previousWind) ? s.previousWind : null;
     const nowMs = performance.now();
@@ -494,8 +495,11 @@ export class RemoteMatch {
       return;
     }
     if (type === 'sound' && data.name === 'fire') this._spawnMuzzle(data);
+    // PvE 的预警/阶段/转场是权威事件，必须送到 main.js 的 handleEvent：
+    // 前两者驱动提示，pve_stage 让前端只换场景，不另开一条 battle。
     if (type === 'toast' || type === 'sound' || type === 'skill-select' || type === 'weapon-select' || type === 'pow-select'
-      || type === 'volley-resolve' || type === 'fallout' || type === 'wind' || type === 'carry' || type === 'translate') {
+      || type === 'volley-resolve' || type === 'fallout' || type === 'wind' || type === 'carry' || type === 'translate'
+      || type === 'pve_attack' || type === 'pve_phase' || type === 'pve_stage') {
       this.onEvent(type, data);
     }
   }

@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
-import { GunnyEngine, isKnownMap } from '../engine-loader.js';
+import { GunnyEngine, createPveAiSolver, isKnownMap } from '../engine-loader.js';
 
 export interface BattleSetup {
   battleId: string;
@@ -27,6 +27,9 @@ export interface BattleSetup {
    */
   weaponDamageScale: number;
   seed: number;
+  dungeonId?: string | null;
+  stageId?: string | null;
+  pveSetup?: unknown | null;
 }
 
 const mapCache = new Map<string, Uint8Array>();
@@ -66,7 +69,7 @@ export class EngineHost {
 
   private init(mapId: string, setup: BattleSetup | null): void {
     const bytes = loadMapBytes(mapId);
-    const error = this.engine.init(bytes, null, null, null, config.debug);
+    const error = this.engine.init(bytes, null, null, null, config.debug, setup?.pveSetup || null);
     if (error) throw new Error(`engine init failed: ${error}`);
     this.setup = setup;
     const m = this.engine.match;
@@ -90,19 +93,22 @@ export class EngineHost {
       originalBaseDamage * (setup ? setup.weaponDamageScale : 1) * 1e6,
     ) / 1e6;
 
-    // 固定规则弱机器人：等待时间由引擎既有 ENEMY_MOVE/THINK/AIM 阶段提供。
-    // aiSolver 返回固定角度/力度；引擎仍会 clamp 到武器角度范围并施加极小扰动，
-    // 然后经 fireLocked -> 弹道 -> resolveImpactLocked 正常结算。
-    this.engine.setAISolver((_job: any, done: (best: any) => void) => {
-      done({
-        angle: config.bot.angle,
-        force: config.bot.force,
-        direction: -1,
-        expected: null,
-        solvedAngle: config.bot.angle,
-        solvedForce: config.bot.force,
+    // 副本 BOSS 用共享规则决定预警/出手；普通对战继续用固定弱机器人。
+    // 两者都只给角度/力度，弹道与伤害仍由同一引擎结算。
+    if (m.pve) {
+      this.engine.setAISolver(createPveAiSolver(this.engine));
+    } else {
+      this.engine.setAISolver((_job: any, done: (best: any) => void) => {
+        done({
+          angle: config.bot.angle,
+          force: config.bot.force,
+          direction: -1,
+          expected: null,
+          solvedAngle: config.bot.angle,
+          solvedForce: config.bot.force,
+        });
       });
-    });
+    }
   }
 
   command(cmd: Record<string, unknown>): string {

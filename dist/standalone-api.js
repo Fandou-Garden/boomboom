@@ -5,10 +5,15 @@
  * compiled to WASM. The Go HTTP server remains the source of truth for
  * local/online play; this path only runs on static hosting.
  */
-import { GunnyEngine } from './js/engine/index.js?v=71';
+import { GunnyEngine } from './js/engine/index.js?v=72';
+import {
+  PVE_STAGES, firstPveStage, getPveStage, pveEngineSetup, createPveAiSolver,
+} from './js/engine/pve.js?v=72';
 
 const API_COMMAND = '/api/command';
-const MAP_IDS = ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192', '1049'];
+const NORMAL_MAP_IDS = ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192', '1049'];
+const PVE_MAP_IDS = Object.values(PVE_STAGES).map((stage) => stage.mapId);
+const MAP_IDS = [...NORMAL_MAP_IDS, ...PVE_MAP_IDS];
 
 let bootPromise = null;
 let activeSource = null;
@@ -200,16 +205,25 @@ async function boot(source) {
     // authoritative match can be initialised with any of them unchanged.
     const mapId = MAP_IDS.includes(params.get('map')) ? params.get('map') : '1156';
     window.__GUNNY_MAP_ID__ = mapId;
+    const dungeonId = params.get('dungeon');
+    const stageId = params.get('stage');
+    // 客户端开局只能从首关进入；巴罗夫过关后的转场由服务端/前端给出 stage，
+    // 这里重新初始化本地引擎时也必须加载对应关卡，不能退回普通机器人。
+    const first = dungeonId ? firstPveStage(dungeonId) : null;
+    const requested = stageId ? getPveStage(stageId) : first;
+    const stage = requested?.dungeonId === dungeonId && requested?.mapId === mapId
+      ? requested : null;
+    const pveSetup = stage ? pveEngineSetup(dungeonId, stage.id) : null;
     const map = await loadMapBytes(mapId);
     if (source !== activeSource) return;
     const debug = params.get('test') === '1' || params.get('cheat') === '1';
-    const error = engine.init(map, null, null, null, debug);
+    const error = engine.init(map, null, null, null, debug, pveSetup);
     if (error) throw new Error(error);
     // Test-only handle so perf/parity scripts can time engine internals.
     if (debug) window.__GUNNY_ENGINE__ = engine;
-    // Optional: move the AI aim search and the player recommendation off the
-    // main thread. Failure here is non-fatal — both have synchronous fallbacks.
-    startSearchWorker(mapId, map);
+    // 副本 BOSS 沿用引擎弹道，只替换决策：动作预警/阶段由共享规则给出。
+    if (pveSetup) engine.setAISolver(createPveAiSolver(engine));
+    else startSearchWorker(mapId, map);
     lastSeq = 0;
     // Give the first full state a moment to settle before the UI reads it.
     await sleep(0);

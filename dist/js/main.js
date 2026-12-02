@@ -16,6 +16,13 @@ import { DRAFT_SKILLS, ENEMY_NAME, PLAYER_NAME, SKILL_ORDER, SKILL_USES_PER_ROUN
 import { BALL_ASSETS } from './ball-assets.js?v=58';
 import { setupDeveloperMode } from './developer-mode.js?v=63';
 import { enableBonusDraw } from './bonus-cards.js?v=65';
+import {
+  loadBattleImages, loadExplosionSheetsFor, craterArtUrlsFor,
+  nextSceneGeneration, currentSceneGeneration,
+} from './battle-assets.js?v=72';
+import {
+  PVE_DUNGEON_ID, firstPveStage, getPveStage, pveMapLabel,
+} from './engine/pve.js?v=72';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -91,14 +98,14 @@ let camera = null;
 let game = null;
 let input = null;
 let minimapBase = null;
-// 两阶段启动：页面加载只取「共享资源」（角色/武器/弹丸/坑洞图），地图的
-// 前景/背景/碰撞等完整资源等到玩家明确进入战斗时才加载。这里的变量保存
-// 阶段1结果，供阶段2（enterBattle）构造 Renderer 时复用。
+// 房间首屏只等可见木框/座位/图标/当前地图缩略图。战斗图、炮弹、完整地图、
+// NPC 与碰撞全部延后到 enterBattle；这里的引用每次回房都会清空。
 let sharedImages = null;
 let sharedCraterArtUrls = null;
-let armImages = {};
-let shootImages = {};
-let weaponMovieImages = {};
+/** 场景代次：回房/转场/失败重试时 +1，旧请求结果不得写回新场景。 */
+let sceneGeneration = 0;
+/** 当前副本上下文：普通对战为 null。 */
+let pveContext = null;
 // Small-map backing store. The world is projected with ONE uniform scale
 // (canvas height / world height), so the viewport frame aspect always equals
 // the main canvas viewport aspect. Horizontal letterboxing is filled with the
@@ -1113,8 +1120,18 @@ function frame(now) {
   if (!paused) {
     applyPlayerControls(dt);
     game.update(dt);
+    // 事件回调（PvE 转场/结束）可能在 update 内同步释放场景；本帧余下部分
+    // 必须立即让出，不能继续拿已经置空的 game/renderer 画一帧。
+    if (!game || !renderer) {
+      battleFrame = requestAnimationFrame(frame);
+      return;
+    }
     trackDeathClocks(dt);
     advanceBattleOutcome(dt);
+  }
+  if (!game || !renderer) {
+    battleFrame = requestAnimationFrame(frame);
+    return;
   }
   const tUpdate = performance.now();
 
@@ -1754,6 +1771,20 @@ function handleEvent(type, data = {}) {
   } else if (type === 'charge-lost') {
     // 权威端已结束这次蓄力（例如力度回落到 0 跳回合）：清掉按键与动画状态。
     input?.cancelAll('charge-lost');
+  } else if (type === 'pve_attack') {
+    // 原版 NormalCaptainAi / NormalKing* 都是「先 Say/PlayMovie 预警，后延迟伤害」。
+    showToast(`${data.telegraph || '首领准备出手'} · 攻击预警`, {
+      alert: data.kind === 'kill' || data.kind === 'critical',
+      duration: Math.max(1200, Math.min(2600, (data.windupMs || 1000) / 4)),
+    });
+    if (navigator.vibrate && data.kind === 'kill') navigator.vibrate(30);
+  } else if (type === 'pve_phase') {
+    showToast(`${data.name || '国王'} 进入第二阶段 · ${data.hp} HP`, { alert: true, duration: 3200 });
+  } else if (type === 'pve_stage') {
+    showToast('巴罗夫已击败 · 正在进入国王关卡', { duration: 2200 });
+    // 转场会释放当前 renderer/game；必须等本帧绘制结束后再执行，否则
+    // frame() 下半段会读到刚被清空的 game/view。
+    window.setTimeout(() => window.__GUNNY_SERVER_UI__?.onPveStage?.(data), 0);
   } else if (type === 'reset') {
     clearBattleOutcome();
     lastTurnKey = '';
@@ -2258,12 +2289,24 @@ function togglePauseMenu() {
 
 /** 释放本局：站点版把引擎、地图、渲染器全部丢掉，回到选图入口（离线没有房间）。 */
 function releaseBattle(reason = 'leave') {
+  // 先使所有在途资源请求失效，再释放场景引用；旧回调即使完成也不会覆盖新场景。
+  sceneGeneration = nextSceneGeneration();
   cancelAnimationFrame(battleFrame);
   input?.cancelAll(reason);
   clearBattleOutcome();
   window.clearInterval(resultCardTimer);
   resultCardTimer = 0;
-  game?.dispose();
+  if (game) {
+    game.shots = [];
+    game.shot = null;
+    const fx = game.effects;
+    if (fx) {
+      fx.particles.length = 0; fx.floats.length = 0; fx.muzzle.length = 0;
+      fx.heal.length = 0; fx.booms.length = 0; fx.teleports.length = 0;
+      fx.shake = 0; fx.flash = 0;
+    }
+    game.dispose();
+  }
   if (dataApi.isServer()) window.__GUNNY_SEARCH__?.dispose?.();
   els.modal.classList.remove('is-result');
   els.modal.hidden = true;
@@ -2277,6 +2320,9 @@ function releaseBattle(reason = 'leave') {
   modalMode = 'help';
   syncPauseButton();
   game = null;
+  pveContext = null;
+  sharedImages = null;
+  sharedCraterArtUrls = null;
   terrain = null;
   renderer = null;
   camera = null;
@@ -3281,6 +3327,19 @@ function exposeTestApi() {
         playerShots: game.stats?.playerShots || 0,
       };
     },
+    /** 战斗连接诊断：验收脚本用，正式游戏不读取。 */
+    netState() {
+      if (!game) return null;
+      return {
+        connected: game.connected,
+        error: game.connectionError,
+        received: game._stateReceived,
+        applied: game._stateApplied,
+        superseded: game._stateSuperseded,
+        pending: !!game._pendingState,
+        sourceReadyState: game._source?.readyState ?? null,
+      };
+    },
     snapshot: () => battleSnapshot({ solveRecommendation: true }),
     config: { CONTROLS, PHYSICS, COMBAT, WORLD, AI, BATTLE, TERRAIN, VIEW },
     showResultForTest: (data) => showResult(data),
@@ -3631,12 +3690,18 @@ let battleRetry = null;
  * 避免重载时提前拉取默认地图或上一次选中的地图。URL 的 ?map= 仍同步到选中
  * 地图（replaceState，不重载），让 standalone-api 的碰撞加载读到正确 id。
  */
-async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } = {}) {
+async function enterBattle(mapId, {
+  wantWeaponPicker = false, weaponId = null, dungeonId = null, stageId = null,
+} = {}) {
   if (battleEntering) return false;
   if (battleActive) return true;
   battleEntering = true;
-  battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId });
+  battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId, dungeonId, stageId });
   const id = String(mapId);
+  const loadoutWeapon = String(weaponId || selectedWeaponId);
+  const generation = nextSceneGeneration();
+  sceneGeneration = generation;
+  pveContext = dungeonId ? { dungeonId, stageId: stageId || firstPveStage(dungeonId)?.id || null } : null;
   battleMapId = id;
   const t0 = performance.now();
   try {
@@ -3652,17 +3717,27 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     }
     setLoadProgress(6);
     matchId = newMatchId();
-    // 同步 URL 但不重载：standalone-api 的 boot() 会从 ?map= 读碰撞数据文件。
+    // 同步 URL 但不重载：standalone-api 的 boot() 从 ?map/?dungeon/?stage 读权威规则。
     const url = new URL(location.href);
     url.searchParams.set('map', id);
+    if (pveContext) {
+      url.searchParams.set('dungeon', pveContext.dungeonId);
+      url.searchParams.set('stage', pveContext.stageId || '');
+    } else {
+      url.searchParams.delete('dungeon');
+      url.searchParams.delete('stage');
+    }
     history.replaceState(null, '', url.toString());
 
-    // foreground（可挖地形）+ 原版坑洞图；background；碰撞 map.gz 由
-    // RemoteMatch→standalone-api 在构造时按需加载，三者都只针对选中的 id。
-    const [back, loadedTerrain] = await Promise.all([
+    // 只取当前配装需要的坑洞图；其余七种武器的逐帧图在房间首屏零请求。
+    sharedCraterArtUrls = craterArtUrlsFor(loadoutWeapon);
+    const [battleImages, back, loadedTerrain] = await Promise.all([
+      loadBattleImages(loadoutWeapon, generation),
       loadImage(`assets/map-${id}-back.jpg`),
       Terrain.load({ foregroundUrl: `assets/map-${id}-fore.webp`, craterArtUrls: sharedCraterArtUrls }),
     ]);
+    if (!battleImages || generation !== currentSceneGeneration() || game) return false;
+    sharedImages = battleImages;
     setLoadProgress(72);
     terrain = loadedTerrain;
     renderer = new Renderer({
@@ -3671,7 +3746,7 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
       images: { back, ...sharedImages },
     });
     minimapBase = buildMinimapBase(back, terrain.sourceImage);
-    void loadExplosionSheets(renderer);
+    void loadExplosionSheetsFor(renderer, loadoutWeapon, generation);
     camera = new Camera();
     const lowPower = window.matchMedia?.('(pointer: coarse)').matches
       || Math.min(window.innerWidth, window.innerHeight) < 520;
@@ -3679,10 +3754,11 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
     // 碰撞数据解压 + 引擎初始化 + 首帧快照，全部就绪后才开局。
     await game.ready();
+    if (generation !== currentSceneGeneration()) return false;
     // 个人房间选中的武器在开局前落到权威引擎（等价于原版 slot 6 主武器
     // 随 GAME_START 下发后再 RoomLoadingState → GameView）。必须在玩家
     // 出手前完成，否则这一局用的是默认武器。
-    if (weaponId && game.weapon !== weaponId) game.selectWeapon(weaponId);
+    if (loadoutWeapon && game.weapon !== loadoutWeapon) game.selectWeapon(loadoutWeapon);
     setLoadProgress(96);
 
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
@@ -3697,7 +3773,8 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     }
 
     const minimapTitle = document.querySelector('.minimap-title');
-    if (minimapTitle) minimapTitle.textContent = getMap(id)?.name || '';
+    const mapLabel = pveMapLabel(id) || getMap(id);
+    if (minimapTitle) minimapTitle.textContent = mapLabel?.name || '';
     battleActive = true;
     booted = true;
     measureLayout();
@@ -3718,7 +3795,7 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     console.error('进入战斗失败', error);
     sound.exitBattleLoading();
     hideLoadingScreen();
-    showToast(`地图 ${getMap(id)?.name || id} 加载失败，请重试`, { alert: true, duration: 5000 });
+    showToast(`地图 ${pveMapLabel(id)?.name || getMap(id)?.name || id} 加载失败，请重试`, { alert: true, duration: 5000 });
     releaseBattle('load-error');
     return false;
   } finally {
@@ -3786,106 +3863,13 @@ export async function boot() {
     syncSoundButton();
     setLoadProgress(8);
     if (els.buildVersion) els.buildVersion.textContent = `v${BUILD_VERSION}`;
-    const craterArtUrls = {
-      50: { shape: 'assets/crater-50.png', brink: 'assets/craterbrink-50.png' },
-      401: { shape: 'assets/crater-401.png', brink: 'assets/craterbrink-401.png' },
-      4: { shape: 'assets/crater-4.png', brink: 'assets/craterbrink-4.png' },
-      // SOURCE: BallList.xml Crater 列 —— 原版真图：121/131 风神、411 榴莲坑。
-      121: { shape: 'assets/crater-121.png', brink: 'assets/craterbrink-121.png' },
-      131: { shape: 'assets/crater-131.png', brink: 'assets/craterbrink-131.png' },
-      411: { shape: 'assets/crater-411.png', brink: 'assets/craterbrink-411.png' },
-      // SOURCE: BallList.xml Crater 321/331 —— 黑白家电原版坑（bomb/321.bomb 116×88、bomb/331.bomb 132×100）。
-      321: { shape: 'assets/crater-321.png', brink: 'assets/craterbrink-321.png' },
-      331: { shape: 'assets/crater-331.png', brink: 'assets/craterbrink-331.png' },
-      // SOURCE: BallList.xml Crater 381/391 —— 司马砸缸原版坑（普通/大招）。
-      381: { shape: 'assets/crater-381.png', brink: 'assets/craterbrink-381.png' },
-      391: { shape: 'assets/crater-391.png', brink: 'assets/craterbrink-391.png' },
-    };
-    // 2026-11-29：运行时只保留八个武器形态 —— 极·黑白家电×4 与 极·司马砸缸×4。
-    // 每个武器独立的持武图与弹丸图按 weaponKey 加载，其余武器不再加载。
-    const weaponIds = WEAPON_ORDER;
-    // Reflect the chosen map in the minimap header (was hard-coded "亚特兰蒂斯").
-    // 真正的地图资源（fore/back/collision）延后到 enterBattle，阶段1只加载
-    // 与地图无关的共享资源，避免打开选图/房间时提前拉取默认地图。
+    // 房间首屏不加载任何战斗逐帧图、炮弹、完整地图或 NPC：那批八武器形态
+    // 共约 253 个文件 / 1.37 MB 全部移到 enterBattle，按当前配装取子集。
     const minimapTitle = document.querySelector('.minimap-title');
     if (minimapTitle) minimapTitle.textContent = currentMap.name;
-    sharedCraterArtUrls = craterArtUrls;
-    // Progress is reported per resolved resource so the bar reflects real work
-    // instead of a fake timer. 阶段1共 9 步（原 11 步去掉地图 back + Terrain）。
-    const LOAD_STEPS = 8;
-    let loadDone = 0;
-    // 武器本体动画帧（blastOut<ID>_fla._<形态>_5）——原版挂在人物后肩、
-    // 蓄力举臂、出手甩出的那张 MovieClip。与武器栏紫底 card icon 完全分离：
-    // icon 只留在 HUD，战斗里一律画这里的原版帧。
-    armImages = {};
-    shootImages = {};
-    weaponMovieImages = {};
-    const tick = (value) => {
-      loadDone += 1;
-      setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
-      return value;
-    };
-    // Both combatants use the same sheet. Reuse its decoded image.
-    const [playerSheet, shell, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
-      loadImage('assets/character-player-sheet.png').then(tick),
-      loadImage('assets/shell-bomb.png').then(tick),
-      Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/weapon-${id}.png`)])).then(Object.fromEntries).then(tick),
-      // 飞行炮弹 = BallList 的 bullet<ID>（普通）与 bullet<SpecialID>（大招），
-      // 由 boom_img 的 blastout<ID>.swf 导出；绝不是武器图标。
-      Promise.all(weaponIds.map(async (id) => {
-        const def = WEAPON_DEFS[id];
-        const [normal, special] = await Promise.all([
-          loadImage(def.projectileArt),
-          loadImage(def.specialProjectileArt),
-        ]);
-        return [[id, normal], [`${id}::pow`, special]];
-      })).then((pairs) => Object.fromEntries(pairs.flat())).then(tick),
-      // 手持武器 = arm/<Pic>/1/<dir>/game.png 的 13×3 贴图集，与人物帧对齐。
-      Promise.all(weaponIds.map(async (id) => {
-        const def = WEAPON_DEFS[id];
-        const [hold0, hold1] = await Promise.all(def.hold.map((src) => loadImage(src)));
-        return [id, [hold0, hold1]];
-      })).then(Object.fromEntries).then((arms) => {
-        armImages = arms;
-        return arms;
-      }).then(tick),
-      // 出手特效 = 同包的 shootMovie<ID>（原版开炮/脱手动作贴图）。
-      Promise.all(weaponIds.map(async (id) => {
-        const def = WEAPON_DEFS[id];
-        const [normal, special] = await Promise.all([
-          loadImage(BALL_ASSETS.balls[def.ballId].shootMovie.file),
-          loadImage(BALL_ASSETS.balls[def.specialBallId].shootMovie.file),
-        ]);
-        return [[id, normal], [`${id}::pow`, special]];
-      })).then((pairs) => Object.fromEntries(pairs.flat())).then((shoot) => { shootImages = shoot; return shoot; }).then(tick),
-      // 武器本体动画帧 = shootMovie<ID> 内部的 fla._<形态>_5（带 start/shot/end
-      // 标签）。每弹号 11 帧（司马砸缸 14 帧），按 f001..fNNN 依次加载。
-      // 这是战斗里真正画的武器，绝不是武器栏 icon.png 的紫卡。
-      Promise.all(weaponIds.map(async (id) => {
-        const def = WEAPON_DEFS[id];
-        const loadFrames = (ballId) => {
-          const rec = BALL_ASSETS.balls[ballId]?.weaponMovie;
-          if (!rec) return Promise.resolve(null);
-          return Promise.all(Array.from({ length: rec.frames }, (_, i) =>
-            loadImage(`${rec.dir}/f${String(i + 1).padStart(3, '0')}.png`)))
-            .then((frames) => ({ ...rec, frames }));
-        };
-        const [normal, special] = await Promise.all([loadFrames(def.ballId), loadFrames(def.specialBallId)]);
-        return [[id, normal], [`${id}::pow`, special]];
-      })).then((pairs) => Object.fromEntries(pairs.flat())).then((wm) => { weaponMovieImages = wm; return wm; }).then(tick),
-      // SOURCE: SetBall(3) fly/carry ball — a paper-plane teleport shell.
-      loadImage('assets/projectile-carry.png').then(tick),
-    ]);
-    setLoadProgress(92);
-    projectileImages['carry'] = carryImage;
-    // 四形态的战斗背层按 TemplateID 查 Pic 后单独索引；弹道/伤害/爆炸/坑洞
-    // 完全沿用既有规则，这里只决定「背上画哪张原版家电」。
-    // 阶段1只缓存共享资源，Renderer / terrain / game 全部延后到 enterBattle。
-    sharedImages = {
-      playerSheet, enemySheet: playerSheet, shell, weapons: weaponImages, projectiles: projectileImages,
-      arms: armImages, shoot: shootImages,
-      weaponMovies: weaponMovieImages,
-    };
+    sharedImages = null;
+    sharedCraterArtUrls = null;
+    setLoadProgress(24);
     setupInput();
     setupEvents();
     setupMinimap();

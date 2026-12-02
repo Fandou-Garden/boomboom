@@ -137,7 +137,9 @@ export function createApiRouter({ store, session }: Deps): Router {
 
   router.post('/api/server/room/start', handler((req, res) => {
     noStore(res);
-    res.json({ ok: true, ...session.start() });
+    // 只接受副本 ID；关卡/地图/伤害/奖励由服务端从共享规则派生。
+    const allowed = req.body?.dungeonId === undefined ? {} : { dungeonId: req.body.dungeonId };
+    res.json({ ok: true, ...session.start(allowed) });
   }));
 
   router.post('/api/server/room/leave', handler((_req, res) => {

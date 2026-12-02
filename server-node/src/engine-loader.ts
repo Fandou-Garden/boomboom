@@ -21,13 +21,14 @@ const DIST_ROOT = path.resolve(
 );
 const distUrl = (rel: string): string => pathToFileURL(path.join(DIST_ROOT, rel)).href;
 
-const ENGINE_SPEC = `${distUrl('js/engine/index.js')}?v=35`;
+const ENGINE_SPEC = `${distUrl('js/engine/index.js')}?v=72`;
 const CONSTANTS_SPEC = `${distUrl('js/engine/constants.js')}?v=35`;
 const MAPS_SPEC = `${distUrl('js/maps.js')}?v=35`;
+const PVE_SPEC = `${distUrl('js/engine/pve.js')}?v=72`;
 
 export interface EngineLike {
   match: any;
-  init(mapBytes: Uint8Array, a: unknown, b: unknown, c: unknown, debug: boolean): string;
+  init(mapBytes: Uint8Array, a: unknown, b: unknown, c: unknown, debug: boolean, setup?: unknown): string;
   command(json: string): string;
   update(dt: number): null;
   snapshot(): string;
@@ -38,6 +39,7 @@ export interface EngineLike {
 export const engineModule: any = await import(ENGINE_SPEC);
 export const constants: any = await import(CONSTANTS_SPEC);
 export const mapsModule: any = await import(MAPS_SPEC);
+export const pveModule: any = await import(PVE_SPEC);
 
 export const GunnyEngine: new () => EngineLike = engineModule.GunnyEngine;
 export const WEAPON_ORDER: string[] = constants.WEAPON_ORDER;
@@ -52,9 +54,21 @@ export const POW_DAMAGE_BONUS: number = Number(constants.POW_DAMAGE_BONUS ?? 0.5
 export const DAMAGE_RULE_VERSION: string = String(constants.DAMAGE_RULE_VERSION ?? 'SIMPLE_DAMAGE_V1');
 export const MAPS: Array<{ id: string; name: string; trait: string }> = mapsModule.MAPS;
 export const DEFAULT_MAP_ID: string = mapsModule.DEFAULT_MAP_ID;
+/** 副本地图不在普通房间选图列表里，但引擎必须允许加载。 */
+export const PVE_MAP_IDS: string[] = Object.values(pveModule.PVE_STAGES)
+  .map((stage: any) => String(stage.mapId));
+export const PVE_DUNGEONS = pveModule.PVE_DUNGEONS;
+export const PVE_STAGES = pveModule.PVE_STAGES;
+export const PVE_DUNGEON_ID: string = pveModule.PVE_DUNGEON_ID;
+export const validatePveStart = pveModule.validatePveStart;
+export const firstPveStage = pveModule.firstPveStage;
+export const getPveStage = pveModule.getPveStage;
+export const nextPveStage = pveModule.nextPveStage;
+export const pveEngineSetup = pveModule.pveEngineSetup;
+export const createPveAiSolver = pveModule.createPveAiSolver;
 
 export function isKnownMap(mapId: string): boolean {
-  return MAPS.some((m) => m.id === mapId);
+  return MAPS.some((m) => m.id === mapId) || PVE_MAP_IDS.includes(String(mapId));
 }
 
 export function weaponLabel(id: string): string {

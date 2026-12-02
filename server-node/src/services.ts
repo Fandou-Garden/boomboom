@@ -9,7 +9,10 @@ import { randomInt } from 'node:crypto';
 import type { Db } from './db.js';
 import { all, one, run, transaction } from './db.js';
 import { config, publicRules } from './config.js';
-import { BASE_ATTACK, DEFAULT_MAP_ID, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMap, weaponLabel } from './engine-loader.js';
+import {
+  BASE_ATTACK, DEFAULT_MAP_ID, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMap, weaponLabel,
+  validatePveStart, firstPveStage, getPveStage, pveEngineSetup,
+} from './engine-loader.js';
 import { clampInt, newId, nowMs, randInt, seededRng } from './util.js';
 import {
   ALL_ORIGINAL_ITEMS, HIGH_QUALITY_WEAPONS, STRENGTH_STONES,
@@ -421,13 +424,21 @@ export class GameStore {
   // ---------------------------------------------------------------- 战斗生命周期
 
   /** 开局：冻结本局武器属性，写入战斗记录。返回给 BattleSession 的初始化参数。 */
-  startBattle(): any {
+  startBattle(payload: any = {}): any {
+    // 前端只能传副本 ID；关卡 ID、地图、伤害与奖励全部由服务端派生。
+    const pve = payload?.dungeonId ? validatePveStart(payload) : { ok: true, dungeonId: null, stageId: null };
+    if (!pve.ok) throw new ApiError(400, 'bad-dungeon', (pve as any).error || '副本校验失败');
+    const stage = pve.dungeonId ? firstPveStage(pve.dungeonId) : null;
+    const battleMapId = stage ? stage.mapId : null;
     return transaction(this.db, () => {
       const current = one(this.db,
         'SELECT id, status, active_battle_id, map_id FROM rooms WHERE player_id = ?', config.playerId) as any;
       if (current.status === 'battle' && current.active_battle_id) {
         const existing = one(this.db, 'SELECT * FROM battles WHERE id = ?', current.active_battle_id) as any;
         if (existing && existing.status === 'active') {
+          if (String(existing.dungeon_id || '') !== String(pve.dungeonId || '')) {
+            throw new ApiError(409, 'battle-mode-mismatch', '已有战斗模式与本次开局不一致');
+          }
           return {
             battleId: existing.id, mapId: existing.map_id, weaponId: existing.weapon_id,
             weaponLevel: Number(existing.weapon_level),
@@ -436,6 +447,7 @@ export class GameStore {
             botAttack: Number(existing.bot_attack), seed: Number(existing.seed), resumed: true,
             weaponLabel: null, variant: existing.variant || 'normal',
             appearance: existing.appearance || 'normal',
+            dungeonId: existing.dungeon_id || null, stageId: existing.stage_id || null,
           };
         }
       }
@@ -450,22 +462,46 @@ export class GameStore {
         `INSERT INTO battles
          (id, player_id, room_id, map_id, weapon_id, weapon_level, weapon_attack,
           weapon_attack_precise, bot_attack, seed, status, started_at,
-          weapon_instance_id, variant, appearance)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
-        battleId, config.playerId, current.id, current.map_id, ballisticsId,
+          weapon_instance_id, variant, appearance, dungeon_id, stage_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+        battleId, config.playerId, current.id, battleMapId || current.map_id, ballisticsId,
         Number(w.level), Number(w.attack), Number(w.attack_precise ?? w.attack),
-        botAttack, seed, t, w.id, w.variant || 'normal', w.appearance || 'normal');
+        botAttack, seed, t, w.id, w.variant || 'normal', w.appearance || 'normal',
+        pve.dungeonId, pve.stageId);
       run(this.db,
         `UPDATE rooms SET status = 'battle', active_battle_id = ?, updated_at = ? WHERE player_id = ?`,
         battleId, t, config.playerId);
       return {
-        battleId, mapId: current.map_id, weaponId: ballisticsId,
+        battleId, mapId: battleMapId || current.map_id, weaponId: ballisticsId,
         weaponLevel: Number(w.level), weaponAttack: Number(w.attack_precise ?? w.attack),
         weaponDamageScale: this.attackForLevel(this.baseAttackOf(w), Number(w.level)) / this.baseAttackOf(w),
         botAttack, seed, resumed: false,
         weaponLabel: w.label, variant: w.variant || 'normal',
         appearance: w.appearance || 'normal',
+        dungeonId: pve.dungeonId, stageId: pve.stageId,
+        pveSetup: stage && pve.dungeonId ? pveEngineSetup(pve.dungeonId, stage.id, seed) : null,
       };
+    });
+  }
+
+  /** 巴罗夫过关：服务端推进权威关卡，房间普通地图保持不变。 */
+  advanceBattleStage(battleId: string, stageId: string): any {
+    const stage = getPveStage(stageId);
+    if (!stage) throw new ApiError(400, 'bad-stage', '没有可推进的副本关卡');
+    return transaction(this.db, () => {
+      const battle = one(this.db, 'SELECT * FROM battles WHERE id = ?', battleId) as any;
+      if (!battle) throw new ApiError(404, 'battle-not-found', '战斗记录不存在');
+      if (!battle.dungeon_id || battle.status !== 'active') {
+        throw new ApiError(409, 'battle-not-active', '当前战斗不能推进关卡');
+      }
+      if (battle.stage_id === stage.id) return { alreadyAdvanced: true, stageId: stage.id, mapId: stage.mapId };
+      if (battle.stage_id !== 'barlow' || stage.id !== 'king') {
+        throw new ApiError(409, 'bad-stage-order', '只能从巴罗夫推进到国王');
+      }
+      run(this.db,
+        `UPDATE battles SET stage_id = ?, map_id = ? WHERE id = ?`,
+        stage.id, stage.mapId, battleId);
+      return { alreadyAdvanced: false, stageId: stage.id, mapId: stage.mapId };
     });
   }
 

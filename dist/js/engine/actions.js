@@ -403,6 +403,14 @@ export function finishFlightLocked(m) {
 }
 
 export function finishResolveLocked(m) {
+  // 副本中间关只转场，不写 winner，避免误触发最终结算。
+  if (m.pve?.stageCleared) {
+    m.phase = 'over';
+    m.timer = 0;
+    m.countdown = 0;
+    m.showCountdown = false;
+    return;
+  }
   if (m.pendingWinner !== null) {
     m.winner = m.pendingWinner;
     m.phase = 'over';

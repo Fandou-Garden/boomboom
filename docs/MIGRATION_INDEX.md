@@ -72,3 +72,24 @@
 - 服务端：`npm run test:server`、`npm run test:server:browser`。
 - 静态构建：`npm run build:static` + `npm run test:browser:static`。
 - 截图/控制台：检查 `docs/screenshots/` 与浏览器验收脚本输出，比对行为差异。
+
+## 6. 2026-12-03 已确认：啵咕王城普通难度（只读原版核对后新增）
+
+- 源码根目录实际为 `/Users/123jiaru/Desktop/project/game/origin_boomboom`（同级 `Gunny` 源码）；`boom_img` 仅作只读素材/碰撞出处。
+- `GuluKingdomNormalGame.OnCreated()` 确认普通任务序：`1172 → 1173 → 1176`；首期按用户要求跳过 1172 杂兵关，保留 1173 巴罗夫 → 1176 国王。
+- `CNM1173`：`SetMap(1073)`，NPC 1103（Baroff，Living003，血 17000，出生 (770,-1500) 落到 (770,301)，朝左），死亡即胜。
+- `CNM1176`：`SetMap(1076)`，NPC 1105（Living004，血 30000）死亡后切 1106（Living005，血 20000）；只有第二阶段死亡才是最终胜利。
+- `PVEGame` 原版仅整局结束 `Stop()` 时 `TakeCard()` 一次；多关中间胜利不发放实物。JS 接入沿用“中间转场、最终一次结算”。
+- `LoadMapsItems.xml` 解压确认 1073/1076 的 `ForePic=""`、`DeadPic="dead"`；`dead.map` 为 `[int32 w][int32 h][MSB-first rows]` 碰撞位图（1073:1500×811，1076:1784×992），重采样到引擎 1843×1020 后保留 dead 层碰撞与坑洞规则。
+
+## 7. 2026-12-03 验收：啵咕王城 + 加载优化
+
+- 命令：`npm run check`、`npm test`、`npm run test:pve`（= `tests/server/pve-e2e.mjs` + `tests/pve_loading.mjs`）。
+- 服务端临时端口/临时 SQLite 实测：副本 ID 非法拒绝；客户端提交的 `stageId/mapId` 被忽略；同一 battle 从 1073/1103 推进到 1076/1105 → 1106；巴罗夫死亡时 `winner=null` 且 `reward_boards=0`；最终胜利只生成 1 张奖励盘；失败无奖励盘且可重开首关；回房保留普通地图 1001；普通对战无 `pve` 字段；SSE 收到 `pve_stage` / `pve_phase` / `pve_attack`。
+- 浏览器实测（Chrome `requestfinished` 响应头 `content-length` 汇总，**不是**静态文件体积）：
+  - Node 冷启动→房间首屏：113 请求 / 4,201,695 bytes；战斗图/炮弹/完整地图/NPC 请求为 0。
+  - Node 点 PvE→巴罗夫就绪：191 请求 / 6,074,979 bytes；断言无 1076、无另一武器家族逐帧图。
+  - Node 巴罗夫→国王转场：12 请求 / 1,382,550 bytes；只加载 1076 前景/背景/碰撞，不重复 1073 前景。
+  - 静态站三段：121 / 4,317,037；189 / 5,837,817；12 / 1,179,154 bytes，断言同上。
+- 静态文件大小（单独口径，不能当实测流量）：旧 `boot()` 八武器去重清单 253 文件 / 1,369,521 bytes（1.306 MiB）；当前默认司马砸缸单武器战斗图清单 38 文件 / 324,697 bytes。
+- 素材缺口不改判：`Living003/004/005` 的 SWF 存在但本环境无 FFDec/JPEXS，不能导出真实动作帧/锚点；具体路径与影响登记在 `dist/js/engine/pve.js# PVE_MISSING_ASSETS`，未生成替身图。

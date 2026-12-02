@@ -23,6 +23,9 @@ import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
 import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS, PLAYER_NAME } from './engine/constants.js?v=69';
 import { loadSave } from './save.js?v=53';
 import { enableBonusDraw, openCardBag } from './bonus-cards.js?v=65';
+import {
+  PVE_DUNGEON_ID, firstPveStage, getPveStage,
+} from './engine/pve.js?v=72';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -32,6 +35,8 @@ const state = {
   room: null,
   forge: null,
   currentBattleId: null,
+  /** 当前房间选中的副本；普通对战为 null。回房后保留，用于失败重试。 */
+  activeDungeonId: null,
   selectedForgeWeapon: null,
   selectedForgeItem: '',
   /** 原版 StoreBag 槽位 0/1/2 强化石、3 神恩符、4 幸运符、5 待强化装备。 */
@@ -232,6 +237,11 @@ function buildLayer() {
       <div class="room-actions">
         <button class="room-start" type="button" data-action="start-battle">
           <span class="room-start-label">开始战斗</span>
+        </button>
+        <!-- 房间只列入当前真正可玩的副本；魔蚁之巢等未实现项不出现。 -->
+        <button class="room-pve" type="button" data-action="start-pve"
+                title="普通难度：巴罗夫 → 国王 → 胜利翻牌；杂兵关/联机/多难度首期省略">
+          啵咕王城 · 双首领
         </button>
         <button class="room-cards ddt-btn ddt-btn-continue" type="button"
                 data-action="continue-cards" hidden>继续翻牌</button>
@@ -756,6 +766,11 @@ async function onLayerClick(event) {
       await startBattle();
       return;
     }
+    if (action === 'start-pve') {
+      state.activeDungeonId = PVE_DUNGEON_ID;
+      await startBattleRun(PVE_DUNGEON_ID);
+      return;
+    }
     if (action === 'continue-cards') {
       await reopenSettlement();
       return;
@@ -828,35 +843,41 @@ async function doStrengthen(button) {
 }
 
 let starting = false;
-async function startBattle() {
+/**
+ * 普通对战与副本共用同一入口。dungeonId 为 null 时沿用房间地图；
+ * 副本时地图/关卡只从共享规则派生，房间普通地图保持不变。
+ */
+async function startBattleRun(dungeonId = null) {
   if (starting) return;
   starting = true;
   const button = state.layer.querySelector('[data-action="start-battle"]');
+  const pveButton = state.layer.querySelector('[data-action="start-pve"]');
   const label = button.querySelector('.room-start-label');
   button.disabled = true;
+  if (pveButton) pveButton.disabled = true;
   label.textContent = '加载中';
   const local = isLocalRoom();
+  const stage = dungeonId ? firstPveStage(dungeonId) : null;
   try {
     await pendingSelection;
     const loadout = local ? readLocalRoom() : state.room;
-    const mapId = loadout.mapId;
+    const mapId = stage ? stage.mapId : loadout.mapId;
+    const weaponId = loadout.equipped?.weaponId || 'sbrick-1';
     // SOURCE: BaseRoomView.__startClick() → checkCanStartGame() → startGame()
     // → sendGameStart() → RoomLoadingState（加载所选地图）→ GameView。
-    // 「开始战斗」是明确的战斗意图：先加载选中地图的完整资源并等游戏就绪，
-    // 资源就绪后才开局计时（避免加载期间倒计时空转）。
-    setStatus('正在加载地图资源…', false);
-    const ready = await window.__GUNNY_HOOKS__.enterBattle(mapId,
-      local ? { weaponId: loadout.equipped.weaponId } : undefined);
+    setStatus(`正在加载${stage ? `「${stage.mapName}」` : '地图'}资源…`, false);
+    const options = { weaponId };
+    if (stage) { options.dungeonId = dungeonId; options.stageId = stage.id; }
+    const ready = await window.__GUNNY_HOOKS__.enterBattle(mapId, options);
     if (!ready) {
       setStatus('地图加载失败，请点击重试', true);
       return;
     }
     if (!local) {
-      const result = await dataApi.startBattle();
+      const result = await dataApi.startBattle(stage ? { dungeonId } : {});
       state.currentBattleId = result.battleId;
     }
-    // 原版 GameViewBase 按 LoadMapsItems.xml 的 BackMusic 播放战斗音乐；
-    // 地图编号 ≠ 音乐编号（如 1157 -> 1071），映射见 audio-scenes.js。
+    // 原版 GameViewBase 按 LoadMapsItems.xml 的 BackMusic 播放战斗音乐。
     window.__GUNNY_HOOKS__?.audioScene?.('battle', mapId);
     hideLayer();
     setStatus('', false);
@@ -868,7 +889,39 @@ async function startBattle() {
   } finally {
     starting = false;
     button.disabled = false;
+    if (pveButton) pveButton.disabled = false;
     label.textContent = '开始战斗';
+  }
+}
+
+function startBattle() {
+  return startBattleRun(null);
+}
+
+/** 巴罗夫过关：服务端已推进到国王关，前端只换场景，不重复开新战斗。 */
+let pveTransitioning = false;
+async function onPveStage(data) {
+  if (pveTransitioning || !data?.to) return;
+  const stage = getPveStage(data.to);
+  if (!stage) return;
+  pveTransitioning = true;
+  try {
+    const local = isLocalRoom();
+    const loadout = local ? readLocalRoom() : state.room;
+    state.currentBattleId = data.battleId || state.currentBattleId;
+    window.__GUNNY_HOOKS__.releaseBattle();
+    setStatus(`正在加载「${stage.mapName}」…`, false);
+    const ready = await window.__GUNNY_HOOKS__.enterBattle(stage.mapId, {
+      weaponId: loadout?.equipped?.weaponId || 'sbrick-1',
+      dungeonId: data.dungeonId || PVE_DUNGEON_ID,
+      stageId: stage.id,
+    });
+    if (!ready) setStatus('国王关加载失败，请点击重试', true);
+    window.__GUNNY_HOOKS__?.audioScene?.('battle', stage.mapId);
+  } catch (error) {
+    setStatus(`转场失败：${error.message}`, true);
+  } finally {
+    pveTransitioning = false;
   }
 }
 
@@ -940,12 +993,14 @@ export async function returnToRoom({ replay = false } = {}) {
   window.clearInterval(state.cardTimer);
   state.cardTimer = 0;
   try {
+    const replayDungeon = replay ? state.activeDungeonId : null;
     const room = isLocalRoom() ? readLocalRoom() : await dataApi.leaveBattle();
     window.__GUNNY_HOOKS__.releaseBattle();
     state.currentBattleId = null;
+    if (!replay) state.activeDungeonId = null;
     renderRoom(room);
     showLayer();
-    if (replay) await startBattle();
+    if (replay) await startBattleRun(replayDungeon);
   } catch (error) {
     window.__GUNNY_HOOKS__.showToast(`回房失败：${error.message}，请重试`, { alert: true });
   } finally {
@@ -1138,6 +1193,8 @@ function createHooks() {
     renderServerCards,
     returnToRoom,
     reopenSettlement,
+    /** main.js 收到 pve_stage 后调用：服务端已推进关卡，前端只换场景。 */
+    onPveStage,
   };
   window.__GUNNY_SERVER_UI__ = hooks;
   return hooks;
