@@ -110,7 +110,7 @@ try {
   await page.evaluate(() => document.querySelector('#fire')
     .dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, isPrimary: true })));
 
-  // 高频采样覆盖整段出手动画（约 280ms），再往后看镜头是否接管弹道。
+  // 高频采样覆盖整段出手动画（含 200ms 挥臂），再往后看镜头是否接管弹道。
   const rows = [];
   for (let i = 0; i < 30; i += 1) {
     const r = await sample();
@@ -122,7 +122,7 @@ try {
     await sleep(20);
   }
 
-  const during = rows.filter((r) => r.fire > 0);
+  const during = rows.filter((r) => r.fire > 0 && !r.shots);
   check('松手后确实采到出手动画帧', during.length >= 3, `采到 ${during.length} 帧`);
   check('出手动画期间镜头保持 player 模式', during.length > 0 && during.every((r) => r.mode === 'player'),
     `模式=${[...new Set(during.map((r) => r.mode))].join(',')}`);
@@ -133,7 +133,7 @@ try {
   check('出手动画期间镜头不朝弹道突跳', drift < 140, `最大偏移=${drift}`);
 
   const after = rows.filter((r) => r.fire === 0 && r.shots > 0);
-  check('动画结束后镜头切到 shot 跟弹', after.length > 0 && after.some((r) => r.mode === 'shot'),
+  check('炮弹脱手后镜头切到 shot 跟弹', after.length > 0 && after.some((r) => r.mode === 'shot'),
     `模式=${[...new Set(after.map((r) => r.mode))].join(',')}`);
   const follow = after.filter((r) => r.mode === 'shot');
   check('跟弹阶段镜头朝弹道平移', follow.length >= 2 && Math.abs(follow.at(-1).cx - follow[0].cx) > 25,

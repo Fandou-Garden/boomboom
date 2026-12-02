@@ -1,4 +1,4 @@
-import { muzzlePoint, simulateShot } from './engine/physics.js?v=53';
+import { muzzlePoint, simulateShot } from './engine/physics.js?v=58';
 
 // Rebuilt only after terrain changes, never once per candidate trajectory.
 export function encodeTerrainRuns(mask) {
@@ -14,7 +14,7 @@ export function encodeTerrainRuns(mask) {
 
 export async function loadWasmSearch() {
   const wasm = await import('../wasm/search/ballistic_search.js?v=1');
-  await wasm.default();
+  await wasm.default({ module_or_path: new URL('../wasm/search/ballistic_search_bg.wasm?v=2', import.meta.url) });
   return wasm.searchShot;
 }
 

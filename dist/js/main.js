@@ -1,18 +1,18 @@
 import { RenderQuality } from './render-quality.js?v=1';
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=53';
-import { loadImage, Terrain } from './terrain.js?v=53';
-import { RemoteMatch } from './net-client.js?v=57';
-import { Renderer } from './renderer.js?v=57';
-import { Camera, projectPoint } from './camera.js?v=53';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=58';
+import { loadImage, Terrain } from './terrain.js?v=58';
+import { RemoteMatch } from './net-client.js?v=58';
+import { Renderer } from './renderer.js?v=58';
+import { Camera, projectPoint } from './camera.js?v=58';
 import { InputController } from './input.js?v=53';
-import { solvePerfect } from './ai.js?v=53';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=53';
+import { solvePerfect } from './ai.js?v=58';
+import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=58';
 import { getMap, resolveMapId } from './maps.js?v=53';
 import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=53';
 import { dataApi } from './data-api.js?v=53';
 import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=53';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=53';
-import { BALL_ASSETS } from './ball-assets.js?v=53';
+import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=58';
+import { BALL_ASSETS } from './ball-assets.js?v=58';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -81,7 +81,6 @@ let minimapBase = null;
 let sharedImages = null;
 let sharedCraterArtUrls = null;
 let armImages = {};
-let applianceBackImages = {};
 let shootImages = {};
 let weaponMovieImages = {};
 // Small-map backing store. The world is projected with ONE uniform scale
@@ -808,14 +807,7 @@ function effectiveCameraMode() {
       cameraFollowSlot = slot;
       return 'shot';
     }
-    // SOURCE: ShootBombAction.execute() — the bomb is only added to the map
-    // after `body.actionPlaying()` is false, i.e. after THROWS/SHOT has fully
-    // played. The web engine spawns the shell on charge_release, so without
-    // this guard the camera jumped to the shell on the very first frame of
-    // the wind-up and the shooter + in-hand weapon left the screen.
-    // Keep the shooter framed until the action state reaches idle, then hand
-    // the camera to the shell; Camera smooth-damps the transition.
-    if (game.actors?.some((actor) => (actor?.fireTimer || 0) > 0)) return 'player';
+    // The snapshot exposes the projectile only after the throw releases it.
     return 'shot';
   }
   if (game.phase === 'resolve' && game.lastImpact) {
@@ -3285,7 +3277,7 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
     const currentGame = game;
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=55')
+      void import('./recommendation-client.js?v=58')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: id, isCurrent: () => game === currentGame,
           getCraters: () => terrain?.craters || [],
@@ -3422,7 +3414,6 @@ export async function boot() {
     // 蓄力举臂、出手甩出的那张 MovieClip。与武器栏紫底 card icon 完全分离：
     // icon 只留在 HUD，战斗里一律画这里的原版帧。
     armImages = {};
-    applianceBackImages = {};
     shootImages = {};
     weaponMovieImages = {};
     const tick = (value) => {
@@ -3454,15 +3445,6 @@ export async function boot() {
         return [id, [hold0, hold1]];
       })).then(Object.fromEntries).then((arms) => {
         armImages = arms;
-        // 黑白家电战斗背层 = arm/<Pic>/1/1/game.png 的 13×3 贴图集。
-        // 只按 TemplateID 查到的 Pic 建索引（70141→television2、
-        // 70142→television3），与 HUD 的 icon.png / show.png 彻底隔离，
-        // 不额外下载卡片图，也不复用武器 MovieClip 的红色替代帧。
-        applianceBackImages = Object.fromEntries(
-          WEAPON_ORDER.filter((id) => WEAPON_DEFS[id]?.armPic)
-            .map((id) => [WEAPON_DEFS[id].armPic, arms[id]?.[1]])
-            .filter(([, sheet]) => !!sheet),
-        );
         return arms;
       }).then(tick),
       // 出手特效 = 同包的 shootMovie<ID>（原版开炮/脱手动作贴图）。
@@ -3484,7 +3466,7 @@ export async function boot() {
           if (!rec) return Promise.resolve(null);
           return Promise.all(Array.from({ length: rec.frames }, (_, i) =>
             loadImage(`${rec.dir}/f${String(i + 1).padStart(3, '0')}.png`)))
-            .then((frames) => ({ frames, start: rec.start, shot: rec.shot, end: rec.end }));
+            .then((frames) => ({ ...rec, frames }));
         };
         const [normal, special] = await Promise.all([loadFrames(def.ballId), loadFrames(def.specialBallId)]);
         return [[id, normal], [`${id}::pow`, special]];
@@ -3499,7 +3481,7 @@ export async function boot() {
     // 阶段1只缓存共享资源，Renderer / terrain / game 全部延后到 enterBattle。
     sharedImages = {
       playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages,
-      arms: armImages, applianceBack: applianceBackImages, shoot: shootImages,
+      arms: armImages, shoot: shootImages,
       weaponMovies: weaponMovieImages,
     };
     setupInput();
@@ -3513,7 +3495,7 @@ export async function boot() {
     sound.exitBattleLoading();
     sound.preload();
     els.weaponPicker.hidden = true;
-    const { initServerMode } = await import('./server-mode.js?v=56');
+    const { initServerMode } = await import('./server-mode.js?v=58');
     await initServerMode();
     hideLoadingScreen();
   } catch (error) {

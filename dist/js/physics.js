@@ -6,7 +6,9 @@
  * internally the launch is the equivalent of the original signed angle
  * (positive unit vector toward the opponent, negative screen Y).
  */
-import { PHYSICS, WIND, COMBAT, WORLD } from './config.js?v=53';
+import { PHYSICS, WIND, COMBAT, WORLD } from './config.js?v=58';
+
+import { intersectsPlayer, muzzlePoint as handPoint } from './engine/physics.js?v=58';
 
 export const TAU = Math.PI * 2;
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -106,31 +108,9 @@ export function launchVector(force, elevationDegrees, direction, cfg = PHYSICS) 
   };
 }
 
-/**
- * SOURCE: GamePlayer.shootPoint() converts the equipped weapon's local muzzle
- * point through the body transform. The body is tilted by calcObjectAngle()
- * to follow the terrain, so the grip rotates with the local slope while the
- * barrel itself is aimed at the player's chosen elevation.
- */
-export function weaponGripPoint(actor, direction, cfg = COMBAT) {
-  const slope = (actor.slope || 0) * Math.PI / 180;
-  const dx = direction * cfg.weaponGripX;
-  const dy = cfg.weaponGripY;
-  return {
-    x: actor.x + dx * Math.cos(slope) - dy * Math.sin(slope),
-    y: actor.y + dx * Math.sin(slope) + dy * Math.cos(slope),
-  };
-}
-
-export function muzzlePoint(actor, elevationDegrees, direction, cfg = COMBAT) {
-  const rad = elevationDegrees * Math.PI / 180;
-  const grip = weaponGripPoint(actor, direction, cfg);
-  return {
-    pivotX: grip.x,
-    pivotY: grip.y,
-    x: grip.x + direction * Math.cos(rad) * cfg.weaponBarrelLength,
-    y: grip.y - Math.sin(rad) * cfg.weaponBarrelLength,
-  };
+export function muzzlePoint(actor, elevation, direction) {
+  const { x, y } = handPoint(actor, elevation, direction);
+  return { x, y, pivotX: x, pivotY: y };
 }
 
 export function createProjectile({ actor, target, force, elevation, wind, cfg = PHYSICS }) {
@@ -192,15 +172,6 @@ export function segmentTerrainHit(startX, startY, endX, endY, terrain, step = 2,
   return null;
 }
 
-function hitTarget(x, y, target, offsetY) {
-  if (!target || target.hp <= 0) return false;
-  const tx = target.x;
-  const ty = target.y - offsetY;
-  const dx = x - tx;
-  const dy = y - ty;
-  return dx * dx + dy * dy <= (COMBAT.targetHitRadius * COMBAT.targetHitRadius);
-}
-
 /**
  * Move one 0.04 s Euler step, but sweep the 3 px sub-steps used by
  * BombObject.MoveTo(). Returns {impact: 'actor'|'ground'|'out'|null}.
@@ -221,7 +192,7 @@ export function stepProjectileWithCollision(projectile, target, terrain, wind, c
     const x = startX + dx * t;
     const y = startY + dy * t;
 
-    if (projectile.age > 0.07 && hitTarget(x, y, target, 38)) {
+    if (projectile.age > 0.07 && target && target.hp !== 0 && intersectsPlayer(x, y, target)) {
       projectile.x = x;
       projectile.y = y;
       projectile.impact = 'actor';
@@ -281,7 +252,7 @@ export function simulateShot({
   let closestX = p.x;
   let closestY = p.y;
   let path = includePath ? [{ x: p.x, y: p.y }] : null;
-  const centerY = target ? target.y - 38 : 0;
+  const centerY = target ? target.y - 5 : 0;
   const maxSteps = Math.ceil(maxSeconds / cfg.dt);
 
   for (let step = 0; step < maxSteps && p.alive; step += 1) {
@@ -305,8 +276,7 @@ export function simulateShot({
         }
       }
       if (p.age > 0.07 && target) {
-        const d = Math.hypot(x - target.x, y - centerY);
-        if (d <= COMBAT.targetHitRadius) {
+        if (target.hp !== 0 && intersectsPlayer(x, y, target)) {
           p.x = x;
           p.y = y;
           p.impact = 'actor';

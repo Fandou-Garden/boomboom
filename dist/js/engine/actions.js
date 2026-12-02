@@ -13,11 +13,11 @@ import {
   ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, GROUND_BOTTOM, HEAL_AMOUNT,
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
-  WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=53';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=53';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=53';
-import { makeImpact } from './json.js?v=53';
+  THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, WORLD_WIDTH, ballFor, clamp,
+} from './constants.js?v=58';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=58';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=58';
+import { makeImpact } from './json.js?v=58';
 
 export function fireLocked(m, index, angle, force) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
@@ -113,7 +113,9 @@ export function fireLocked(m, index, angle, force) {
   m.chargeElapsed = 0;
   m.moveDir = 0;
   a.walkDirection = 0;
-  a.fireTimer = 0.28;
+  a.fireTimer = THROW_ANIM_SECONDS;
+  a.firePow = pow;
+  m.throwRemaining = THROW_RELEASE_SECONDS;
   m.lastPower = safeForce;
 
   if (index === 0) {
@@ -139,7 +141,6 @@ export function fireLocked(m, index, angle, force) {
 
   // POW 生效音 039 已在选中成功时由前端播放；这里只发炮弹自己的
   // ShootSound，避免同一轮把道具音与开火音混用或重复播放。
-  m.emit('sound', { name: 'fire', weapon: weapon.id, pow, carry });
   const fireEvent = {
     actor: index, x: a.x, y: a.y, angle: baseAngle, force: safeForce,
     pow, shells: shots.length, volleyId,
@@ -152,6 +153,18 @@ export function fireLocked(m, index, angle, force) {
 }
 
 export function updateFlightLocked(m, dt) {
+  // ShootBombAction.executeImp adds the physical bomb after the throw finishes.
+  // Spend only the remainder of this tick on flight, including follow-up volleys.
+  if (m.throwRemaining > 0) {
+    const wait = Math.min(dt, m.throwRemaining);
+    m.throwRemaining -= wait;
+    dt -= wait;
+    if (m.throwRemaining > 1e-9) return;
+    m.throwRemaining = 0;
+    const p = m.shots[0];
+    m.emit('sound', { name: 'fire', actor: p.owner, angle: m.actors[p.owner].aimAngle,
+      weapon: p.weapon, pow: p.pow, carry: p.carry });
+  }
   m.flightAccumulator += dt;
   let steps = 0;
   while (m.flightAccumulator >= PHYSICS_DT && steps < 8) {
@@ -310,14 +323,15 @@ export function launchQueuedShotLocked(m) {
   if (!m.queuedShots.length) return false;
   m.shots = m.queuedShots.splice(0, m.volleyWidth);
   const p = m.shots[0];
-  m.actors[p.owner].fireTimer = 0.28;
+  m.actors[p.owner].fireTimer = THROW_ANIM_SECONDS;
+  m.actors[p.owner].firePow = p.pow;
+  m.throwRemaining = THROW_RELEASE_SECONDS;
   m.shot = p;
   m.phase = 'flight';
   m.timer = 0;
   m.flightAccumulator = 0;
   if (p.owner === 0) m.stats.playerShots += m.shots.length;
   else m.stats.enemyShots += m.shots.length;
-  m.emit('sound', { name: 'fire', weapon: p.weapon });
   const fireEvent = {
     actor: p.owner, x: p.x, y: p.y, angle: p.elevation, force: p.force,
     pow: p.pow, shells: p.shells, shell: p.slot, followup: true, volleyId: p.volleyId,

@@ -5,12 +5,13 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=53';
-import { solveForceForAngle } from './ai.js?v=53';
-import { muzzlePoint } from './physics.js?v=53';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=58';
+import { solveForceForAngle } from './ai.js?v=58';
+import { muzzlePoint } from './physics.js?v=58';
+
+import { THROW_ANIM_SECONDS } from './engine/constants.js?v=58';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const FIRE_ANIM_SECONDS = 0.28;
 const HURT_ANIM_SECONDS = 0.5;
 const SHOT_EXTRAPOLATE_MAX = 0.06;
 const ACTOR_SMOOTH_TAU = 22;
@@ -230,6 +231,7 @@ export class RemoteMatch {
     this.phase = s.phase;
     this.turn = s.turn;
     this.round = s.round;
+    this.enemyAimElapsed = s.enemyAimElapsed || 0;
     this.previousWind = Number.isFinite(s.previousWind) ? s.previousWind : null;
     const nowMs = performance.now();
     if (this._windOverride && nowMs < this._windOverride.until) {
@@ -246,6 +248,10 @@ export class RemoteMatch {
     for (let i = 0; i < this.actors.length; i += 1) {
       const actor = this.actors[i];
       const prev = prevActors[i];
+      // Date the throw from the same snapshot that supplies the projectile.
+      // A delayed SSE fire event must not replay an already released throw.
+      this.actorAnim[i].fireAt = actor.fireTimer > 0
+        ? nowMs - (THROW_ANIM_SECONDS - actor.fireTimer) * 1000 : -Infinity;
       actor.renderX = prev?.renderX ?? actor.x;
       actor.renderY = prev?.renderY ?? actor.y;
       actor.walkPhase = prev?.walkPhase ?? 0;
@@ -399,8 +405,6 @@ export class RemoteMatch {
       return;
     }
     if (type === 'fire') {
-      this._markFire(data.actor);
-      this._spawnMuzzle(data);
       if (data.actor === 0 && !data.followup) {
         this.playerVolley = {
           from: { x: data.x, y: data.y },
@@ -454,6 +458,7 @@ export class RemoteMatch {
       this.onEvent('gameover', { ...data, stats: { ...this.stats }, round: this.round });
       return;
     }
+    if (type === 'sound' && data.name === 'fire') this._spawnMuzzle(data);
     if (type === 'toast' || type === 'sound' || type === 'skill-select' || type === 'weapon-select' || type === 'pow-select'
       || type === 'volley-resolve' || type === 'wind' || type === 'carry' || type === 'translate') {
       this.onEvent(type, data);
@@ -528,13 +533,6 @@ export class RemoteMatch {
     this.effects.flash = Math.min(0.7, 0.28 + total / 1200);
   }
 
-  _markFire(index) {
-    if (!Number.isInteger(index) || index < 0 || index > 1) return;
-    this.actorAnim[index].fireAt = performance.now();
-    const actor = this.actors[index];
-    if (actor) actor.fireTimer = FIRE_ANIM_SECONDS;
-  }
-
   _markHurt(index) {
     if (!Number.isInteger(index) || index < 0 || index > 1) return;
     this.actorAnim[index].hurtAt = performance.now();
@@ -565,7 +563,7 @@ export class RemoteMatch {
       // 动画计时耗尽后必须归零，否则 fireTimer/hurtTimer 会卡在最后一个
       // 正值，导致 renderer 判定「仍在发射/受击」，人物永久停在发射或受击
       // 姿态、武器永久显示，无法恢复待机。
-      const fireLeft = FIRE_ANIM_SECONDS - (nowMs - anim.fireAt) / 1000;
+      const fireLeft = THROW_ANIM_SECONDS - (nowMs - anim.fireAt) / 1000;
       actor.fireTimer = fireLeft > 0 ? fireLeft : 0;
       const hurtLeft = HURT_ANIM_SECONDS - (nowMs - anim.hurtAt) / 1000;
       actor.hurtTimer = hurtLeft > 0 ? hurtLeft : 0;

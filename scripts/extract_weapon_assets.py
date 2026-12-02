@@ -56,6 +56,15 @@ WEAPONS = {
     "sbrick-4": ("sbrick", "Sbrick4", 70193, 384, 394),
 }
 
+# Labelled DefineSprite bounds in source pixels (SWF twips / 20).
+# FFDec exports each sprite from its own xMin/yMin, including nested effects.
+MOVIE_CROP_ORIGIN = {
+    321: (-2.75, -2.75), 322: (-2.75, 0), 323: (0, 0), 324: (0, 0),
+    331: (0, 0), 332: (-33.5, 0), 333: (-33.5, -8.35), 334: (-33.5, -6.35),
+    381: (-4.5, 0), 382: (-6.5, 0), 383: (-5.5, 0), 384: (-9.5, 0),
+    391: (-18.1, 0), 392: (-18.1, 0), 393: (-18.1, 0), 394: (-18.1, 0),
+}
+
 # BallList.xml：BombPartical / Crater 在同家族内共享。
 BOMB_PARTICAL = {
     321: "321", 322: "321", 323: "321", 324: "321",
@@ -237,6 +246,7 @@ def main() -> None:
                         "symbol": weapon_movie_sprite.name.split("_", 3)[-1],
                         "frames": len(fr), "dir": f"assets/balls/weapon-{ball_id}",
                         "start": labels["start"], "shot": labels["shot"], "end": labels["end"],
+                        "cropX": MOVIE_CROP_ORIGIN[ball_id][0], "cropY": MOVIE_CROP_ORIGIN[ball_id][1],
                     }
                 else:
                     manifest["missing"].append(f"weaponMovie labels(start/shot/end) in {swf.name}")

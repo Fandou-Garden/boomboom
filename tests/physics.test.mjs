@@ -13,6 +13,7 @@ import {
   stepProjectileWithCollision,
 } from '../dist/js/physics.js';
 import { COMBAT, PHYSICS, WIND, WORLD } from '../dist/js/config.js';
+import { Renderer } from '../dist/js/renderer.js';
 import { Camera, computeView, fitCamera, projectPoint } from '../dist/js/camera.js';
 import { buildExplosionShape, explosionSeed } from '../dist/js/explosion.js';
 
@@ -216,4 +217,27 @@ test('shot mode follows the shell with bounded sky and wide overscan', () => {
   assert.ok(view.worldLeft + view.viewW <= WORLD.width * 1.2 + 1e-6,
     '横向 overscan 必须有限，不能无限露出地图外');
   assert.ok(view.zoom < 1, 'shot 模式为缩小视野，不是锁人放大');
+});
+
+test('each brick spins from release; POW, appliances and carry follow their heading', () => {
+  const renderer = Object.create(Renderer.prototype);
+  renderer.images = { shell: { width: 40, height: 40 } };
+  function pose(weapon, age, facing, flags = {}, time = 0) {
+    const result = {};
+    const ctx = {
+      save() {}, restore() {}, translate() {}, drawImage() {},
+      rotate(angle) { result.degrees = Math.round(angle * 180 / Math.PI); },
+      scale(x, y) { result.scale = [x, y]; },
+    };
+    renderer._drawShot(ctx, { time }, { weapon, x: 0, y: 0, vx: 100 * facing, vy: 0,
+      direction: facing, age, ...flags });
+    return result;
+  }
+  assert.deepEqual(pose('sbrick-1', 0, 1), { degrees: 0, scale: [1,1] });
+  assert.deepEqual(pose('sbrick-4', .04, 1), { degrees: 86, scale: [1,1] });
+  assert.deepEqual(pose('sbrick-1', .08, -1), { degrees: 180 - 86 - 82, scale: [-1,1] });
+  assert.deepEqual(pose('sbrick-1', .08, 1, {}, 100), pose('sbrick-1', .08, 1));
+  for (const [weapon, flags] of [['sbrick-1', { pow: true }], ['sbrick-1', { carry: true }], ['stelevision-4', {}]]) {
+    assert.deepEqual(pose(weapon, .08, -1, flags), { degrees: 180, scale: [1,-1] });
+  }
 });

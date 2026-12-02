@@ -91,7 +91,7 @@
     <aside class="minimap-panel" aria-label="小地图与视野">
       <div class="minimap-head">
         <span class="minimap-title">亚特兰蒂斯</span>
-        <span id="buildVersion" class="build-version" title="客户端版本">v3.0.14</span>
+        <span id="buildVersion" class="build-version" title="客户端版本">v3.0.15</span>
         <span id="minimapDistance" class="minimap-distance">170m</span>
         <button id="recenter" class="recenter" type="button" title="一键回到战场">回战场</button>
       </div>
@@ -342,8 +342,8 @@
         const { dataApi } = await import('./js/data-api.js?v=53');
         await dataApi.init();
         window.__GUNNY_BACKEND__ = dataApi.isServer() ? 'node' : 'js';
-        if (!dataApi.isServer()) await import('./standalone-api.js?v=55');
-        const { boot } = await import('./js/main.js?v=57');
+        if (!dataApi.isServer()) await import('./standalone-api.js?v=58');
+        const { boot } = await import('./js/main.js?v=58');
         await boot();
       } catch (error) {
         document.getElementById('loading').classList.add('is-hidden');

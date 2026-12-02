@@ -63,7 +63,7 @@ export function actorJson(a) {
     x: a.x, y: a.y, hp: a.hp, maxHp: a.maxHp, facing: a.facing,
     alive: a.alive, walkDirection: a.walkDirection, walkTime: a.walkTime,
     animTime: a.animTime, slope: a.slope, vy: a.vy, falling: a.falling,
-    grounded: a.grounded, fireTimer: a.fireTimer, hurtTimer: a.hurtTimer,
+    grounded: a.grounded, fireTimer: a.fireTimer, firePow: !!a.firePow, hurtTimer: a.hurtTimer,
     aimAngle: a.aimAngle, flash: a.flash, weapon: a.weapon,
     baseDamage: a.baseDamage, attack: a.attack, baseGuard: a.baseGuard,
     defence: a.defence, grade: a.grade, lucky: a.lucky,

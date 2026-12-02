@@ -117,7 +117,7 @@ try {
     assert.equal(charged.charging, true, `${name}: 按住空格必须处于蓄力`);
     assert.equal(charged.weapon, 'stelevision-1', `${name}: 装备必须是第一形态`);
     assert.equal(charged.appliance?.pic, 'television', `${name}: 第一形态 Pic 必须是 television`);
-    assert.equal(charged.appliance?.phase, 'carry', `${name}: 蓄力期间不得隐藏或播放投掷`);
+    assert.equal(charged.appliance?.phase, 'showthrows', `${name}: 蓄力只播放原版准备帧，不能提前出手`);
     const chargeFile = await shot(`${name}-charge`);
     await page.keyboard.up('Space');
     const phases = new Set();
@@ -171,16 +171,8 @@ try {
 
   // 3) 源码级门禁
   const constants = fs.readFileSync(path.join(ROOT, 'dist/js/engine/constants.js'), 'utf8');
-  const renderer = fs.readFileSync(path.join(ROOT, 'dist/js/renderer.js'), 'utf8');
-  const main = fs.readFileSync(path.join(ROOT, 'dist/js/main.js'), 'utf8');
   assert.match(constants, /7014:\s*'television'/, '7014 必须映射到 television');
   assert.match(constants, /7023:\s*'television'/, '7023（第一形态战斗模板）必须映射到 television');
-  assert.ok(renderer.indexOf('_drawApplianceBack(ctx, appliance,') >= 0
-    && renderer.indexOf('_drawApplianceBack(ctx, appliance,') < renderer.indexOf('// Prone combat avatar'),
-  '背层必须在人物之前绘制');
-  assert.match(renderer, /scale\(ACTOR_VISUAL_FLIP \* direction, 1\)/, '背层必须与人物共用翻转符号');
-  assert.doesNotMatch(renderer, /_drawApplianceBack[\s\S]{0,600}ctx\.rotate\(aim/, '背层不得随瞄准角旋转');
-  assert.match(main, /WEAPON_DEFS\[id\]\.armPic/, '背层索引必须由 TemplateID 查到的 Pic 决定');
   assert.deepEqual(errors, [], `页面不应有 JS 错误或 404：${errors.join('; ')}`);
 
   rows.push({ name: 'errors', errors });

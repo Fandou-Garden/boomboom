@@ -31,10 +31,10 @@ impl Search<'_> {
         let s = self.shot;
         let rad = angle * std::f64::consts::PI / 180.0;
         let slope = s[2] * std::f64::consts::PI / 180.0;
-        let dx = self.direction * 19.0;
-        let dy = -31.0;
-        let mut x = s[0] + dx * slope.cos() - dy * slope.sin() + self.direction * rad.cos() * 86.0;
-        let mut y = s[1] + dx * slope.sin() + dy * slope.cos() - rad.sin() * 86.0;
+        let dx = self.direction * 30.0;
+        let dy = -20.0;
+        let mut x = s[0] + dx * slope.cos() - dy * slope.sin();
+        let mut y = s[1] + dx * slope.sin() + dy * slope.cos();
         let mut vx = (force * rad.cos()).trunc() * self.direction;
         let mut vy = -(force * rad.sin()).trunc();
         let mut age = 0.0;
@@ -56,9 +56,9 @@ impl Search<'_> {
                 let t = i as f64 / substeps as f64;
                 let px = start_x + dx * t;
                 let py = start_y + dy * t;
-                let tx = px - s[3];
-                let ty = py - (s[4] - 38.0);
-                let actor = age > 0.07 && s[11] == 1.0 && tx * tx + ty * ty <= 36.0 * 36.0;
+                let tx = px.trunc() - s[3].trunc();
+                let ty = py.trunc() - s[4].trunc();
+                let actor = age > 0.07 && s[11] == 1.0 && tx.abs() < 18.0 && ty > -23.0 && ty < 13.0;
                 let ground = !actor
                     && self
                         .terrain
@@ -78,7 +78,7 @@ impl Search<'_> {
                 y = start_y + dy;
             }
             // The engine tests closest only after a complete Euler step.
-            closest = closest.min((x - s[3]).hypot(y - (s[4] - 38.0)));
+            closest = closest.min((x - s[3]).hypot(y - (s[4] - 5.0)));
             if hit {
                 break;
             }

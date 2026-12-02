@@ -18,7 +18,7 @@ import { Match } from '../../dist/js/engine/match.js';
 import {
   beginTurnLocked, fireLocked, finishFlightLocked, resolveImpactLocked,
 } from '../../dist/js/engine/actions.js';
-import { nextWind, simulateShot, blastHit } from '../../dist/js/engine/physics.js';
+import { nextWind, simulateShot, blastHit, muzzlePoint, stepProjectile, createProjectile, intersectsPlayer } from '../../dist/js/engine/physics.js';
 import { resolveHitDamage, sumBoostPercent } from '../../dist/js/engine/damage.js';
 import { chooseShotInRange, solveShotForWeapon } from '../../dist/js/engine/ai.js';
 import { GoRand } from '../../dist/js/engine/rng.js';
@@ -425,7 +425,7 @@ test('POW volley uses the weapon special ball', () => {
 // ground underfoot and 110 px of head clearance. Port of
 // TestSpawnColumnAvoidsFloatingTerrain.
 test('spawn columns avoid floating terrain on every map', () => {
-  for (const id of ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192']) {
+  for (const id of ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1049', '1157', '1190', '1192']) {
     const bytes = new Uint8Array(readFileSync(path.join(ROOT, `dist/data/${id}.fore.map`)));
     const tr = loadTerrainFromBytes(bytes);
     const m = new Match({ terrain: tr, seed: 7, clock: () => 0 });
@@ -433,6 +433,8 @@ test('spawn columns avoid floating terrain on every map', () => {
       const a = m.actors[i];
       const x = Math.trunc(a.x);
       const y = Math.trunc(a.y);
+      const hand = muzzlePoint(m.actors[i], 0, m.actors[i].facing);
+      assert.equal(tr.isSolidRect(Math.floor(hand.x) - 3, Math.floor(hand.y) - 3, 6, 6), false, id + ': hand in rock');
       assert.ok(y >= SPAWN_PROBE_Y && y < tr.height - 20, `${id} actor ${i} spawns out of bounds (${x},${y})`);
       for (let sy = y - 110; sy < y; sy += 1) {
         if (sy < 0) continue;
@@ -629,6 +631,57 @@ test('adding +2, +1 and scatter fires four three-way attacks in any selection or
       }
       assert.equal(m.stats.playerShots, 12);
       assert.equal(m.queuedShots.length, 0);
+    }
+  }
+});
+
+test('throw origin turns with the actor, all three lanes release from one hand', () => {
+  const a = { x: 500, y: 400, slope: 0 };
+  for (const facing of [-1, 1]) {
+    for (const angle of [20, 45, 65]) {
+      assert.deepEqual(muzzlePoint(a, angle, facing), { x: 500 + facing * 30, y: 380 });
+    }
+  }
+  const box = { x: 500, y: 400 };
+  for (const [dx, dy, hit] of [[0,-60,false],[0,-23,false],[0,-22,true],
+    [-18,-5,false],[-17,-5,true],[17,-5,true],[18,-5,false],[0,12,true],[0,13,false]]) {
+    assert.equal(intersectsPlayer(500 + dx, 400 + dy, box), hit);
+  }
+});
+
+test('direct hits cut the actual support pixel and a second shell can cross the gap', () => {
+  for (const [weapon, angle, force, normalDepth, specialDepth] of [
+    ['sbrick-1', 22, 1160, 548, 553], ['stelevision-1', 54, 1180, 538, 542],
+  ]) {
+    for (const pow of [false, true]) {
+      const m = newMatch(42);
+      m.playerWeaponId = weapon;
+      m.actors[0].weapon = weapon;
+      if (pow) { m.powSelected = true; m.energy = 100; }
+      const target = m.actors[1];
+      const { x, y } = target;
+      assert.equal(m.terrain.isSolid(x, y), true);
+      fireLocked(m, 0, angle, force);
+      for (let tick = 0; tick < 5; tick++) {
+        assert.equal(m.snapshot().shot, null);
+        assert.equal(m.shot.age, 0);
+        m.update(PHYSICS_DT);
+      }
+      assert.equal(m.snapshot().shot.age, 0);
+      runFlight(m);
+      const hit = m.lastImpact;
+      assert.equal(hit.type, 'actor');
+      assert.equal(hit.damage, pow ? 510 : 340);
+      assert.ok(hit.removed > 0);
+      assert.deepEqual(m.terrain.craters.map(c => [c.x, c.y]), [[hit.x, hit.y]]);
+      assert.equal(m.terrain.isSolid(x, y), false);
+      assert.equal(target.falling, true);
+      for (let i = 0; i < 40 && target.falling; i++) m.update(PHYSICS_DT);
+      assert.equal(target.y, pow ? specialDepth : normalDepth);
+      // Probe vertically through the original support with the real swept 6×6 shell.
+      const probe = createProjectile({ x, y: y - 5, vy: 160, age: 1 });
+      stepProjectile(probe, null, m.terrain, 0);
+      assert.ok(probe.alive && probe.y > y);
     }
   }
 });

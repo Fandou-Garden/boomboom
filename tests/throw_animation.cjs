@@ -1,247 +1,188 @@
-/**
- * 极·黑白家电（appliance）战斗投掷动作验收。
- *
- * 依据原版 Gunny 源码：
- *   Gunny/Source Flash/src/game/actions/PrepareShootAction.as  (71-90)
- *   Gunny/Source Flash/src/game/actions/ShootBombAction.as
- *   Gunny/Source Flash/src/game/view/character/GameCharacter.as
- *   Gunny/Source Flash/src/game/objects/GamePlayer.as
- *
- * 验收点：
- *   1. 蓄力时武器在人物身后/后上方（局部 x < 0，且高于腰部）
- *   2. 人物执行原版投掷动作（准备 SHOWTHROWS 28/29/30，出手 THROWS 31..35）
- *   3. 松手后武器脱离人物，交给飞行炮弹实体
- *   4. 人物身体不被巨大武器遮挡（武器像素在人物身后一侧）
- *   5. 待机 / 移动 / 受击时不显示正面大武器
- *   6. 第二把原版投掷武器（司马砸缸）同样使用准备帧与 throw 持握
- */
-const puppeteer = require('puppeteer-core');
+// Mobile room → battle regression. Observe real Canvas draws and foreground
+// pixels, and pin the charge to an exact force on release for repeatability.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const URL = process.env.GAME_URL || 'http://127.0.0.1:8077/?test=1';
-const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const SHOTS = path.join(__dirname, 'screenshots');
-fs.mkdirSync(SHOTS, { recursive: true });
+const express = require('express');
+const puppeteer = require('puppeteer-core');
+const root = path.resolve(__dirname, '..');
+const out = path.join(__dirname, 'screenshots', 'battle-throw');
+const chrome = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
-// 帧号不写死：人物图集换过多次（原版 3×13 男性 → 训练场女性），
-// 每次都改测试常量太脆。运行时从页面里已加载的 renderer 模块读 ACTOR_FRAMES，
-// 保证断言跟当前图集同步。
-async function readFrames(page) {
-  return page.evaluate(async () => {
-    const res = performance.getEntriesByType('resource').map((e) => e.name);
-    const url = res.find((u) => /\/js\/renderer\.js(\?|$)/.test(u));
-    if (!url) return null;
-    const m = await import(url);
-    return {
-      stand: m.ACTOR_FRAMES.stand,
-      show: m.ACTOR_FRAMES.show,
-      showgun: m.ACTOR_FRAMES.showgun,
-      showthrows: m.ACTOR_FRAMES.showthrows,
-      throws: m.ACTOR_FRAMES.throws,
-      hit: m.ACTOR_FRAMES.hit,
-    };
-  });
-}
-
-const results = [];
-function check(name, ok, detail = '') {
-  results.push({ name, ok, detail });
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
-}
-
-/** 扫描场景画布里家电贴图特有的绿色像素，返回相对人物中心的水平分布。 */
-async function appliancePixels(page) {
-  return page.evaluate(() => {
-    const canvas = document.querySelector('#scene');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    const scale = canvas.width / rect.width;
-    const actor = window.__GUNNY_TEST__.controlRects().actors?.[0];
-    if (!actor) return null;
-    // 只在人物周围采样，避免命中背景里的绿色植被。
-    const x0 = Math.max(0, Math.floor((actor.x - 120) * scale));
-    const y0 = Math.max(0, Math.floor((actor.y - 140) * scale));
-    const w = Math.min(canvas.width - x0, Math.floor(300 * scale));
-    const h = Math.min(canvas.height - y0, Math.floor(220 * scale));
-    const data = ctx.getImageData(x0, y0, w, h).data;
-    const centre = (actor.x + actor.width / 2 - rect.left) * scale;
-    let total = 0;
-    let sum = 0;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      if (g > 150 && g < 210 && r > 100 && r < 195 && b < 135 && g - b > 50) {
-        const px = x0 + (i / 4) % w;
-        total += 1;
-        sum += px;
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
+async function watchBattle(page, { weapon, facing }) {
+  return page.evaluate(async ({ weapon, facing }) => {
+    const m = window.__GUNNY_ENGINE__.match;
+    const { Renderer } = await import(performance.getEntriesByType('resource').find(r => r.name.includes('/renderer.js?')).name);
+    const { solveShotForWeapon } = await import('./js/engine/ai.js?v=58');
+    const { simulateShot, muzzlePoint } = await import('./js/engine/physics.js?v=58');
+    const [player, target] = m.actors;
+    if (facing < 0) {
+      m.command({ type: 'debug_set_position', dir: 0, x: 1640 });
+      m.command({ type: 'debug_set_position', dir: 1, x: 240 });
+    }
+    const plan = solveShotForWeapon(player, target, m.wind, m.terrain, m.playerWeapon(), 14, 2000);
+    // The solver optimizes splash as well. For this fixture require body contact.
+    let direct = null;
+    for (let delta = 0; !direct && delta <= 80; delta++) {
+      for (const force of [plan.force - delta, plan.force + delta]) {
+        const hand = muzzlePoint(player, plan.angle, facing);
+        const sim = simulateShot(hand.x, hand.y, plan.angle, force, facing, m.wind, target, m.terrain, 14, false);
+        if (sim.hitActor) { direct = { angle: plan.angle, force }; break; }
       }
     }
-    return {
-      count: total,
-      centroid: total ? sum / total - centre : 0,
-      minX: total ? minX - centre : 0,
-      maxX: total ? maxX - centre : 0,
-      actorCentre: centre,
+    if (!direct) throw Error('No direct trajectory for ' + weapon + '/' + facing);
+    m.command({ type: 'aim_absolute', value: direct.angle });
+    const x = target.x, y = target.y, startingY = y;
+    const rec = window.throwEvidence = {
+      weapon, facing, x, startingY, direct, wind: m.wind, before: null, after: null,
+      draws: [], captures: {}, impact: null, landedY: null,
     };
-  });
-}
-
-async function snapshot(page) {
-  return page.evaluate(() => {
-    const s = window.__GUNNY_TEST__.snapshot();
-    return {
-      phase: s.phase,
-      charging: s.charging,
-      turn: s.turn,
-      angle: s.angle,
-      poses: s.poses,
-      fireTimer: s.actors.map((a) => a.fireTimer),
-      shots: (s.shots || []).length,
+    // Read the same chunk canvases used by Terrain.draw(), including seam cases.
+    function ground(renderer) {
+      const tile = document.createElement('canvas');
+      tile.width = 144; tile.height = 112;
+      const c = tile.getContext('2d');
+      for (const chunk of renderer.terrain.chunks) {
+        c.drawImage(chunk.canvas, chunk.x - x + 72, chunk.y - y + 45);
+      }
+      const bytes = c.getImageData(72,45,1,1).data;
+      return { alpha: bytes[3], mask: renderer.terrain.isSolid(x,y), authoritative: m.terrain.isSolid(x,y),
+        image: tile.toDataURL() };
+    }
+    const actorDraw = Renderer.prototype._drawActor;
+    Renderer.prototype._drawActor = function(ctx, g, actor) {
+      if (actor.index !== 0) return actorDraw.call(this,ctx,g,actor);
+      const calls = [], original = ctx.drawImage;
+      ctx.drawImage = function(img,...args) {
+        if (img.src) {
+          const name = img.src.split('/assets/')[1];
+          if (name && /^(arm\/|balls\/weapon-|character-player-sheet)/.test(name)) {
+            calls.push({ name, sx: args[0], sy: args[1], dx: args.length === 8 ? args[4] : args[0], dy: args.length === 8 ? args[5] : args[1], flip: Math.sign(ctx.getTransform().a) });
+          }
+        }
+        return original.call(this,img,...args);
+      };
+      try { actorDraw.call(this,ctx,g,actor); } finally { ctx.drawImage = original; }
+      const pose = this.poseForActor(g,actor);
+      const entry = { frame: pose.frame, phase: pose.weapon.phase, movie: pose.weapon.movieFrame, shot: !!g.shot, calls };
+      if (JSON.stringify(entry) !== JSON.stringify(rec.draws.at(-1))) rec.draws.push(entry);
     };
-  });
-}
-
-async function fireDown(page) {
-  await page.evaluate(() => {
-    document.querySelector('#fire')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, isPrimary: true }));
-  });
-}
-async function fireUp(page) {
-  await page.evaluate(() => {
-    document.querySelector('#fire')?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, isPrimary: true }));
-  });
-}
-
-(async () => {
-  const browser = await puppeteer.launch({
-    executablePath: CHROME,
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-gpu', '--window-size=1280,760'],
-  });
-  const page = await browser.newPage();
-  await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-
-  // 慢放引擎时钟：出手动画只有 280ms，直接采样抓不到中间帧。
-  await page.evaluateOnNewDocument(() => {
-    const realNow = performance.now.bind(performance);
-    const t0 = realNow();
-    performance.now = () => t0 + (realNow() - t0) * 0.12;
-  });
-  await page.evaluateOnNewDocument(async () => {
-    const cam = await import('/js/camera.js?v=33');
-    const orig = cam.Camera.prototype.update;
-    cam.Camera.prototype.update = function (opts) {
-      return orig.call(this, { ...opts, mode: 'player', shot: null });
+    const draw = Renderer.prototype.draw;
+    Renderer.prototype.draw = function(g, view, reduced) {
+      draw.call(this,g,view,reduced);
+      if (!rec.before) rec.before = ground(this);
+      if (!rec.timeline) {
+        // Sample the authored poses at exact frame midpoints separately from
+        // wall-clock capture, where a busy host may miss a display refresh.
+        rec.timeline = Array.from({ length: 10 }, (_, i) => {
+          const actor = { ...g.player, fireTimer: .4 - (i + .5) * .04 };
+          const pose = this.poseForActor(g, actor);
+          return [pose.frame, pose.weapon.phase, pose.weapon.movieFrame];
+        });
+      }
+      const last = rec.draws.at(-1);
+      const key = last.phase === 'throws' ? 'throw-' + last.frame : last.phase;
+      if (!rec.captures[key] && g.turn === 0) {
+        const c = document.createElement('canvas');
+        c.width = 144; c.height = 120;
+        const factor = this.dpr * view.zoom;
+        const sx = (view.left + (player.x - 72) * view.zoom) * this.dpr;
+        const sy = (view.top + (player.y - 100) * view.zoom) * this.dpr;
+        c.getContext('2d').drawImage(this.canvas,sx,sy,144*factor,120*factor,0,0,144,120);
+        rec.captures[key] = c;
+      }
+      if (g.lastImpact?.owner === 0 && g.lastImpact.type === 'actor') {
+        rec.impact = g.lastImpact;
+        if (!rec.after && this.terrain.craters.length) rec.after = ground(this);
+        if (!target.falling && target.y > startingY) rec.landedY = target.y;
+      }
     };
+    // Input still goes through the real fire button and charge_release. Set the
+    // test force at that boundary so OS touch dispatch jitter can't change it.
+    window.addEventListener('pointerup', () => { if (m.charging) m.force = direct.force; }, { capture: true, once: true });
+  }, { weapon, facing });
+}
+
+async function main() {
+  fs.mkdirSync(out, { recursive: true });
+  const app = express();
+  app.use(express.static(path.join(root, 'dist')));
+  const server = await new Promise(resolve => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
-
-  const boot = async () => {
-    await page.goto(`${URL}&fresh=${Date.now()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.waitForFunction(() => window.__GUNNY_TEST__?.ready, { timeout: 60000 });
-    await sleep(1500);
-  };
-
-  await boot();
-  const F = await readFrames(page);
-  check('读到当前图集帧表', !!F && F.stand.length > 0,
-    `stand=${F?.stand} showthrows=${F?.showthrows} throws=${F?.throws} showgun=${F?.showgun}`);
-
-  // ---------------------------------------------------------------- 极·黑白家电
-  const picked = await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('stelevision-1'));
-  check('可选中极·黑白家电', picked === true, `selectWeapon=${picked}`);
-  await sleep(500);
-
-  // 1) 待机：没有武器，也没有持握动作
-  let s = await snapshot(page);
-  check('待机不显示武器', s.poses[0].weaponVisible === false && s.poses[0].weapon.visible === false,
-    `frame=${s.poses[0].frame} weaponVisible=${s.poses[0].weaponVisible}`);
-  check('待机使用 STAND 帧', F.stand.includes(s.poses[0].frame), `frame=${s.poses[0].frame}`);
-
-  // 2) 蓄力：SHOWTHROWS + 武器在身后/后上方
-  await fireDown(page);
-  await sleep(900);
-  s = await snapshot(page);
-  const chargePose = s.poses[0];
-  check('蓄力时人物播 SHOWTHROWS 帧', F.showthrows.includes(chargePose.frame),
-    `frame=${chargePose.frame} showthrows=${F.showthrows.join('/')}`);
-  check('蓄力时武器可见', chargePose.weaponVisible === true && chargePose.weapon.visible === true);
-  check('蓄力时武器在人物身后（局部 x<0）', chargePose.weapon.x < 0, `x=${chargePose.weapon.x.toFixed(1)}`);
-  check('蓄力时武器在后上方（局部 y<=-60）', chargePose.weapon.y <= -60, `y=${chargePose.weapon.y.toFixed(1)}`);
-  check('家电为投掷类（ActionType 0）', chargePose.holdStyle === 'throw', `holdStyle=${chargePose.holdStyle}`);
-  await page.screenshot({ path: path.join(SHOTS, 'appliance-01-charging.png') });
-
-  // 4) 人物身体不被巨大武器遮挡：家电绿色像素必须落在人物中心之后
-  const pxCharge = await appliancePixels(page);
-  check('蓄力画面里家电在人物身后一侧',
-    pxCharge && pxCharge.count > 20 && pxCharge.centroid < -6 && pxCharge.maxX < 26,
-    `count=${pxCharge?.count} centroid=${pxCharge?.centroid?.toFixed(1)} maxX=${pxCharge?.maxX?.toFixed(1)}`);
-
-  // 3) 出手：THROWS 动作 + 武器从后肩甩出
-  //    出手动画只有 280ms（慢放后约 2.3s 墙钟），必须带等待地连续采样，
-  //    否则只能在第一帧取值，永远看不到脱手。
-  await fireUp(page);
-  const seen = { throwsFrames: new Set(), swing: 0, forward: false, released: false, shotAlive: false };
-  for (let i = 0; i < 45; i += 1) {
-    const f = await snapshot(page);
-    const p = f.poses[0];
-    if (F.throws.includes(p.frame)) seen.throwsFrames.add(p.frame);
-    if (p.weapon.swing > seen.swing) seen.swing = p.weapon.swing;
-    if (p.weapon.visible && p.weapon.x > 0) seen.forward = true;
-    if (p.weapon.released) seen.released = true;
-    if (f.shots > 0) seen.shotAlive = true;
-    if (i === 0) await page.screenshot({ path: path.join(SHOTS, 'appliance-02-throw.png') });
-    if (seen.released && seen.shotAlive && seen.forward) break;
-    await sleep(55);
+  let browser;
+  try {
+    browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox','--disable-dev-shm-usage'] });
+    const page = await browser.newPage();
+    await page.setViewport({ width:844,height:390,deviceScaleFactor:1,isMobile:true,hasTouch:true });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    const checks = [];
+    for (const weapon of ['stelevision-1','sbrick-1']) {
+      for (const facing of [1,-1]) {
+        await page.goto('http://127.0.0.1:' + server.address().port + '/?mode=offline&test=1', {waitUntil:'domcontentloaded'});
+        await page.waitForSelector('#loading.is-hidden');
+        await page.$eval('[data-action="toggle-map-picker"]', el => el.click());
+        await page.$eval('#ddtMapGrid [data-map="1156"]', el => el.click());
+        await page.$eval('#roomMapPicker .cmp-ok', el => el.click());
+        await page.tap('[data-action="weapon"][data-weapon="' + weapon + '"]');
+        await page.tap('[data-action="start-battle"]');
+        await page.waitForFunction(() => window.__GUNNY_HOOKS__?.battleState().active
+          || document.querySelector('#ddtStatus.is-alert')?.textContent, {timeout:90000});
+        assert.ok(await page.evaluate(() => window.__GUNNY_HOOKS__.battleState().active),
+          await page.$eval('#ddtStatus', el => el.textContent));
+        await watchBattle(page, {weapon, facing});
+        await page.waitForFunction(() => !!window.throwEvidence?.captures.carry);
+        const button = await page.$eval('#fire', el => {
+          const r = el.getBoundingClientRect(); return {x:r.x + r.width/2, y:r.y + r.height/2};
+        });
+        await page.touchscreen.touchStart(button.x, button.y);
+        await page.waitForFunction(() => window.throwEvidence.draws.some(d => d.phase === 'showthrows' && d.frame === 30));
+        await page.touchscreen.touchEnd();
+        await page.waitForFunction(() => window.throwEvidence.landedY !== null, {timeout:12000});
+        const r = await page.evaluate(() => {
+          const rec = window.throwEvidence;
+          return { ...rec, captures: Object.fromEntries(Object.entries(rec.captures).map(([k,c])=>[k,c.toDataURL()])) };
+        });
+        for (const [name, image] of Object.entries({...r.captures, groundBefore:r.before.image, groundAfter:r.after.image})) {
+          fs.writeFileSync(path.join(out, weapon + '-' + facing + '-' + name + '.png'), Buffer.from(image.split(',')[1], 'base64'));
+        }
+        const active = r.draws.filter(d => d.phase === 'throws');
+        const frames = [...new Set(active.map(d => d.frame))];
+        fs.writeFileSync(path.join(out,weapon + '-' + facing + '-trace.json'), JSON.stringify(r.draws,null,2));
+        assert.deepEqual(r.timeline.slice(0,5).map(p => p[0]), [31,32,33,34,35]);
+        assert.ok(r.timeline.slice(5).every(p => p[0] === 35 && p[1] === 'hidethrows'));
+        assert.deepEqual(r.timeline.slice(0,5).map(p => p[2]),
+          weapon.startsWith('sbrick') ? [3,4,5,6,7] : [3,4,5,6,6]);
+        assert.ok(frames.length >= 3 && frames.every((f,i) => !i || f > frames[i-1]),
+          'live throw did not advance through distinct authored frames: ' + frames);
+        assert.ok(active.every(d => !d.shot), 'projectile visible during wind-up');
+        assert.ok(r.draws.some(d => d.phase === 'hidethrows' && d.shot));
+        for (const d of active) {
+          const [pack,body,held] = d.calls;
+          assert.ok(pack.name.includes(weapon + '-hold-1'));
+          assert.ok(body.name.includes('character-player-sheet'));
+          assert.ok(held.name.includes('/weapon-' + (weapon.startsWith('sbrick') ? '381' : '321')));
+          assert.equal(body.sx, pack.sx); assert.equal(body.sy, pack.sy);
+          const crop = weapon.startsWith('sbrick') ? [-4.5,0] : [-2.75,-2.75];
+          assert.deepEqual([held.dx - pack.dx, held.dy - pack.dy], crop);
+          assert.deepEqual([pack.flip,body.flip,held.flip], [facing,-facing,facing]);
+        }
+        assert.ok(r.before.mask && r.before.authoritative && r.before.alpha > 100);
+        assert.ok(!r.after.mask && !r.after.authoritative && r.after.alpha === 0);
+        assert.equal(r.impact.damage, 340);
+        assert.ok(r.impact.removed > 0 && r.landedY > r.startingY);
+        const row = {weapon,facing, ...r.direct, wind:r.wind, frames, timeline:r.timeline, alpha:[r.before.alpha,r.after.alpha],
+          mask:[r.before.mask,r.after.mask], y:[r.startingY,r.landedY], impact:r.impact};
+        checks.push(row);
+        console.log(JSON.stringify(row));
+      }
+    }
+    assert.deepEqual(errors, []);
+    fs.writeFileSync(path.join(out,'results.json'), JSON.stringify(checks,null,2));
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
   }
-  check('出手时人物播 THROWS 帧', seen.throwsFrames.size >= 2,
-    `frames=${[...seen.throwsFrames].join(',')} throws=${F.throws.join('/')}`);
-  check('出手时武器从后肩向前甩出', seen.forward === true, `maxSwing=${seen.swing.toFixed(2)}`);
-  check('松手后武器脱离人物', seen.released === true, `maxSwing=${seen.swing.toFixed(2)}`);
-  check('脱离后由炮弹实体接管', seen.shotAlive === true);
-
-  await sleep(800);
-  s = await snapshot(page);
-  check('出手结束后不再绘制持握武器', s.poses[0].weapon.visible === false, `visible=${s.poses[0].weapon.visible}`);
-
-  // 5) 敌方回合：玩家身上不应残留武器
-  const playerWeaponWhileEnemy = s.poses[0].weapon.visible;
-  check('非蓄力/出手阶段玩家不持握武器', playerWeaponWhileEnemy === false);
-
-  // ------------------------------------------------ 第二把原版武器（司马砸缸）对照
-  // 八武器目录已下线所有枪炮类形态，运行时只有 stelevision-1..4 /
-  // sbrick-1..4 两种投掷武器；这里改测另一把仍在运行的原版武器，确认
-  // 蓄力准备帧与 throw 持握方式不因换武器而退化。
-  // 引擎规则：玩家开过炮后不允许再换武器（selectWeapon 直接返回 false），
-  // 所以对照场景要重开一局。
-  await boot();
-  await page.evaluate(() => window.__GUNNY_TEST__.selectWeapon('sbrick-1'));
-  await sleep(600);
-  await fireDown(page);
-  await sleep(900);
-  s = await snapshot(page);
-  const brickPose = s.poses[0];
-  check('第二把投掷武器蓄力播准备帧', F.showthrows.includes(brickPose.frame),
-    `frame=${brickPose.frame} showthrows=${F.showthrows.join('/')}`);
-  check('第二把投掷武器仍为 throw 持握', brickPose.holdStyle === 'throw' && brickPose.weapon.style === 'throw',
-    `holdStyle=${brickPose.holdStyle}`);
-  await page.screenshot({ path: path.join(SHOTS, 'appliance-03-brick-compare.png') });
-  await fireUp(page);
-  await sleep(600);
-
-  check('页面无 JS 报错', errors.length === 0, errors.join(' | '));
-
-  await browser.close();
-
-  const failed = results.filter((r) => !r.ok);
-  console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
-  if (failed.length) process.exit(1);
-})().catch((e) => { console.error(e); process.exit(1); });
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

@@ -14,15 +14,15 @@ import {
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=53';
-import { nextWind } from './physics.js?v=53';
+} from './constants.js?v=58';
+import { nextWind, muzzlePoint } from './physics.js?v=58';
 import { GoRand } from './rng.js?v=53';
-import { chooseShotForWeapon, triangularNoise } from './ai.js?v=53';
+import { chooseShotForWeapon, triangularNoise } from './ai.js?v=58';
 import {
   beginTurnLocked, finishResolveLocked, fireLocked, healLocked, updateFlightLocked,
-} from './actions.js?v=53';
-import { buildSnapshot } from './snapshot.js?v=53';
-import { aiPlanJson } from './json.js?v=53';
+} from './actions.js?v=58';
+import { buildSnapshot } from './snapshot.js?v=58';
+import { aiPlanJson } from './json.js?v=58';
 
 // 朝向的唯一权威：每个角色永远「面向对手」。
 // 原版 GameLiving 的 direction 由左右键显式转身（__turnLeft/__turnRight），
@@ -118,6 +118,7 @@ export class Match {
     this.shot = null;
     this.queuedShots = [];
     this.volleyTotal = 0;
+    this.throwRemaining = 0;
     this.flightAccumulator = 0;
     this.lastImpact = null;
     this.lastPlayerSummary = '—';
@@ -206,6 +207,10 @@ export class Match {
         }
       }
       if (!supported) continue;
+      // On a ledge (notably 1003) the body column can be clear while the
+      // throwing hand is inside the next rock. Keep searching at spawn only.
+      const hand = muzzlePoint({ x, y: g.y, slope: this.terrain.slopeAt(x, g.y, 22) }, 0, index === 0 ? 1 : -1);
+      if (this.terrain.isSolidRect(Math.floor(hand.x) - 3, Math.floor(hand.y) - 3, 6, 6)) continue;
       return [x, g.y];
     }
     const g = this.terrain.findGroundY(prefer, SPAWN_PROBE_Y, GROUND_BOTTOM);
@@ -447,6 +452,8 @@ export class Match {
     const raw = Number.isFinite(dt) ? dt : 0;
     const step = clamp(raw, 0, 0.08);
     this.time += step;
+    // A new AI or follow-up throw can begin inside this tick.
+    for (const actor of this.actors) actor.fireTimer = Math.max(0, actor.fireTimer - step);
 
     if (this.charging) {
       // SOURCE: EnergyView.calcForce() — force rises at SHOOT_FORCE_STEP per
@@ -535,7 +542,6 @@ export class Match {
 
     for (const a of this.actors) {
       a.flash = Math.max(0, a.flash - step * 2.2);
-      a.fireTimer = Math.max(0, a.fireTimer - step);
       a.hurtTimer = Math.max(0, a.hurtTimer - step);
       a.animTime += step;
       if (a.walkDirection === 0 && !a.falling) {

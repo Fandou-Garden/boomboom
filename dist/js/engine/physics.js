@@ -7,10 +7,10 @@
  */
 import {
   AIR_RESIST_FACTOR, BALL_MASS, GRAVITY_FACTOR, MAP_DRAG_INDEX,
-  MAP_GRAVITY, MOVE_STEP_X, PHYSICS_DT, TARGET_HIT_RADIUS, WEAPON_BARREL_LENGTH,
-  WEAPON_GRIP_X, WEAPON_GRIP_Y, WIND_FACTOR, WORLD_HEIGHT, WORLD_WIDTH,
+  MAP_GRAVITY, MOVE_STEP_X, PHYSICS_DT,
+  WIND_FACTOR, WORLD_HEIGHT, WORLD_WIDTH,
   degToRad,
-} from './constants.js?v=53';
+} from './constants.js?v=58';
 
 /** Mirrors Game.Logic/Phy/Maths/EulerVector; X0 is an int in C#. */
 export class Euler {
@@ -56,17 +56,14 @@ export function launch(force, elevation, direction) {
   return { vx, vy };
 }
 
-/** MuzzlePoint: body-slope + weapon-grip transform, then barrel length. */
-export function muzzlePoint(actor, elevation, direction) {
-  const slope = degToRad(actor.slope);
-  const dx = direction * WEAPON_GRIP_X;
-  const dy = WEAPON_GRIP_Y;
-  const gx = actor.x + dx * Math.cos(slope) - dy * Math.sin(slope);
-  const gy = actor.y + dx * Math.sin(slope) + dy * Math.cos(slope);
-  const rad = degToRad(elevation);
+// GamePlayer.shootPoint(): transform body-local (30,-20) to the map.
+// Aim changes launch velocity; tilting the body on a slope moves the hand.
+export function muzzlePoint(actor, _elevation, direction) {
+  const slope = degToRad(actor.slope || 0);
+  const dx = 30 * direction;
   return {
-    x: gx + direction * Math.cos(rad) * WEAPON_BARREL_LENGTH,
-    y: gy - Math.sin(rad) * WEAPON_BARREL_LENGTH,
+    x: actor.x + dx * Math.cos(slope) + 20 * Math.sin(slope),
+    y: actor.y + dx * Math.sin(slope) - 20 * Math.cos(slope),
   };
 }
 
@@ -82,6 +79,14 @@ export function createProjectile(overrides = {}) {
     craterArt: '', boostPercent: 0, pow: false, carry: false, resolved: false,
     ...overrides,
   };
+}
+
+// Player.cs sets a 30×30 rectangle at (-15,-20) relative to the feet.
+// BombObject.MoveTo intersects it with the 6×6 shell at each sampled point.
+export function intersectsPlayer(x, y, target) {
+  const dx = Math.trunc(x) - Math.trunc(target.x);
+  const dy = Math.trunc(y) - Math.trunc(target.y);
+  return dx > -18 && dx < 18 && dy > -23 && dy < 13;
 }
 
 /**
@@ -114,9 +119,7 @@ export function stepProjectile(p, target, terrain, wind) {
     const x = startX + dx * t;
     const y = startY + dy * t;
     if (p.age > 0.07 && target && target.alive) {
-      const tx = target.x;
-      const ty = target.y - 38;
-      if ((x - tx) * (x - tx) + (y - ty) * (y - ty) <= TARGET_HIT_RADIUS * TARGET_HIT_RADIUS) {
+      if (intersectsPlayer(x, y, target)) {
         p.x = x; p.y = y; p.impact = 'actor'; p.alive = false;
         return 'actor';
       }
@@ -152,7 +155,7 @@ export function simulateShot(originX, originY, angle, force, direction, wind, ta
     hitActor: false, hitGround: false, outOfWorld: false,
   };
   let centerY = 0;
-  if (target) centerY = target.y - 38;
+  if (target) centerY = target.y - 5;
   const maxSteps = Math.ceil(maxSeconds / PHYSICS_DT);
   for (let step = 0; step < maxSteps && p.alive; step += 1) {
     stepProjectile(p, target, terrain, wind);

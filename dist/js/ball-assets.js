@@ -19,7 +19,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-321",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": -2.75,
+        "cropY": -2.75
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -45,7 +47,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-331",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": 0,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -71,7 +75,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-322",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": -2.75,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -97,7 +103,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-332",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": -33.5,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -123,7 +131,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-323",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": 0,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -149,7 +159,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-333",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": -33.5,
+        "cropY": -8.35
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -175,7 +187,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-324",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": 0,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -201,7 +215,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-334",
         "start": 0,
         "shot": 3,
-        "end": 7
+        "end": 7,
+        "cropX": -33.5,
+        "cropY": -6.35
       },
       "shootEffect": {
         "symbol": "fla.dianqikaipao_6",
@@ -227,7 +243,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-381",
         "start": 0,
         "shot": 3,
-        "end": 9
+        "end": 9,
+        "cropX": -4.5,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -253,7 +271,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-391",
         "start": 0,
         "shot": 3,
-        "end": 9
+        "end": 9,
+        "cropX": -18.1,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -279,7 +299,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-382",
         "start": 0,
         "shot": 3,
-        "end": 9
+        "end": 9,
+        "cropX": -6.5,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -305,7 +327,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-392",
         "start": 0,
         "shot": 3,
-        "end": 8
+        "end": 8,
+        "cropX": -18.1,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -331,7 +355,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-383",
         "start": 0,
         "shot": 3,
-        "end": 9
+        "end": 9,
+        "cropX": -5.5,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -357,7 +383,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-393",
         "start": 0,
         "shot": 3,
-        "end": 8
+        "end": 8,
+        "cropX": -18.1,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -383,7 +411,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-384",
         "start": 0,
         "shot": 3,
-        "end": 9
+        "end": 9,
+        "cropX": -9.5,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",
@@ -409,7 +439,9 @@ export const BALL_ASSETS = {
         "dir": "assets/balls/weapon-394",
         "start": 0,
         "shot": 3,
-        "end": 8
+        "end": 8,
+        "cropX": -18.1,
+        "cropY": 0
       },
       "shootEffect": {
         "symbol": "fla.banzhuankaipao_6",

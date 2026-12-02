@@ -2,8 +2,8 @@
  * Pure-JS port of server/game/snapshot.go. Field order follows the Go struct
  * so the emitted JSON matches what the Go server/SSE and WASM bridge produce.
  */
-import { WEAPON_DEFS, WEAPON_ORDER } from './constants.js?v=53';
-import { actorJson, copyProjectile } from './json.js?v=53';
+import { WEAPON_DEFS, WEAPON_ORDER } from './constants.js?v=58';
+import { actorJson, copyProjectile } from './json.js?v=58';
 
 export function buildSnapshot(m) {
   const weapon = m.playerWeapon();
@@ -27,8 +27,8 @@ export function buildSnapshot(m) {
     enemyWeapon: m.enemyWeaponId,
     weapons: WEAPON_ORDER.map((id) => ({ ...WEAPON_DEFS[id] })),
     actors: m.actors.map(actorJson),
-    shots: m.shots.length ? m.shots.map(copyProjectile) : null,
-    shot: m.shot ? copyProjectile(m.shot) : null,
+    shots: !m.throwRemaining && m.shots.length ? m.shots.map(copyProjectile) : null,
+    shot: !m.throwRemaining && m.shot ? copyProjectile(m.shot) : null,
     lastImpact: m.lastImpact,
     lastPlayerSummary: m.lastPlayerSummary,
     lastPower: m.lastPower,
@@ -48,6 +48,7 @@ export function buildSnapshot(m) {
     countdown: m.countdown,
     showCountdown: m.showCountdown,
     enemyAimAngle: m.enemyAimAngle,
+    enemyAimElapsed: m.enemyAimElapsed,
     metricsX: metrics.x,
     metricsY: metrics.y,
     craters: m.terrain.craters.length ? m.terrain.cratersCopy() : null,

@@ -1,8 +1,7 @@
 /** New browser-only opponent. It solves with the same physics/terrain modules. */
-import { AI, CONTROLS, PHYSICS, COMBAT, BATTLE } from './config.js?v=53';
+import { AI, CONTROLS, PHYSICS, COMBAT, BATTLE } from './config.js?v=58';
 
-const COMBAT_TARGET_RADIUS = COMBAT.targetHitRadius;
-import { blastDamageFor, clamp, muzzlePoint, simulateShot } from './physics.js?v=53';
+import { blastDamageFor, clamp, muzzlePoint, simulateShot } from './physics.js?v=58';
 
 function triangularNoise(random) {
   // Range roughly [-1, 1], denser near zero.

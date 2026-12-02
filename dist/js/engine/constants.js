@@ -33,7 +33,10 @@ export const WIND_FACTOR = 240.0;
 export const AIR_RESIST_FACTOR = 1.0;
 export const BLAST_RADIUS = 55.0;
 
-export const TARGET_HIT_RADIUS = 36.0;
+// GameCharacter.THROWS contains five frames; both weapon SWFs run at 25 fps.
+export const THROW_FRAME_SECONDS = 1 / 25;
+export const THROW_RELEASE_SECONDS = 5 * THROW_FRAME_SECONDS;
+export const THROW_ANIM_SECONDS = THROW_RELEASE_SECONDS + 5 * THROW_FRAME_SECONDS;
 
 // ---------------------------------------------------------------------------
 // 统一伤害规则 SIMPLE_DAMAGE_V1（2026-11-29 用户授权简化）
@@ -125,9 +128,6 @@ export const MAX_FLIGHT_SECONDS = 14.0;
 
 export const FIXED_WIND = true;
 
-export const WEAPON_GRIP_X = 19.0;
-export const WEAPON_GRIP_Y = -31.0;
-export const WEAPON_BARREL_LENGTH = 86.0;
 export const ACTOR_WIDTH = 112.0;
 export const ACTOR_HEIGHT = 92.0;
 export const FALL_GRAVITY = 950.0;

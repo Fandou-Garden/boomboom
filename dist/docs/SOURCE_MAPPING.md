@@ -112,7 +112,7 @@ return (float)num2 / 10f;
 | `COMBAT.baseDamage` | `360` | **TEMP** 玩家战斗数值（DB） |
 | `COMBAT.attack/baseGuard/defence/grade/lucky` | `100/80/40/10/0` | **TEMP** 玩家战斗数值（DB） |
 | `TERRAIN.craterTemplates` | 30/58/92/84 | **TEMP + NEW** 原 `Crater=241` 缺失；底层图用仓库存在的 50/401/4，多层形状为网页新增 |
-| `COMBAT.targetHitRadius` | `36` | **PORT** 人物命中圆半径；配合 112×92 角色包围盒 |
+| 人物直击 | 脚底相对矩形 (-15,-20,30,30)，弹体 6×6 | `Player.cs`、`BombObject.MoveTo`、`Map.FindPhysicalObjects` |
 | `CONTROLS.angleMin/angleMax` | `15/65` | **SOURCE** `WeaponInfo.as` 读取 `ItemTemplate.Property5/6`；`TemplateAlllist.xml` TemplateID=70322 为 `15/65` |
 | `CONTROLS.moveSpeed` | `90 px/s` | **PORT** `Player.MOVE_SPEED=2`、`GameLiving.stepX=3/stepY=7` 约 90 px/s |
 | `CONTROLS.chargeRate` | `600/s` | **PORT** `EnergyView` 每帧 +20，约 600/s@30fps（服务端同样 600） |
@@ -184,24 +184,7 @@ return (float)num2 / 10f;
 | `assets/character-player-sheet.png` | `.../image/equip/m/suits/suits571/1/game.png` | 原版男性完整套装 3×13 图集；帧序按 `GameCharacter.as` |
 | `assets/character-enemy-sheet.png` | `.../image/equip/f/suits/suits45/1/game.png` | 原版女性完整套装 3×13 图集；同上 |
 
-**说明（PORT/NEW）**：地图、弹坑、武器和炮弹来自原仓库；人物贴图直接使用原版
-`Resource/v1.1/image/equip/{m,f}/suits/.../game.png` 完整套装图集，不再由装备图层合成。
-动作帧序不是自拟的，而是按 `GameCharacter.as` 的常量索引同一张 sheet；待机去掉 6/7
-两个仰头反应帧，避免循环时头部抽动：
-
-| 动作 | 帧索引 |
-| --- | --- |
-| `STAND` | `0, 8, 9, 10`（原版含 6/7，作为仰头反应帧跳过） |
-| `WALK` | `1, 2, 3, 4, 5` |
-| `SHOWGUN` | `19, 20, 21` |
-| `SHOT` | `22, 23, 26, 27` |
-| `HIT` | `12, 24, 25, 38, 11` |
-
-`GamePlayer.as` 把 `body` 和 `weaponMovie` 分为两层；本版同样先画人物、再在
-`SHOWGUN`/`SHOT` 阶段画手持武器，待机/行走只显示人物帧里背着的武器。
-原仓库的 `game/living/*.swf` 仍需要逐帧导出才能复刻攀爬、跳跃等未使用动作；
-本版没有把 SWF 说成可直接用的 PNG。人物 sheet 的锚点、武器挂点和贴地姿态由 `COMBAT`
-参数控制；驾驶舱头像是从这些 sheet 裁切放大，不是原版独立头像文件。
+当前两种武器使用训练场女性人物图集、`arm/<Pic>/1/1/game.png` 背层，以及 `blastout<ID>.swf` 的手中动画。原版 `GameCharacter.SHOWTHROWS` 依次取 28、29、30、30、30，`THROWS` 取 31–35，`HIDETHROWS` 取 35。原版 `GamePlayer.weaponMovie` 和 `ShootBombAction.executeImp` 分别负责武器挂点与脱手时序。浏览器按 `start/shot/end` 标签播放导出的武器影片。`dist/assets/balls/manifest.json` 的 `weaponMovie.cropX/cropY` 对应影片边界的 xMin/yMin（twips ÷ 20），用于恢复同人物图层的相对位置。
 
 ---
 

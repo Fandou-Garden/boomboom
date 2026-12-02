@@ -54,32 +54,32 @@ test('parity: straight shot goes out of the arena', () => {
   assert.equal(r.seq, 9);
   assert.equal(r.phase, 'resolve');
   assert.deepEqual(r.lastImpact, {
-    x: 1904, y: 458, type: 'out', owner: 0, damage: 0, distance: 0,
+    x: 1904, y: 602, type: 'out', owner: 0, damage: 0, distance: 0,
     removed: 0, craterKind: '', craterArt: '', shell: 0, shells: 1,
   });
   assert.equal(r.summary, '第 1 回合 · 未命中');
   assert.equal(r.energy, 12);
-  assert.deepEqual(r.events, ['5:sound', '6:fire', '7:sound', '8:impact', '9:volley-resolve']);
+  assert.deepEqual(r.events, ['5:fire', '6:sound', '7:sound', '8:impact', '9:volley-resolve']);
 });
 
 test('parity: connecting shot deals the fixed damage D', () => {
-  const r = runScenario({ angle: 22, force: 1125 });
+  const r = runScenario({ angle: 22, force: 1160 });
   // No extra 'sound' event on hit: the browser-only synth chime was removed
   // because the original Flash build has no standalone hit SoundID.
   assert.equal(r.seq, 9);
   assert.equal(r.a1.hp, 1660);
   assert.equal(r.lastImpact.damage, 340);
   assert.equal(r.lastImpact.type, 'actor');
-  assert.equal(r.lastImpact.distance, 33.24154027718932);
+  assert.equal(r.lastImpact.distance, 36.6742416417845);
   assert.equal(r.lastImpact.craterArt, '381');
-  assert.equal(r.lastImpact.removed, 0);
+  assert.equal(r.lastImpact.removed, 1527);
   assert.equal(r.summary, '第 1 回合 · 命中 340 伤害');
   assert.equal(r.energy, 32);
 });
 
 test('parity: damage never crits and never varies with the seed', () => {
-  const a = runScenario({ seed: 62, angle: 22, force: 1125 });
-  const b = runScenario({ seed: 7, angle: 22, force: 1125 });
+  const a = runScenario({ seed: 62, angle: 22, force: 1160 });
+  const b = runScenario({ seed: 7, angle: 22, force: 1160 });
   assert.equal(a.lastImpact.damage, 340);
   assert.equal(b.lastImpact.damage, 340);
   assert.equal(a.lastImpact.critical, undefined, '不再有暴击');
@@ -87,28 +87,28 @@ test('parity: damage never crits and never varies with the seed', () => {
   assert.equal(a.summary, '第 1 回合 · 命中 340 伤害');
 });
 
-// SOURCE: BallList.xml —— 司马砸缸的 Special 弹是 391（Radii 65、Crater 401、
+// SOURCE: BallList.xml —— 司马砸缸的 Special 弹是 391（Radii 65、Crater 391、
 // Amount 1）。SIMPLE_DAMAGE_V1 起 BallList 的 Power 不再参与伤害：
 // 大招每个有效命中固定 round(D × 1.5) = 510，弹道/爆炸/坑洞仍用 Special 弹。
 test('parity: POW fires the special ball with the fixed +50% damage', () => {
   const r = runScenario({
     setup: (m) => m.command({ type: 'pow', value: 100 }),
-    angle: 22, force: 1125,
+    angle: 22, force: 1160,
   });
   // 原版 039 是 doUseItemAnimation() 在「选中 POW / 技能生效」时播放，
   // 不在开炮时再响；因此引擎只保留炮弹自己的 ShootSound + BombSound。
   assert.equal(r.seq, 10);
   assert.deepEqual(r.events, [
-    '5:pow-select', '6:sound', '7:fire', '8:sound', '9:impact', '10:volley-resolve',
+    '5:pow-select', '6:fire', '7:sound', '8:sound', '9:impact', '10:volley-resolve',
   ]);
   assert.equal(r.lastImpact.damage, 510);
   assert.equal(r.lastImpact.type, 'actor');
   assert.equal(r.lastImpact.shell, 0);
   assert.equal(r.lastImpact.shells, 1);
-  assert.equal(r.lastImpact.removed, 0);
+  assert.equal(r.lastImpact.removed, 2298);
   assert.equal(r.lastImpact.craterKind, 'large');
   assert.equal(r.lastImpact.craterArt, '391');
-  assert.equal(r.craters, 0);
+  assert.equal(r.craters, 1);
   assert.equal(r.a1.hp, 1490);
   assert.equal(r.energy, 20);
   assert.equal(r.events.filter((e) => e.endsWith(':fire')).length, 1);
@@ -122,13 +122,13 @@ test('parity: carry teleport lands on the same point', () => {
   });
   assert.equal(r.seq, 11);
   assert.equal(r.a0.x, 1773);
-  assert.equal(r.a0.y, 524);
+  assert.equal(r.a0.y, 586);
   assert.equal(r.lastImpact.type, 'carry');
   assert.equal(r.lastImpact.x, 1773);
-  assert.equal(r.lastImpact.y, 524);
+  assert.equal(r.lastImpact.y, 594);
   assert.equal(r.summary, '第 1 回合 · 传送到落点');
   assert.deepEqual(r.events, [
-    '5:carry', '6:sound', '7:fire', '8:translate', '9:sound', '10:impact', '11:volley-resolve',
+    '5:carry', '6:fire', '7:sound', '8:translate', '9:sound', '10:impact', '11:volley-resolve',
   ]);
 });
 
@@ -148,30 +148,32 @@ test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
         assert.equal(s.actors[1].y, 528);
       }
       if (s.phase === 'flight' && s.turn === 1) {
-        // Muzzle spawn: raw float, 1-ulp tolerance (see file header).
-        assert.ok(Math.abs(s.shots[0].y - 474.2755822994714) < 1e-9, `enemy muzzle y ${s.shots[0].y}`);
+        assert.equal(s.shots, null, 'the shell stays out of the world until the throw completes');
       }
+    }
+    if (s.turn === 1 && s.shot?.age === 0) {
+      assert.ok(Math.abs(s.shot.y - 517.3650113272273) < 1e-9);
     }
     if (s.phase === 'player' && steps > 0) break;
     if (s.phase === 'over') break;
     m.update(PHYSICS_DT);
   }
-  assert.equal(steps, 239);
+  assert.equal(steps, 301);
   assert.deepEqual(phases, [
-    [0, 'flight', 6], [61, 'resolve', 9], [111, 'enemy_move', 11], [129, 'enemy_think', 12],
-    [152, 'enemy_aim', 13], [165, 'flight', 15], [189, 'resolve', 18], [239, 'player', 20],
+    [0, 'flight', 5], [68, 'resolve', 9], [118, 'enemy_move', 11], [136, 'enemy_think', 12],
+    [159, 'enemy_aim', 13], [172, 'flight', 14], [247, 'resolve', 18], [301, 'player', 22],
   ]);
   const s = m.snapshot();
   assert.equal(s.phase, 'player');
-  assert.equal(s.actors[0].hp, 1660);
+  assert.equal(s.actors[0].hp, 2000);
   assert.equal(s.actors[1].hp, 2000);
-  assert.equal(s.lastImpact.damage, 340);
+  assert.equal(s.lastImpact.damage, 0);
   assert.equal(s.lastImpact.owner, 1);
 
   const fires = m.eventsSince(0).filter((e) => e.type === 'fire');
   assert.equal(fires.length, 2);
   assert.equal(fires[0].data.volleyId, '1-0-0');
-  assert.equal(fires[1].data.angle, 20);
-  assert.equal(fires[1].data.force, 1491.502970668103);
-  assert.equal(fires[1].data.volleyId, '1-1-6600');
+  assert.equal(fires[1].data.angle, 61.31384641409352);
+  assert.equal(fires[1].data.force, 1301.502970668103);
+  assert.equal(fires[1].data.volleyId, '1-1-6880');
 });

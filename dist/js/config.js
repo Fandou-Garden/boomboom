@@ -1,4 +1,4 @@
-import { STAMINA_MAX } from './engine/constants.js?v=53';
+import { STAMINA_MAX } from './engine/constants.js?v=58';
 
 /**
  * Central configuration for Gunny Wind Arena.
@@ -9,7 +9,7 @@ import { STAMINA_MAX } from './engine/constants.js?v=53';
  * rows or art assets are not readable in this checkout. Never scatter tuning
  * constants through gameplay code — change them here.
  */
-export const BUILD_VERSION = '3.0.14';
+export const BUILD_VERSION = '3.0.15';
 export const SOURCE_COMMIT = '057c71aab877b42ebf08258aa5c642adc6a039ec';
 export const SOURCE_REPO = 'https://github.com/phucdz2kk4/Gunny';
 
@@ -137,7 +137,6 @@ export const BATTLE = Object.freeze({
 export const COMBAT = Object.freeze({
   // SOURCE: BallList.xml Radii=55 —— 命中判定沿用「目标中心到爆点距离 < 半径」。
   blastRadius: 55,
-  targetHitRadius: 36,
 
   // SIMPLE_DAMAGE_V1：单个有效命中的统一固定伤害 D，与引擎
   // dist/js/engine/constants.js 的 BASE_HIT_DAMAGE 保持一致（=340）。
@@ -176,34 +175,6 @@ export const COMBAT = Object.freeze({
   characterScale: 1.0,
   characterAnchorY: 95,
   slopeMaxDegrees: 22,
-
-  // SOURCE: GamePlayer places the weapon at GameCharacter.weaponX/Y, and the
-  // muzzle is sampled from the equipped weapon's local point. arm/bazooka3
-  // is an 78×78 sheet; its barrel/grip were measured from the original PNG.
-  weaponGripX: 19,
-  weaponGripY: -31,
-  weaponBarrelLength: 86,
-  // SOURCE: 原版武器 MovieClip 仅随身体水平翻转（GamePlayer: weaponMovie.scaleX
-  // = body.scaleX），不做缩放；此前的 1.35 是配合 1.55 角色放大的调屏值。
-  weaponDrawScale: 1.0,
-  weaponPivotX: 28,
-  weaponPivotY: 52,
-  weaponArtAngle: 45,
-  // SOURCE: GameCharacter.as —— 原版武器 MovieClip 挂在人物「左后肩上方」：
-  //   weaponX = -_characterWidth/2 - 5 = -62
-  //   weaponY = -_characterHeight + 12 = -83
-  // 坐标相对脚下原点（局部坐标 x 向人物正面为正），并随身体水平翻转。
-  // ActionType 0 的投掷类武器（石斧/风神/烈火/司马砸缸/水果篮/手术刀/黑白家电）
-  // 在原版里就是挂在这个位置蓄力，武器不会举到人物正面。
-  // 本作武器贴图以中心对齐（Flash 的武器影片原点语义不同），锚点换算成
-  // 「贴在人物后肩上」：武器从人物后背探出，人物始终压住武器，不会遮住脸。
-  weaponBackX: -46,
-  weaponBackY: -72,
-  // 蓄力时武器后仰（准备投掷）的角度，弧度；负值=上端朝人物背后倾倒。
-  weaponCarryAngle: -0.32,
-  // 出手时武器从后肩甩到脱手位置所用的出手动画比例：超过该比例武器脱离人物，
-  // 剩下的交给炮弹实体（原版 ShootBombAction 在 THROWS 播完后才生成 SimpleBomb）。
-  weaponReleaseRatio: 0.5,
 
   actorWidth: 112,
   actorHeight: 92,
