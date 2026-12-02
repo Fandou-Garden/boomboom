@@ -19,7 +19,6 @@ export const GROUND_BOTTOM = 1000;
 export const SPAWN_PROBE_Y = 200;
 export const PIXELS_PER_METRE = 20;
 
-export const BEDROCK_Y = 1015;
 
 export const PHYSICS_DT = 0.04;
 export const FORCE_MAX = 2000.0;
@@ -37,6 +36,7 @@ export const BLAST_RADIUS = 55.0;
 export const THROW_FRAME_SECONDS = 1 / 25;
 export const THROW_RELEASE_SECONDS = 5 * THROW_FRAME_SECONDS;
 export const THROW_ANIM_SECONDS = THROW_RELEASE_SECONDS + 5 * THROW_FRAME_SECONDS;
+export const CHARGE_RELEASE_HOLD_SECONDS = 0.16;
 
 // ---------------------------------------------------------------------------
 // 统一伤害规则 SIMPLE_DAMAGE_V1（2026-11-29 用户授权简化）
@@ -82,11 +82,13 @@ export const POW_DAMAGE_BONUS = 0.5;
 /** 伤害规则版本号，写进快照与存档，便于后续核对规则是否变更。 */
 export const DAMAGE_RULE_VERSION = 'SIMPLE_DAMAGE_V1';
 
+export const PLAYER_NAME = 'BOOM';
+export const ENEMY_NAME = '豆包';
 export const PLAYER_MAX_HP = 2000;
 export const ENEMY_MAX_HP = 2000;
 
 export const HEAL_AMOUNT = 1000;
-export const HEALS_PER_ROUND = 1;
+export const HEALS_PER_ROUND = 0;
 export const ENERGY_MAX = 100.0;
 export const ENERGY_PER_VOLLEY = 12.0;
 export const ENERGY_PER_HIT = 20.0;
@@ -113,8 +115,22 @@ export const MOVE_STEP_X = 3;
 export const MOVE_STEP_Y = 7;
 
 export const CHARGE_RATE = 400; // Five seconds from zero to full power.
+export const CHARGE_SWEEP_SECONDS = FORCE_MAX / CHARGE_RATE;
 export const MIN_FIRE_FORCE = 20.0;
 export const MIN_CHARGE_SECONDS = 0.08;
+// charge_release 可携带客户端采样的按住时长；与引擎自己累计的蓄力时间相差
+// 超过这个值就不采信，改用引擎时间（防客户端自定结算结果）。
+export const CHARGE_RELEASE_TOLERANCE = 0.25;
+
+/**
+ * 蓄力曲线（前端 HUD 与权威引擎共用）：0～5 秒以 400 力度/秒从 0 升到 2000，
+ * 5 秒处直接反弹，5～10 秒以同速回落到 0。elapsed ≥ 10 秒由 Match 判定跳过回合。
+ */
+export function chargeForce(elapsed) {
+  const t = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+  const ramp = t * CHARGE_RATE;
+  return ramp <= FORCE_MAX ? ramp : Math.max(0, 2 * FORCE_MAX - ramp);
+}
 
 export const RESOLVE_DELAY = 2.0;
 export const HEAL_DELAY = 0.9;
@@ -125,6 +141,9 @@ export const ENEMY_AIM_SECONDS = 0.48;
 // 出手时间：原版战斗约 15 秒；本项目按用户要求放宽到 60 秒。
 export const COUNTDOWN_SECONDS = 60.0;
 export const MAX_FLIGHT_SECONDS = 14.0;
+export const DRAFT_SECONDS = 30;
+export const DRAFT_INTERVAL = 1;
+export const DRAFT_ROUNDS = 5;
 
 export const FIXED_WIND = true;
 
@@ -161,6 +180,12 @@ export const WEAPON_ORDER = [
 // power = BallList Power（仅存档/文档对照，运行时伤害已剥离为统一固定值）。
 // 普通炮弹 BombPartical/Crater 在同一家族内共享（321 / 381），大招共享（331 / 391），
 // 只有 FlyingPartical 每形态不同。
+const PROP_BALL_DEFS = {
+  1: { id: '1', radii: 60, crater: '', amount: 1, actionType: 0, bombPartical: '1', shootSound: '023', bombSound: '093' },
+  3: { id: '3', radii: 60, crater: '', amount: 1, actionType: 0, bombPartical: '3', shootSound: '023', bombSound: '096' },
+  4: { id: '4', radii: 120, crater: '4', amount: 1, actionType: 1, bombPartical: '4', shootSound: '069', bombSound: '088' },
+};
+
 export const BALL_DEFS = {
   // 极·黑白家电 普通（Common 321-324）
   321: { id: '321', radii: 55, crater: '321', amount: 1, actionType: 0, bombPartical: '321', flyingPartical: '28', shootSound: '110', bombSound: '100' },
@@ -186,10 +211,15 @@ export const BALL_DEFS = {
 
 export function ballFor(id) {
   const key = String(id);
-  return BALL_DEFS[key] || { id: key, radii: BLAST_RADIUS, crater: '50', amount: 1, actionType: 1 };
+  return BALL_DEFS[key] || PROP_BALL_DEFS[key] || { id: key, radii: BLAST_RADIUS, crater: '50', amount: 1, actionType: 1 };
 }
 
 // 八武器唯一目录：服务端与前端共用本表，禁止另维护一份漂移的武器表。
+//
+// angleMin/angleMax 是玩家可调范围（HUD、瞄准线、fireLocked 夹紧共用），
+// 2026-12-02 按家族扩大 2.5 倍：黑白家电 35°～85°，司马砸缸 −22.5°～90°
+// （正前方 0°，正角向上，负角朝前下方）。searchAngleMin/Max 保留原版区间，
+// 只给机器人搜索用（Rust port.rs 仍拒绝 < 0° 的搜索下界）。
 // 数值（TemplateID / Common / Special / AddWound / MultiBall / SpecialII）来自
 // Tank.Request/TemplateAlllist.xml + bombconfig.xml，逐字段核对。
 // SpecialII（881-884 / 951-954）在 bombconfig.xml 中不存在（本版无此字段），
@@ -201,7 +231,7 @@ export const WEAPON_DEFS = {
     source: 'Template 7023 · Pic Stelevision · Ball 321/331 · Crater 321/331',
     templateId: 7023, originalTemplateId: 7014, pic: 'Stelevision', refineryLevel: 0,
     ballId: '321', specialBallId: '331', addWoundBallId: '3212', multiBallId: '3211', specialIIBallId: '881',
-    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    projectile: 'stelevision', angleMin: 35, angleMax: 85, startAngle: 60, searchAngleMin: 50, searchAngleMax: 70, craterArt: '321',
     weaponSprite: 'weapon-stelevision-1',
   },
   'stelevision-2': {
@@ -210,7 +240,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70231 · Pic Stelevision2 · Ball 322/332 · Crater 321/331',
     templateId: 70231, originalTemplateId: 70141, pic: 'Stelevision2', refineryLevel: 1,
     ballId: '322', specialBallId: '332', addWoundBallId: '3222', multiBallId: '3221', specialIIBallId: '882',
-    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    projectile: 'stelevision', angleMin: 35, angleMax: 85, startAngle: 60, searchAngleMin: 50, searchAngleMax: 70, craterArt: '321',
     weaponSprite: 'weapon-stelevision-2',
   },
   'stelevision-3': {
@@ -219,7 +249,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70232 · Pic Stelevision3 · Ball 323/333 · Crater 321/331',
     templateId: 70232, originalTemplateId: 70142, pic: 'Stelevision3', refineryLevel: 2,
     ballId: '323', specialBallId: '333', addWoundBallId: '3232', multiBallId: '3231', specialIIBallId: '883',
-    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    projectile: 'stelevision', angleMin: 35, angleMax: 85, startAngle: 60, searchAngleMin: 50, searchAngleMax: 70, craterArt: '321',
     weaponSprite: 'weapon-stelevision-3',
   },
   'stelevision-4': {
@@ -228,7 +258,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70233 · Pic Stelevision4 · Ball 324/334 · Crater 321/331',
     templateId: 70233, originalTemplateId: 70143, pic: 'Stelevision4', refineryLevel: 3,
     ballId: '324', specialBallId: '334', addWoundBallId: '3242', multiBallId: '3241', specialIIBallId: '884',
-    projectile: 'stelevision', angleMin: 50, angleMax: 70, startAngle: 60, craterArt: '321',
+    projectile: 'stelevision', angleMin: 35, angleMax: 85, startAngle: 60, searchAngleMin: 50, searchAngleMax: 70, craterArt: '321',
     weaponSprite: 'weapon-stelevision-4',
   },
   'sbrick-1': {
@@ -237,7 +267,7 @@ export const WEAPON_DEFS = {
     source: 'Template 7019 · Pic Sbrick · Ball 381/391 · Crater 381/391',
     templateId: 7019, pic: 'Sbrick', refineryLevel: 0,
     ballId: '381', specialBallId: '391', addWoundBallId: '3812', multiBallId: '3811', specialIIBallId: '951',
-    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    projectile: 'sbrick', angleMin: -22.5, angleMax: 90, startAngle: 42, searchAngleMin: 20, searchAngleMax: 65, craterArt: '381',
     weaponSprite: 'weapon-sbrick-1',
   },
   'sbrick-2': {
@@ -246,7 +276,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70191 · Pic Sbrick2 · Ball 382/392 · Crater 381/391',
     templateId: 70191, pic: 'Sbrick2', refineryLevel: 1,
     ballId: '382', specialBallId: '392', addWoundBallId: '3822', multiBallId: '3821', specialIIBallId: '952',
-    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    projectile: 'sbrick', angleMin: -22.5, angleMax: 90, startAngle: 42, searchAngleMin: 20, searchAngleMax: 65, craterArt: '381',
     weaponSprite: 'weapon-sbrick-2',
   },
   'sbrick-3': {
@@ -255,7 +285,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70192 · Pic Sbrick3 · Ball 383/393 · Crater 381/391',
     templateId: 70192, pic: 'Sbrick3', refineryLevel: 2,
     ballId: '383', specialBallId: '393', addWoundBallId: '3832', multiBallId: '3831', specialIIBallId: '953',
-    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    projectile: 'sbrick', angleMin: -22.5, angleMax: 90, startAngle: 42, searchAngleMin: 20, searchAngleMax: 65, craterArt: '381',
     weaponSprite: 'weapon-sbrick-3',
   },
   'sbrick-4': {
@@ -264,7 +294,7 @@ export const WEAPON_DEFS = {
     source: 'Template 70193 · Pic Sbrick4 · Ball 384/394 · Crater 381/391',
     templateId: 70193, pic: 'Sbrick4', refineryLevel: 3,
     ballId: '384', specialBallId: '394', addWoundBallId: '3842', multiBallId: '3841', specialIIBallId: '954',
-    projectile: 'sbrick', angleMin: 20, angleMax: 65, startAngle: 42, craterArt: '381',
+    projectile: 'sbrick', angleMin: -22.5, angleMax: 90, startAngle: 42, searchAngleMin: 20, searchAngleMax: 65, craterArt: '381',
     weaponSprite: 'weapon-sbrick-4',
   },
 };
@@ -323,6 +353,7 @@ export const SKILL_ORDER = [
   'extra2', 'scatter', 'extra1',
   'boost50', 'boost40', 'boost30', 'boost20', 'boost10',
 ];
+export const STARTING_SKILLS = SKILL_ORDER.slice(4);
 
 // SIMPLE_DAMAGE_V1：攻击牌（extra1/extra2/scatter）**只决定弹数与弹道**，
 // 不再带任何伤害倍率；增伤牌（boost*）只带一个明确的百分比倍率，
@@ -354,6 +385,26 @@ export const SKILL_DEFS = {
   boost30: { id: 'boost30', label: '伤害增幅 30%', kind: 'boost', badge: '30', damageBonus: 0.30, craterArt: '', source: false, staminaCost: 70 },  // 10006 Property4=70
   boost20: { id: 'boost20', label: '伤害增幅 20%', kind: 'boost', badge: '20', damageBonus: 0.20, craterArt: '', source: false, staminaCost: 55 },  // 10007 Property4=55
   boost10: { id: 'boost10', label: '伤害增幅 10%', kind: 'boost', badge: '10', damageBonus: 0.10, craterArt: '', source: false, staminaCost: 50 },  // 10008 Property4=50
+};
+
+// New tools take amounts, duration and stamina from Gunny/Tank.Request/TemplateAlllist.xml.
+// Team effects include the caster, the only living ally in a 1v1.
+export const DRAFT_SKILLS = {
+  carry: { templateId: 10016, label: '飞机', description: '发射纸飞机，把自己传送到落点。', staminaCost: 0 },
+  teamHeal: { templateId: 10009, label: '群体恢复', description: '给己方每人恢复 300 生命。', heal: 300, staminaCost: 170 },
+  hide: { templateId: 10010, label: '单人隐身', description: '隐身 3 回合，受击后解除。', hiddenTurns: 3, staminaCost: 50 },
+  teamHide: { templateId: 10011, label: '群体隐身', description: '己方隐身 2 回合，受击后解除。', hiddenTurns: 2, staminaCost: 150 },
+  heal500: { templateId: 10012, label: '生命恢复', description: '为自己恢复 500 生命。', heal: 500, staminaCost: 150 },
+  frost: { templateId: 10015, label: '冰冻弹', description: '命中后冻结 2 回合，下一次受击解除冻结。', ballId: 1, staminaCost: 150 },
+  guide: { templateId: 10017, label: '引导', description: '炮弹下落时靠近对手会转向，伤害减半。', staminaCost: 120 },
+  rage: { templateId: 10018, label: '激怒', description: '增加 50% 能量。', energy: 50, staminaCost: 120 },
+  boost5: { templateId: 10019, label: '伤害 +5%', description: '本次攻击伤害增加 5%。', kind: 'boost', damageBonus: 0.05, staminaCost: 20 },
+  noHole: { templateId: 10021, label: '免坑', description: '下一次自身行动前，中弹附近的地形免于破坏。', staminaCost: 50 },
+  nuke: { templateId: 10022, label: '核弹', description: '换成爆炸半径 120 的炮弹，扩大炮坑。', ballId: 4, staminaCost: 110 },
+  extra2: { ...SKILL_DEFS.extra2, templateId: 10001, description: '解锁 1 号槽。本局可为一次攻击追加两发。' },
+  scatter: { ...SKILL_DEFS.scatter, templateId: 10003, description: '解锁 2 号槽。本局可使用三向散射。' },
+  extra1: { ...SKILL_DEFS.extra1, templateId: 10002, description: '解锁 3 号槽。本局可为一次攻击追加一发。' },
+  boost50: { ...SKILL_DEFS.boost50, templateId: 10004, description: '解锁 4 号槽。本局可增加本次攻击 50% 伤害。' },
 };
 
 export function clamp(v, lo, hi) {

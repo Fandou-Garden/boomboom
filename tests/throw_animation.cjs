@@ -13,8 +13,9 @@ async function watchBattle(page, { weapon, facing }) {
   return page.evaluate(async ({ weapon, facing }) => {
     const m = window.__GUNNY_ENGINE__.match;
     const { Renderer } = await import(performance.getEntriesByType('resource').find(r => r.name.includes('/renderer.js?')).name);
-    const { solveShotForWeapon } = await import('./js/engine/ai.js?v=58');
-    const { simulateShot, muzzlePoint } = await import('./js/engine/physics.js?v=58');
+    const { solveShotForWeapon } = await import('./js/engine/ai.js?v=61');
+    const { simulateShot, muzzlePoint } = await import('./js/engine/physics.js?v=61');
+    const { CHARGE_RATE } = await import('./js/engine/constants.js?v=61');
     const [player, target] = m.actors;
     if (facing < 0) {
       m.command({ type: 'debug_set_position', dir: 0, x: 1640 });
@@ -99,7 +100,11 @@ async function watchBattle(page, { weapon, facing }) {
     };
     // Input still goes through the real fire button and charge_release. Set the
     // test force at that boundary so OS touch dispatch jitter can't change it.
-    window.addEventListener('pointerup', () => { if (m.charging) m.force = direct.force; }, { capture: true, once: true });
+    window.addEventListener('pointerup', () => {
+      if (!m.charging) return;
+      m.chargeElapsed = direct.force / CHARGE_RATE;
+      m.chargeStarted = m.time - m.chargeElapsed;
+    }, { capture: true, once: true });
   }, { weapon, facing });
 }
 

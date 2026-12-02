@@ -48,7 +48,8 @@ try {
       const m = window.__GUNNY_ENGINE__.match;
       if (document.hidden) throw Error('Battle page hidden');
       if (m.playerWeaponId !== weapon || window.__GUNNY_MAP_ID__ !== map) throw Error('Room selection lost');
-      const { solveShotForWeapon } = await import('./js/engine/ai.js?v=58');
+      const { solveShotForWeapon } = await import('./js/engine/ai.js?v=61');
+      const { CHARGE_SWEEP_SECONDS } = await import('./js/engine/constants.js?v=61');
       const start = performance.now(), gameStart = m.time;
       const s = window.soak = { frames: 0, fires: 0, direct: 0, pits: 0, wins: 0, losses: 0, wallSeconds: 0, gameSeconds: 0 };
       let seq = m.seq, force = 0;
@@ -70,13 +71,15 @@ try {
           s.done = true;
           return;
         }
-        if (m.phase === 'player' && !m.actors[0].falling) {
+        if (m.skillDraft) {
+          m.command({ type: 'choose_skill', draft: m.skillDraft.index, index: 0 });
+        } else if (m.phase === 'player' && !m.actors[0].falling) {
           if (!m.charging) {
             const plan = solveShotForWeapon(m.actors[0], m.actors[1], m.wind, m.terrain, m.playerWeapon(), 14, 2000);
             m.command({ type: 'aim_absolute', value: plan.angle });
             force = plan.force;
             m.command({ type: 'charge_start' });
-          } else if (m.force >= force - 5 || m.chargeDir < 0) {
+          } else if (m.force >= force - 5 || m.chargeElapsed >= CHARGE_SWEEP_SECONDS) {
             m.command({ type: 'charge_release' });
           }
         }

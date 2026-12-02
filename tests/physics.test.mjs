@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   EulerVector,
   accelerationFor,
+  aimDialRotation,
+  aimFacing,
   blastDamageFor,
   isProjectileOut,
   launchVector,
@@ -16,6 +18,18 @@ import { COMBAT, PHYSICS, WIND, WORLD } from '../dist/js/config.js';
 import { Renderer } from '../dist/js/renderer.js';
 import { Camera, computeView, fitCamera, projectPoint } from '../dist/js/camera.js';
 import { buildExplosionShape, explosionSeed } from '../dist/js/explosion.js';
+
+test('dial rotation mirrors the aim when the actor turns', () => {
+  const player = { x: 900, facing: -1 };
+  const enemy = { x: 200 };
+  assert.equal(aimFacing(player, enemy), -1);
+  assert.equal(aimFacing({ x: player.x }, enemy), -1);
+  assert.equal(aimDialRotation(82.4, -1), -97.6);
+  assert.equal(aimDialRotation(82.4, 1), -82.4);
+  assert.equal(aimDialRotation(-22.5, -1), -202.5);
+  assert.equal(aimDialRotation(-22.5, 1), 22.5);
+  assert.equal(aimDialRotation(90, -1), aimDialRotation(90, 1));
+});
 
 class FlatTerrain {
   constructor(ground = 1000) {

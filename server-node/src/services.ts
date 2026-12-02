@@ -534,9 +534,9 @@ export class GameStore {
     if (board.player_id !== config.playerId) throw new ApiError(403, 'not-owner', '奖励盘不属于当前玩家');
     const picks = all(this.db,
       'SELECT card_index, result_json FROM reward_picks WHERE board_id = ? ORDER BY card_index', board.id);
-    const revealed = new Map<number, any>();
+    const claimed = new Map<number, any>();
     for (const p of picks as any[]) {
-      try { revealed.set(Number(p.card_index), JSON.parse(p.result_json)); } catch { /* skip corrupt row */ }
+      try { claimed.set(Number(p.card_index), JSON.parse(p.result_json)); } catch { /* skip corrupt row */ }
     }
     let cards: RewardCard[] = [];
     try { cards = JSON.parse(board.cards_json); } catch { /* keep empty */ }
@@ -551,12 +551,14 @@ export class GameStore {
       poolMode: board.pool_mode || 'normal',
       poolNote: board.pool_note ?? null,
       cards: cards.map((card, index) => {
-        const hit = revealed.get(index);
-        return {
-          index,
-          revealed: !!hit,
-          reward: hit ? hit.reward : null,
-        };
+        const pick = claimed.get(index);
+        let reward = pick?.reward ?? null;
+        if (!pick && board.status === 'closed') {
+          try { reward = this.describeReward(card); } catch (error) {
+            if (!(error instanceof ApiError)) throw error;
+          }
+        }
+        return { index, picked: !!pick, revealed: reward != null, reward };
       }),
       wallet: this.wallet(),
     };
@@ -620,9 +622,13 @@ export class GameStore {
       return payload;
     });
 
+    const board = this.rewardBoard(battleId);
     this.emit('wallet', result.wallet);
-    this.emit('reward_board', this.rewardBoard(battleId));
-    if (result.status === 'closed') this.emit('room', this.room());
+    this.emit('reward_board', board);
+    if (result.status === 'closed') {
+      this.emit('room', this.room());
+      return { ...result, cards: board.cards };
+    }
     return result;
   }
 
@@ -631,45 +637,62 @@ export class GameStore {
     return row?.id ?? null;
   }
 
+  private describeReward(card: RewardCard) {
+    if (card.kind === 'coin') {
+      const amount = Math.max(0, Math.trunc(card.amount));
+      return { kind: 'coin' as const, amount, label: '金币', icon: 'assets/ui/icon-gold.png' };
+    }
+    if (card.kind === 'weapon') {
+      const ext = resolveHighQualityWeapon(String(card.weaponKey || ''));
+      if (!ext) throw new ApiError(500, 'unknown-weapon-template', '上游武器模板未登记');
+      return {
+        kind: 'weapon' as const, amount: 1, weaponKey: ext.key,
+        label: `${ext.nameSource}（中文品质名称待核对）`,
+        nameSource: ext.nameSource, weaponNameStatus: '中文品质名称待核对',
+        icon: `assets/items/extreme-${ext.baseWeaponId}.png`, templateId: ext.templateId,
+        attack: ext.attack, attackPrecise: ext.attack, baseAttack: ext.attack,
+        baseWeaponId: DEFAULT_WEAPON_ID, variant: 'candidate',
+      };
+    }
+    const itemKey = String(card.itemKey || '');
+    const item = one(this.db, 'SELECT * FROM item_catalog WHERE item_key = ?', itemKey) as any;
+    if (!item) throw new ApiError(500, 'unknown-item', '奖励物品未登记');
+    return {
+      kind: 'item' as const, amount: Math.max(1, Math.trunc(card.amount)), itemKey,
+      label: item.name_zh, icon: item.icon, templateId: item.template_id,
+    };
+  }
+
   /** 只接受服务端自己生成的卡片内容，前端无法指定金额、物品或武器。 */
   private applyReward(
     card: RewardCard,
     ctx: { boardId: string; battleId: string; cardIndex: number; requestId: string },
   ): any {
     const t = nowMs();
-    if (card.kind === 'coin') {
-      const amount = Math.max(0, Math.trunc(card.amount));
-      run(this.db, 'UPDATE players SET coins = coins + ?, updated_at = ? WHERE id = ?', amount, t, config.playerId);
-      return { kind: 'coin', amount, label: '金币', icon: 'assets/ui/icon-gold.png' };
+    const reward = this.describeReward(card);
+    if (reward.kind === 'coin') {
+      run(this.db, 'UPDATE players SET coins = coins + ?, updated_at = ? WHERE id = ?', reward.amount, t, config.playerId);
+      return reward;
     }
-    if (card.kind === 'weapon') {
-      // 旧奖励盘（pool_version 早于本次精简）里可能出现已下线的武器模板，
-      // 归一到仍在目录中的高阶武器，不让玩家卡在旧盘上。
-      const ext = resolveHighQualityWeapon(String(card.weaponKey || ''));
-      if (!ext) throw new ApiError(500, 'unknown-weapon-template', '上游武器模板未登记');
-      const icon = `assets/items/extreme-${ext.baseWeaponId}.png`;
-      /** 使用已核实的上游真实名称与属性；中文品质名称待核对，不编造「极」字或素材。 */
-      const label = `${ext.nameSource}（中文品质名称待核对）`;
-      const weaponNameStatus = '中文品质名称待核对';
+    if (reward.kind === 'weapon') {
+      const { weaponKey, label, attack, templateId } = reward;
       // 防重第一层：同一 requestId 或同一卡位已发放过，直接返回既有实例，不新建。
       const prior = one(this.db,
         `SELECT * FROM weapon_grants WHERE request_id = ? OR (battle_id = ? AND card_index = ?)`,
         ctx.requestId, ctx.battleId, ctx.cardIndex) as any;
       if (prior) {
-        if (prior.weapon_key !== ext.key
+        if (prior.weapon_key !== weaponKey
           || prior.battle_id !== ctx.battleId
           || Number(prior.card_index) !== ctx.cardIndex) {
           throw new ApiError(409, 'request-id-reused', 'requestId 已用于另一张奖励卡');
         }
         const inst = one(this.db, 'SELECT * FROM weapon_instances WHERE id = ?', prior.weapon_instance_id) as any;
         return {
-          kind: 'weapon', amount: 1, weaponKey: ext.key, label: inst?.label ?? label,
-          nameSource: ext.nameSource, weaponNameStatus, icon, templateId: ext.templateId,
+          ...reward, label: inst?.label ?? label,
           weaponInstanceId: prior.weapon_instance_id,
-          attack: Number(inst?.attack ?? ext.attack),
-          attackPrecise: Number(inst?.attack_precise ?? ext.attack),
-          baseAttack: this.baseAttackOf(inst), baseWeaponId: DEFAULT_WEAPON_ID,
-          variant: 'candidate', deduplicated: true,
+          attack: Number(inst?.attack ?? attack),
+          attackPrecise: Number(inst?.attack_precise ?? attack),
+          baseAttack: this.baseAttackOf(inst), deduplicated: true,
         };
       }
       const seq = Number((one(this.db,
@@ -682,9 +705,9 @@ export class GameStore {
           version, equipped, created_at, updated_at, template_id, base_weapon_id,
           variant, rule_version, template_level)
          VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 0, ?, ?, ?, ?, 'candidate', ?, 3)`,
-        instanceId, config.playerId, `${ext.key}#${seq}`, label,
-        ext.attack, ext.attack, ext.attack, t, t,
-        ext.templateId, DEFAULT_WEAPON_ID, config.forge.ruleSource);
+        instanceId, config.playerId, `${weaponKey}#${seq}`, label,
+        attack, attack, attack, t, t,
+        templateId, DEFAULT_WEAPON_ID, config.forge.ruleSource);
       // 防重第二层：UNIQUE(request_id) + UNIQUE(battle_id, card_index)
       run(this.db,
         `INSERT INTO weapon_grants
@@ -692,27 +715,14 @@ export class GameStore {
           mapping_status, pool_mode, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         newId('grant'), config.playerId, ctx.battleId, ctx.cardIndex, ctx.requestId,
-        ext.key, instanceId, 'NAME_PENDING_VERIFY', config.rewards.poolMode, t);
-      return {
-        kind: 'weapon', amount: 1, weaponKey: ext.key, label,
-        nameSource: ext.nameSource, weaponNameStatus, icon, templateId: ext.templateId,
-        weaponInstanceId: instanceId, attack: ext.attack,
-        attackPrecise: ext.attack, baseAttack: ext.attack,
-        baseWeaponId: DEFAULT_WEAPON_ID, variant: 'candidate', deduplicated: false,
-      };
+        weaponKey, instanceId, 'NAME_PENDING_VERIFY', config.rewards.poolMode, t);
+      return { ...reward, weaponInstanceId: instanceId, deduplicated: false };
     }
-    const itemKey = String(card.itemKey || '');
-    const item = one(this.db, 'SELECT * FROM item_catalog WHERE item_key = ?', itemKey) as any;
-    if (!item) throw new ApiError(500, 'unknown-item', '奖励物品未登记');
-    const amount = Math.max(1, Math.trunc(card.amount));
     run(this.db,
       `INSERT INTO inventory (player_id, item_key, quantity) VALUES (?, ?, ?)
        ON CONFLICT(player_id, item_key) DO UPDATE SET quantity = quantity + excluded.quantity`,
-      config.playerId, itemKey, amount);
-    return {
-      kind: 'item', amount, itemKey,
-      label: item.name_zh, icon: item.icon, templateId: item.template_id,
-    };
+      config.playerId, reward.itemKey, reward.amount);
+    return reward;
   }
 
   // ---------------------------------------------------------------- 铁匠铺
@@ -843,7 +853,7 @@ export class GameStore {
 }
 
 /**
- * 用单局种子生成 3x3 卡面内容；只存服务端，未翻卡不下发内容。
+ * 用单局种子生成 3x3 卡面内容；玩家选完后才下发剩余卡面。
  *
  * 翻牌奖励（单机可配置规则）：
  *  - 正常池产出金币、真强化石，以及使用上游真实名称与属性的武器

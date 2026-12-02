@@ -1,7 +1,11 @@
 /** New browser-only opponent. It solves with the same physics/terrain modules. */
-import { AI, CONTROLS, PHYSICS, COMBAT, BATTLE } from './config.js?v=58';
+import { AI, CONTROLS, PHYSICS } from './config.js?v=72';
 
-import { blastDamageFor, clamp, muzzlePoint, simulateShot } from './physics.js?v=58';
+import { clamp, muzzlePoint, simulateShot } from './physics.js?v=72';
+import { BASE_HIT_DAMAGE, weaponFor } from './engine/constants.js?v=69';
+import { muzzlePoint as engineMuzzle, simulateShot as engineSimulate, blastHit } from './engine/physics.js?v=69';
+import { planVolley } from './engine/actions.js?v=69';
+import { resolveHitDamage, sumBoostPercent } from './engine/damage.js?v=69';
 
 function triangularNoise(random) {
   // Range roughly [-1, 1], denser near zero.
@@ -82,20 +86,57 @@ export function solvePerfect({ shooter, target, wind, terrain, random = Math.ran
   return chooseShot({ shooter, target, wind, terrain, random, noise: false, angleMin, angleMax });
 }
 
+const MAX_DIG_SHOTS = 4;
+
+function craterPreview(terrain, artId) {
+  const image = terrain.craterArt?.[artId];
+  const art = terrain.art?.[artId] ?? (image?.maskBits && {
+    w: image.maskCanvas.width, h: image.maskCanvas.height, mask: image.maskBits,
+  });
+  if (!art) return null;
+  const cuts = [];
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  return {
+    cut(x, y) {
+      const x0 = x - Math.trunc(art.w / 2);
+      const y0 = y - Math.trunc(art.h / 2);
+      cuts.push({ x0, y0 });
+      left = Math.min(left, x0);
+      right = Math.max(right, x0 + art.w);
+      top = Math.min(top, y0);
+      bottom = Math.max(bottom, y0 + art.h);
+    },
+    isSolidRect(x, y, w, h) {
+      if (x + w <= left || x >= right || y + h <= top || y >= bottom) {
+        return terrain.isSolidRect(x, y, w, h);
+      }
+      for (let py = y; py < y + h; py += 1) {
+        for (let px = x; px < x + w; px += 1) {
+          if (terrain.isSolid(px, py) && !cuts.some(({ x0, y0 }) =>
+            px >= x0 && px < x0 + art.w && py >= y0 && py < y0 + art.h
+              && art.mask[(py - y0) * art.w + px - x0])) return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
 /**
- * Recommend one force for a fixed player angle. This deliberately does not
- * change the angle and never fires: it scans the exact same wind/terrain
- * physics used by live rounds. If no force can reach the opponent at this
- * angle, it returns reachable:false instead of inventing a number.
- */
-/**
- * Evaluate one force value with the exact live volley parameters: selected
- * skill offsets, scatter force scale, POW blast radius and per-shell scaling.
- * A shot is only a hit when its actual collision is the target actor, or when
- * it lands on terrain and the target is inside the blast radius.
+ * Evaluate one force value with the exact live volley rules. The trajectory is
+ * the AUTHORITATIVE engine path (engine/physics.js muzzlePoint + simulateShot →
+ * launch/stepProjectile: 0.04 s fixed step, int truncation, 3 px sweep, 6×6
+ * shell) against the same collision bitmap the worker replicates from the
+ * selected map's .fore.map plus the engine's crater increments. Launch
+ * parameters come from engine/actions.js#planVolley — the same base-angle
+ * clamp, scatter offsets and per-shell force clamp fireLocked uses — and the
+ * blast radius comes from the weapon's BALL_DEFS row (55 normal / 65 POW).
  *
- * SIMPLE_DAMAGE_V1：预估伤害与引擎同一套规则 —— 命中范围内固定 D 点，
- * 增伤技能百分比相加，大招额外 +50%。攻击牌只改弹数，不改伤害。
+ * A shot is a hit when a first-wave shell collides with the target actor, or
+ * lands on terrain with the target's foot rectangle (BoundDistance) inside the
+ * blast radius. 'out' (left the arena) is a miss.
+ * For a blocked lane, each retry applies that lane's real crater mask to
+ * a temporary collision view. The actors and wind stay at their current values.
  */
 export function evaluateVolleyForForce({
   shooter,
@@ -106,73 +147,80 @@ export function evaluateVolleyForForce({
   force,
   skill = null,
   buffs = [],
-  angleMin = CONTROLS.angleMin,
-  angleMax = CONTROLS.angleMax,
+  angleMin,
+  angleMax,
   pow = false,
+  weapon: weaponId = null,
+  carry = false,
+  ballSkill = null,
+  guided = false,
+  selectedSkill = null,
+  skillPlayed = null,
+  predictDig = false,
   cfg = PHYSICS,
-  skillDefs = BATTLE.skillDefs,
 }) {
   const direction = Math.sign(target.x - shooter.x) || 1;
-  const def = skill ? skillDefs[skill] : null;
-  const offsets = def?.offsets ?? [0];
-  const forceScales = def?.forceScales ?? [def?.forceScale ?? 1];
-  const boostPercent = buffs.reduce((sum, id) => sum + (skillDefs[id]?.damageBonus ?? 0), 0);
-  const base = COMBAT.baseHitDamage ?? 340;
-  const percent = boostPercent + (pow ? (COMBAT.powDamageBonus ?? 0.5) : 0);
-  const hitDamage = Math.round(base * (1 + percent));
-  const blastCfg = pow ? { ...COMBAT, blastRadius: BATTLE.powBlastRadius } : COMBAT;
-  let direct = false;
-  let splash = false;
+  const definition = weaponFor(weaponId);
+  const weapon = angleMin == null && angleMax == null ? definition : {
+    ...definition,
+    angleMin: angleMin ?? definition.angleMin,
+    angleMax: angleMax ?? definition.angleMax,
+  };
+  const plan = planVolley({
+    angle, force, weapon, pow: pow && !carry && !ballSkill, carry, ballSkill,
+    selectedSkill: selectedSkill ?? skill ?? '',
+    skillPlayed: skillPlayed ?? (skill ? { [skill]: 1 } : {}),
+  });
+  const hitDamage = ballSkill === 'frost' || target.frostTurns != null ? 0 : resolveHitDamage({
+    base: guided ? BASE_HIT_DAMAGE / 2 : BASE_HIT_DAMAGE, boostPercent: sumBoostPercent(buffs), pow: pow && !ballSkill,
+  });
+  const maxSeconds = cfg.maxFlightSeconds ?? PHYSICS.maxFlightSeconds;
   let closest = Infinity;
-  let bestDamage = 0;
-  let bestImpact = null;
-  let representative = null;
+  let best = null;
 
-  for (let i = 0; i < offsets.length; i += 1) {
-    const offset = offsets[i];
-    const elevation = clamp(angle + offset, angleMin, angleMax);
-    const muzzle = muzzlePoint(shooter, elevation, direction);
-    const result = simulateShot({
-      origin: { x: muzzle.x, y: muzzle.y },
-      angle: elevation,
-      force: force * (forceScales[i] ?? forceScales[0] ?? 1),
-      direction,
-      wind,
-      target,
-      terrain,
-      cfg,
-    });
-    closest = Math.min(closest, Number.isFinite(result.closest) ? result.closest : Infinity);
-    if (!representative || result.closest < representative.closest) {
-      representative = { result, elevation, offset };
-    }
-    if (result.impact === 'actor') {
-      direct = true;
-      bestDamage = Math.max(bestDamage, hitDamage);
-      bestImpact = result.impact;
-    } else if (result.impact === 'ground') {
-      const blast = blastDamageFor(target, { x: result.x, y: result.y }, shooter, blastCfg);
-      const amount = blast.amount > 0 ? hitDamage : 0;
-      if (amount > 0) {
-        splash = true;
-        if (amount > bestDamage) {
-          bestDamage = amount;
-          bestImpact = 'ground';
-        }
+  for (const { elevation, force: shellForce } of plan.lanes) {
+    const hand = engineMuzzle(shooter, elevation, direction);
+    let dug = null;
+    for (let shot = 1; shot <= MAX_DIG_SHOTS; shot += 1) {
+      const result = engineSimulate(hand.x, hand.y, elevation, shellForce, direction, wind, target, dug ?? terrain, maxSeconds, false, guided && ballSkill !== 'frost');
+      const x = Math.trunc(result.x);
+      const y = Math.trunc(result.y);
+      const direct = !carry && result.hitActor;
+      const splash = !carry && result.hitGround && target.alive && blastHit(target, x, y, plan.ball.radii).inRange;
+      const kind = direct ? 'direct' : splash ? 'splash' : null;
+      const rank = kind ? (MAX_DIG_SHOTS - shot) * 2 + (direct ? 2 : 1) : 0;
+      if (!best || rank > best.rank || (rank === best.rank && result.closest < best.result.closest)) {
+        best = { rank, result, x, y, kind, shotsToHit: kind ? shot : null };
       }
+      closest = Math.min(closest, result.closest);
+      if (kind || !predictDig || carry || !result.hitGround || !target.alive || shot === MAX_DIG_SHOTS) break;
+
+      dug ??= craterPreview(terrain, plan.ball.crater);
+      if (!dug) break;
+      dug.cut(x, y);
+      if (dug.isSolidRect(Math.floor(result.x) - 3, Math.floor(result.y) - 3, 6, 6)) break;
+      const lostSupport = [shooter, target].some((actor) => {
+        const ax = Math.trunc(actor.x), ay = Math.trunc(actor.y);
+        return terrain.isSolidRect(ax, ay, 1, 1) && !dug.isSolidRect(ax, ay, 1, 8);
+      });
+      if (lostSupport) break;
     }
   }
 
+  const hitType = best.kind;
   return {
-    hit: direct || splash,
-    hitType: direct ? 'direct' : (splash ? 'splash' : null),
-    direct,
-    splash,
-    damage: bestDamage,
-    impact: bestImpact,
+    hit: hitType !== null,
+    hitType,
+    direct: hitType === 'direct',
+    splash: hitType === 'splash',
+    shotsToHit: best.shotsToHit,
+    damage: hitType ? hitDamage : 0,
+    impact: best.result.impact,
+    impactX: best.x,
+    impactY: best.y,
     closest,
-    result: representative?.result ?? null,
-    shells: offsets.length,
+    result: best.result,
+    shells: plan.shellCount,
   };
 }
 
@@ -190,111 +238,66 @@ export function solveForceForAngle({
   angle,
   skill = null,
   buffs = [],
-  angleMin = CONTROLS.angleMin,
-  angleMax = CONTROLS.angleMax,
+  angleMin,
+  angleMax,
   pow = false,
+  carry = false,
+  ballSkill = null,
+  guided = false,
+  weapon = null,
+  selectedSkill = null,
+  skillPlayed = null,
   cfg = PHYSICS,
 }) {
   const direction = Math.sign(target.x - shooter.x) || 1;
   const minPct = clamp(Math.ceil(CONTROLS.minFireForce / cfg.forceMax * 100), 1, 100);
-  // A 1% sweep costs 100 exact trajectories and blocks the animation frame on
-  // phones. Most angles produce a wide hit window, so scan every 2% first and
-  // only fall back to the full 1% sweep when the coarse pass misses entirely.
-  // The returned point is always evaluated; the band is a verified 2% window.
-  const scan = (step) => {
-    const out = [];
-    for (let pct = minPct; pct <= 100; pct += step) {
+  let bestMiss = null;
+  for (const predictDig of [false, true]) {
+    if (predictDig && (carry || ballSkill === 'frost' || (!terrain.art && !terrain.craterArt))) break;
+    const evals = [];
+    let bestRun = null;
+    let run = null;
+    for (let pct = minPct; pct <= 100; pct += 1) {
       const force = pct / 100 * cfg.forceMax;
-      const value = evaluateVolleyForForce({
+      const { hitType, shotsToHit, damage, impact, impactX, impactY, closest, shells } = evaluateVolleyForForce({
         shooter, target, wind, terrain, angle, force, skill,
-        buffs, angleMin, angleMax, pow, cfg,
+        buffs, angleMin, angleMax, pow, carry, ballSkill, guided, weapon, selectedSkill, skillPlayed, predictDig, cfg,
       });
-      out.push({ pct, force, ...value });
-    }
-    if (out[out.length - 1]?.pct !== 100) {
-      const pct = 100;
-      const force = cfg.forceMax;
-      const value = evaluateVolleyForForce({
-        shooter, target, wind, terrain, angle, force, skill,
-        buffs, angleMin, angleMax, pow, cfg,
-      });
-      out.push({ pct, force, ...value });
-    }
-    return out;
-  };
-  let evals = scan(2);
-  if (!evals.some((item) => item.hit)) evals = scan(1);
+      const item = { pct, force, hitType, shotsToHit, damage, impact, impactX, impactY, closest, shells };
+      evals.push(item);
+      if (!predictDig && (!bestMiss || closest < bestMiss.closest)) bestMiss = item;
 
-  const runsOf = (hitType) => {
-    const runs = [];
-    let current = null;
-    for (const item of evals) {
-      if (item.hitType === hitType) {
-        if (!current) current = [];
-        current.push(item);
-      } else if (current) {
-        runs.push(current);
-        current = null;
+      if (!hitType) {
+        run = null;
+        continue;
       }
+      if (run?.kind !== hitType || run?.shotsToHit !== shotsToHit) {
+        run = { kind: hitType, shotsToHit, first: pct, last: pct };
+      }
+      run.last = pct;
+      const rank = (MAX_DIG_SHOTS - shotsToHit) * 200 + (hitType === 'direct' ? 100 : 0) + run.last - run.first;
+      if (!bestRun || rank > bestRun.rank) bestRun = { ...run, rank };
     }
-    if (current) runs.push(current);
-    return runs;
-  };
-  const rank = (run) => {
-    const maxDamage = Math.max(...run.map((item) => item.damage));
-    const span = run.length;
-    // Prefer a longer verified window, then the harder hit, then centre closeness.
-    return span * 10000 + maxDamage;
-  };
-  const directRuns = runsOf('direct');
-  const splashRuns = runsOf('splash');
-  const mode = directRuns.length ? 'direct' : (splashRuns.length ? 'splash' : null);
-  const runs = mode === 'direct' ? directRuns : splashRuns;
-  if (runs.length) {
-    runs.sort((a, b) => rank(b) - rank(a));
-    const run = runs[0];
-    const minPctWin = run[0].pct;
-    const maxPctWin = run[run.length - 1].pct;
-    const pct = Math.round((minPctWin + maxPctWin) / 2);
-    let chosen = evals.find((item) => item.pct === pct);
-    if (!chosen) {
-      const force = pct / 100 * cfg.forceMax;
-      chosen = {
-        pct, force,
-        ...evaluateVolleyForForce({
-          shooter, target, wind, terrain, angle, force, skill,
-          buffs, angleMin, angleMax, pow, cfg,
-        }),
-      };
-    }
-    // Never expose a recommendation that was not re-evaluated as a hit.
-    if (chosen?.hit) {
+    if (bestRun) {
+      const pct = Math.round((bestRun.first + bestRun.last) / 2);
       return {
         reachable: true,
         verified: true,
-        pct,
-        force: chosen.force,
-        range: { minPct: minPctWin, maxPct: maxPctWin },
-        closest: chosen.closest,
-        impact: chosen.impact,
-        hitType: chosen.hitType,
-        damage: chosen.damage,
-        shells: chosen.shells,
-        angle,
-        direction,
+        ...evals[pct - minPct],
+        range: { minPct: bestRun.first, maxPct: bestRun.last },
+        angle, direction,
       };
     }
   }
 
-  const best = evals.reduce((a, b) => (b.closest < a.closest ? b : a), evals[0]);
   return {
     reachable: false,
     verified: true,
     force: null,
     pct: null,
     range: null,
-    closest: best?.closest ?? Infinity,
-    impact: best?.impact ?? null,
+    closest: bestMiss?.closest ?? Infinity,
+    impact: bestMiss?.impact ?? null,
     hitType: null,
     angle,
     direction,

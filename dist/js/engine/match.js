@@ -7,22 +7,24 @@
  * pass a fake clock. Everything else is a straight port.
  */
 import {
-  ACTOR_WIDTH, ATTACK, BASE_DAMAGE, BASE_GUARD, CHARGE_RATE, COUNTDOWN_SECONDS,
-  DAMAGE_PLUS, DEFENCE, ENEMY_AIM_SECONDS, ENEMY_MAX_HP, ENEMY_MOVE_SECONDS,
+  ACTOR_WIDTH, ATTACK, BASE_DAMAGE, BASE_GUARD, CHARGE_RELEASE_HOLD_SECONDS, CHARGE_RELEASE_TOLERANCE, CHARGE_SWEEP_SECONDS, COUNTDOWN_SECONDS,
+  DAMAGE_PLUS, DEFENCE, ENEMY_AIM_SECONDS, ENEMY_MAX_HP, ENEMY_MOVE_SECONDS, ENEMY_NAME,
+  DRAFT_ROUNDS, DRAFT_SECONDS, DRAFT_SKILLS, ENERGY_MAX,
   ENEMY_MOVE_SPEED, ENEMY_THINK_SECONDS, FIXED_WIND, FALL_GRAVITY, FALL_MAX_SPEED,
   FORCE_MAX, GRADE, GROUND_BOTTOM, HEAL_AMOUNT, HEALS_PER_ROUND,
-  MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
+  MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP, PLAYER_NAME,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
-  STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=59';
-import { nextWind, muzzlePoint } from './physics.js?v=58';
+  STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, STARTING_SKILLS, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
+  chargeForce,
+} from './constants.js?v=69';
+import { nextWind, muzzlePoint } from './physics.js?v=69';
 import { GoRand } from './rng.js?v=53';
-import { chooseShotForWeapon, triangularNoise } from './ai.js?v=58';
+import { chooseShotForWeapon, searchAngleRange, triangularNoise } from './ai.js?v=69';
 import {
-  beginTurnLocked, finishResolveLocked, fireLocked, healLocked, updateFlightLocked,
-} from './actions.js?v=58';
-import { buildSnapshot } from './snapshot.js?v=58';
-import { aiPlanJson } from './json.js?v=58';
+  beginTurnLocked, finishResolveLocked, fireLocked, healLocked, recoverHealthLocked, updateFlightLocked,
+} from './actions.js?v=69';
+import { buildSnapshot } from './snapshot.js?v=69';
+import { aiPlanJson } from './json.js?v=65';
 
 // 朝向的唯一权威：每个角色永远「面向对手」。
 // 原版 GameLiving 的 direction 由左右键显式转身（__turnLeft/__turnRight），
@@ -51,10 +53,6 @@ function makeActor(overrides) {
   };
 }
 
-export function chargeForce(elapsed) {
-  return clamp(elapsed * CHARGE_RATE, 0, FORCE_MAX);
-}
-
 export class Match {
   constructor({ terrain, seed = 1, lowPower = false, debug = false, clock } = {}) {
     this.terrain = terrain;
@@ -65,6 +63,7 @@ export class Match {
     this.allowDebug = debug;
     this.now = typeof clock === 'function' ? clock : () => Date.now() / 1000;
     this.rng = new GoRand(seed);
+    this.draftRng = new GoRand((Number(seed) | 0) ^ 0x44524146);
     this.seq = 0;
     this.eventLog = [];
     this.actors = [];
@@ -99,15 +98,22 @@ export class Match {
     this.charging = false;
     this.chargeStarted = 0;
     this.chargeElapsed = 0;
+    this.chargeSerial = null;
     this.selectedSkill = '';
     this.selectedBuffs = [];
     this.powSelected = false;
     this.carryArmed = false;
-    this.canCarry = true;
+    this.canCarry = false;
+    this.draftCount = 0;
+    this.skillDraft = null;
+    this.draftInventory = {};
+    this.ballSkill = null;
+    this.guided = false;
+    this.hiddenPlayer = null;
     this.energy = 0;
     this.stamina = STAMINA_MAX;
     this.skillUses = {};
-    for (const id of SKILL_ORDER) this.skillUses[id] = SKILL_USES_PER_ROUND;
+    this.refreshSkillUsesLocked();
     // How many cards of each skill have already been played this turn. Drives
     // the "already played" highlight on the skill bar.
     this.skillPlayed = {};
@@ -118,6 +124,8 @@ export class Match {
     this.shot = null;
     this.queuedShots = [];
     this.volleyTotal = 0;
+    this.volleyDamage = 0;
+    this.volleyStatus = null;
     this.throwRemaining = 0;
     this.flightAccumulator = 0;
     this.lastImpact = null;
@@ -146,7 +154,7 @@ export class Match {
     const spawn = [this.spawnColumnLocked(0), this.spawnColumnLocked(1)];
     this.actors = [
       makeActor({
-        index: 0, id: 'player', name: '蓝波', subtitle: '你',
+        index: 0, id: PLAYER_NAME, name: PLAYER_NAME, subtitle: '你',
         x: spawn[0][0], y: spawn[0][1], hp: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP,
         facing: 1, alive: true, grounded: true, aimAngle: playerWeapon.startAngle,
         weapon: playerWeapon.id, baseDamage: BASE_DAMAGE, attack: ATTACK,
@@ -154,7 +162,7 @@ export class Match {
         damagePlus: DAMAGE_PLUS, shootMinus: SHOOT_MINUS,
       }),
       makeActor({
-        index: 1, id: 'enemy', name: '芽芽', subtitle: '电脑',
+        index: 1, id: 'enemy', name: ENEMY_NAME, subtitle: '电脑',
         x: spawn[1][0], y: spawn[1][1], hp: ENEMY_MAX_HP, maxHp: ENEMY_MAX_HP,
         facing: -1, alive: true, grounded: true, aimAngle: enemyWeapon.startAngle,
         weapon: enemyWeapon.id, baseDamage: BASE_DAMAGE, attack: ATTACK,
@@ -274,14 +282,14 @@ export class Match {
         return '';
       }
       case 'aim_delta': {
-        if (this.phase !== 'player' || this.charging) return '';
+        if (this.phase !== 'player' || this.charging || !Number.isFinite(c.delta)) return '';
         const def = this.playerWeapon();
-        this.angle = clamp(this.angle + (c.delta || 0), def.angleMin, def.angleMax);
+        this.angle = clamp(this.angle + c.delta, def.angleMin, def.angleMax);
         this.actors[0].aimAngle = this.angle;
         return '';
       }
       case 'aim_absolute': {
-        if (this.phase !== 'player' || this.charging) return '';
+        if (this.phase !== 'player' || this.charging || !Number.isFinite(c.value)) return '';
         const def = this.playerWeapon();
         this.angle = clamp(c.value || 0, def.angleMin, def.angleMax);
         this.actors[0].aimAngle = this.angle;
@@ -289,10 +297,15 @@ export class Match {
       }
       case 'charge_start': {
         if (!this.canPlayerControl()) return '';
+        if (Number.isFinite(c.angle)) {
+          const weapon = this.playerWeapon();
+          this.angle = clamp(c.angle, weapon.angleMin, weapon.angleMax);
+          this.actors[0].aimAngle = this.angle;
+        }
+        this.chargeSerial = Number.isSafeInteger(c.serial) ? c.serial : null;
         this.charging = true;
         this.chargeStarted = this.time;
         this.chargeElapsed = 0;
-        this.chargeDir = 1;
         this.force = 0;
         this.moveDir = 0;
         this.actors[0].walkDirection = 0;
@@ -300,27 +313,29 @@ export class Match {
         return '';
       }
       case 'charge_release': {
-        if (!this.charging) return '';
-        // SOURCE: EnergyView.__enterFrame() sends `this._force` on key-up and
-        // never rejects the release — the original has no minimum hold time.
-        // A tap shorter than one simulation step therefore still fires, with
-        // the smallest force that actually leaves the barrel (MIN_FIRE_FORCE).
-        // `MIN_CHARGE_SECONDS` used to swallow those taps, so a quick press
-        // after choosing a skill did nothing at all.
-        const force = Math.max(this.force, MIN_FIRE_FORCE);
+        if (!this.charging || (c.serial != null && c.serial !== this.chargeSerial)) return '';
+        // 松手在事件当下采样：客户端上报按住时长 value，引擎校验（有限、≥0、
+        // 与本轮引擎累计的蓄力时间相差不超过 CHARGE_RELEASE_TOLERANCE）后
+        // 用同一条 chargeForce 曲线结算；不满足就用引擎自己的时间。客户端
+        // 不能直接指定力度/结果。松手即锁定力度，极短点击仍按 MIN_FIRE_FORCE 出手。
+        const reported = c.value;
+        let elapsed = this.chargeElapsed;
+        if (Number.isFinite(reported) && reported >= 0
+          && Math.abs(reported - elapsed) <= CHARGE_RELEASE_TOLERANCE) {
+          elapsed = reported;
+        }
         this.charging = false;
-        this.chargeDir = 1;
         this.force = 0;
         this.chargeElapsed = 0;
         this.emit('charge-end', {});
-        fireLocked(this, 0, this.angle, force);
+        if (elapsed >= 2 * CHARGE_SWEEP_SECONDS) beginTurnLocked(this, 1, true);
+        else fireLocked(this, 0, this.angle, Math.max(chargeForce(elapsed), MIN_FIRE_FORCE), CHARGE_RELEASE_HOLD_SECONDS);
         return '';
       }
       case 'charge_cancel': {
-        if (!this.charging) return '';
-    this.charging = false;
-    this.chargeDir = 1;
-    this.force = 0;
+        if (!this.charging || (c.serial != null && c.serial !== this.chargeSerial)) return '';
+        this.charging = false;
+        this.force = 0;
         this.chargeElapsed = 0;
         this.emit('charge-cancel', {});
         return '';
@@ -329,9 +344,11 @@ export class Match {
         // A skill is a CARD, not a toggle: every press plays one card. Pressing
         // the same slot again does not cancel it — it plays another card of the
         // same kind, spending one more use and another slice of stamina.
-        if (this.phase !== 'player' || this.charging) return '';
+        // 按住发射期间也可以出牌：只准备本次松手要用的攻击，不立即发射，
+        // 蓄力时间、角度锁和力度保持不变。
+        if (this.phase !== 'player' || !this.actors[0].alive) return '';
+        if (!Object.hasOwn(SKILL_DEFS, c.skill) || !(this.skillUses[c.skill] > 0)) return '';
         const def = SKILL_DEFS[c.skill];
-        if (!def || (this.skillUses[c.skill] ?? 0) <= 0) return '';
         const cost = def.staminaCost || 0;
         if (this.stamina < cost) {
           this.emit('toast', { text: `体力不足：${def.label} 需要 ${cost}`, alert: true });
@@ -353,14 +370,26 @@ export class Match {
         });
         return '';
       }
+      case 'choose_skill':
+        if (c.draft === this.skillDraft?.index) this.chooseDraftLocked(c.index, c.skill);
+        return '';
+      case 'reroll_skill':
+        if (c.draft === this.skillDraft?.index) this.rerollDraftLocked(c.index, c.skill);
+        return '';
+      case 'use_draft_skill':
+        this.useDraftSkillLocked(c.skill);
+        return '';
       case 'carry': {
-        if (this.phase !== 'player' || this.charging || !this.canCarry) return '';
-        this.carryArmed = !this.carryArmed;
+        if (this.phase !== 'player' || !this.actors[0].alive || this.ballSkill || this.guided || !this.canCarry) return '';
+        const armed = typeof c.armed === 'boolean' ? c.armed : !this.carryArmed;
+        if (armed === this.carryArmed) return '';
+        this.carryArmed = armed;
         this.emit('carry', { armed: this.carryArmed, available: this.canCarry });
         return '';
       }
       case 'pow': {
-        if (this.phase !== 'player' || this.charging) return '';
+        // 蓄力中同样可选/取消 POW（能量满才可选），只影响本次松手的发射。
+        if (this.phase !== 'player' || !this.actors[0].alive || this.ballSkill) return '';
         if (this.allowDebug && c.value >= 100.0) this.energy = 100.0;
         if (this.energy < 100.0 && !this.powSelected) return '';
         this.powSelected = !this.powSelected;
@@ -448,24 +477,114 @@ export class Match {
     }
   }
 
+  refreshSkillUsesLocked() {
+    for (const id of SKILL_ORDER) {
+      const unlocked = STARTING_SKILLS.includes(id) || this.draftInventory[id] > 0;
+      this.skillUses[id] = unlocked ? SKILL_USES_PER_ROUND : 0;
+    }
+  }
+
+  draftPool(excluded) {
+    return Object.keys(DRAFT_SKILLS).filter((id) =>
+      !excluded.includes(id) && !(SKILL_ORDER.includes(id) && this.draftInventory[id] > 0));
+  }
+
+  beginDraftLocked() {
+    if (this.draftCount >= DRAFT_ROUNDS) return false;
+    const index = ++this.draftCount;
+    const choices = index === 1 ? ['carry'] : [];
+    const pool = this.draftPool(choices);
+    while (choices.length < 3) choices.push(pool.splice(this.draftRng.intn(pool.length), 1)[0]);
+    this.skillDraft = {
+      index, choices, remaining: DRAFT_SECONDS,
+      rerolled: choices.map(() => false), seen: [...choices],
+    };
+    this.phase = 'skill_pick';
+    this.showCountdown = false;
+    return true;
+  }
+
+  rerollDraftLocked(index, skill) {
+    const draft = this.skillDraft;
+    if (this.phase !== 'skill_pick' || !draft || !Number.isInteger(index)
+      || !draft.choices[index] || draft.choices[index] !== skill || draft.rerolled[index]) return;
+    const pool = this.draftPool(draft.seen);
+    if (!pool.length) return;
+    const next = pool[this.draftRng.intn(pool.length)];
+    draft.choices[index] = next;
+    draft.seen.push(next);
+    draft.rerolled[index] = true;
+  }
+
+  chooseDraftLocked(index, expectedSkill = null) {
+    if (this.phase !== 'skill_pick' || !this.skillDraft || !Number.isInteger(index)) return;
+    const id = this.skillDraft.choices[index];
+    if (!id || (expectedSkill != null && expectedSkill !== id)) return;
+    this.draftInventory[id] = (this.draftInventory[id] || 0) + 1;
+    this.skillDraft = null;
+    this.round += 1;
+    beginTurnLocked(this, 0, true);
+    const slot = SKILL_ORDER.indexOf(id);
+    const skill = DRAFT_SKILLS[id];
+    if (id === 'carry') {
+      this.emit('toast', { text: '已获得飞机，点击飞行（F）准备传送弹' });
+    } else if (slot >= 0) {
+      this.emit('toast', { text: `已解锁 ${slot + 1} 号技能：${skill.label}` });
+    } else if (expectedSkill == null || !this.useDraftSkillLocked(id, true)) {
+      this.emit('toast', { text: `已获得 ${skill.label}，可在战斗技能区使用` });
+    }
+  }
+
+  useDraftSkillLocked(id, quiet = false) {
+    if (this.phase !== 'player' || !this.actors[0].alive || !Object.hasOwn(DRAFT_SKILLS, id)
+      || id === 'carry' || SKILL_ORDER.includes(id) || !(this.draftInventory[id] > 0)) return false;
+    const skill = DRAFT_SKILLS[id];
+    const actor = this.actors[0];
+    if (this.stamina < skill.staminaCost) {
+      if (!quiet) this.emit('toast', { text: `体力不足：${skill.label}需要 ${skill.staminaCost}`, alert: true });
+      return false;
+    }
+    if ((skill.heal && actor.hp >= actor.maxHp) || (skill.energy && this.energy >= ENERGY_MAX)
+      || (skill.ballId && (this.ballSkill || this.carryArmed || this.powSelected || (id === 'frost' && this.guided)))
+      || (id === 'guide' && (this.guided || this.carryArmed || this.ballSkill === 'frost'))) {
+      if (!quiet) this.emit('toast', { text: `${skill.label}当前无法使用`, alert: true });
+      return false;
+    }
+    this.draftInventory[id] -= 1;
+    this.stamina -= skill.staminaCost;
+    if (skill.heal) recoverHealthLocked(this, skill.heal, false);
+    if (skill.hiddenTurns) {
+      actor.hiddenTurns = skill.hiddenTurns;
+      this.hiddenPlayer = { x: actor.x, y: actor.y, alive: true };
+    }
+    if (skill.energy) this.energy = Math.min(ENERGY_MAX, this.energy + skill.energy);
+    if (skill.ballId) this.ballSkill = id;
+    if (skill.kind === 'boost') this.selectedBuffs.push(id);
+    if (id === 'noHole') actor.noHole = true;
+    if (id === 'guide') this.guided = true;
+    this.emit('toast', { text: `已使用 ${skill.label}` });
+    return true;
+  }
+
   update(dt) {
     const raw = Number.isFinite(dt) ? dt : 0;
     const step = clamp(raw, 0, 0.08);
+    if (this.skillDraft) {
+      this.skillDraft.remaining = Math.max(0, this.skillDraft.remaining - step);
+      if (this.skillDraft.remaining <= 1e-6) this.chooseDraftLocked(0);
+      return;
+    }
     this.time += step;
     // A new AI or follow-up throw can begin inside this tick.
     for (const actor of this.actors) actor.fireTimer = Math.max(0, actor.fireTimer - step);
 
     if (this.charging) {
-      // SOURCE: EnergyView.calcForce() — force rises at SHOOT_FORCE_STEP per
-      // frame, flips to drain (dir = -1) once it reaches FORCE_MAX, and
-      // skipping the turn (`this._self.skip()`) when it drains back to 0
-      // while the key is still held.
+      // 与前端 HUD 共用 constants.chargeForce：按有效蓄力时间算力度，5 秒
+      // 处直接反弹回落；SOURCE EnergyView.calcForce() 按满未松手、回落到 0
+      // 时 skip() 跳过本回合。
       this.chargeElapsed = this.time - this.chargeStarted;
-      this.force += this.chargeDir * CHARGE_RATE * step;
-      if (this.force >= FORCE_MAX) {
-        this.force = FORCE_MAX;
-        this.chargeDir = -1;
-      } else if (this.force <= 0) {
+      this.force = chargeForce(this.chargeElapsed);
+      if (this.chargeElapsed >= 2 * CHARGE_SWEEP_SECONDS) {
         this.force = 0;
         this.charging = false;
         this.chargeElapsed = 0;
@@ -558,7 +677,12 @@ export class Match {
     const [player, enemy] = this.actors;
     if (!player || !enemy) return;
     player.facing = facingToward(player, enemy);
-    enemy.facing = facingToward(enemy, player);
+    enemy.facing = facingToward(enemy, this.enemyTargetLocked());
+  }
+
+  enemyTargetLocked() {
+    const player = this.actors[0];
+    return player.hiddenTurns > 0 && this.hiddenPlayer ? this.hiddenPlayer : player;
   }
 
   anyFallingLocked() {
@@ -689,17 +813,36 @@ export class Match {
       }
       a.y = nextY;
       a.slope = 0;
-      if (a.y > WORLD_HEIGHT + 70) this.fallOutLocked(a);
+      if (a.y > this.terrain.height) this.fallOutLocked(a);
     }
+  }
+
+  defeatLocked(a) {
+    if (!a.alive) return;
+    const ground = this.terrain.findGroundY(Math.trunc(a.x), Math.trunc(a.y) - 1, this.terrain.height - 1);
+    a.tombY = ground.ok ? ground.y : this.terrain.height - 1;
+    a.tombStartY = Math.min(a.y, a.tombY);
+    a.tombSlope = ground.ok ? this.terrain.slopeAt(a.x, ground.y, 22) : 0;
+    a.alive = false;
+    a.hp = 0;
+    a.falling = false;
+    a.grounded = false;
+    a.vy = 0;
+    this.pendingWinner = 1 - a.index;
+    if (a.index === 0) {
+      this.charging = false;
+      this.force = 0;
+      this.chargeElapsed = 0;
+    }
+    this.emit('sound', { name: 'death' });
   }
 
   fallOutLocked(a) {
     if (!a.alive) return;
-    a.alive = false;
-    a.hp = 0;
-    a.falling = false;
-    a.vy = 0;
-    this.pendingWinner = 1 - a.index;
+    this.defeatLocked(a);
+    a.fellOut = true;
+    if (a.index === 1) this.lastPlayerSummary = `第 ${this.round} 回合 · 对手坠落阵亡`;
+    this.emit('fallout', { actor: a.index });
     this.emit('sound', { name: 'out' });
     if (this.phase !== 'flight' && this.phase !== 'resolve' && this.phase !== 'over') {
       this.phase = 'resolve';
@@ -728,8 +871,8 @@ export class Match {
     // facing 由 syncFacingLocked() 每帧按对手位置派生，不在这里写死。
     e.slope = this.terrain.slopeAt(e.x, e.y, 22);
     this.aiMoveTarget = 0;
+    const target = this.enemyTargetLocked();
     if (this.aiSolver) {
-      const target = this.actors[0];
       const weapon = this.enemyWeapon();
       const token = (this.aiToken = (this.aiToken || 0) + 1);
       this.aiPending = true;
@@ -741,8 +884,9 @@ export class Match {
           target: { x: target.x, y: target.y, alive: target.alive },
           wind: this.wind,
           startAngle: weapon.startAngle,
-          angleMin: weapon.angleMin,
-          angleMax: weapon.angleMax,
+          // 机器人搜索沿用原版区间；玩家负角度不进入 Rust 搜索。
+          angleMin: searchAngleRange(weapon)[0],
+          angleMax: searchAngleRange(weapon)[1],
           maxSeconds: 14.0,
           forceMax: FORCE_MAX,
           craters: this.terrain.craters.length,
@@ -756,7 +900,7 @@ export class Match {
       }
     } else {
       this.aiPlan = chooseShotForWeapon(
-        e, this.actors[0], this.wind, this.terrain, this.rng, this.enemyWeapon(),
+        e, target, this.wind, this.terrain, this.rng, this.enemyWeapon(),
         14.0, FORCE_MAX,
       );
     }
@@ -781,7 +925,7 @@ export class Match {
     const weapon = this.enemyWeapon();
     let angle = best.angle + triangularNoise(this.rng) * 1.6;
     let force = best.force + triangularNoise(this.rng) * 28;
-    angle = clamp(angle, weapon.angleMin, weapon.angleMax);
+    angle = clamp(angle, ...searchAngleRange(weapon));
     force = clamp(force, 420, FORCE_MAX);
     this.aiPlan = {
       angle, force,
@@ -803,7 +947,7 @@ export class Match {
 
   chooseEnemyMoveTargetLocked() {
     const e = this.actors[1];
-    const p = this.actors[0];
+    const p = this.enemyTargetLocked();
     const sign = p.x > e.x ? 1 : -1;
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const toward = this.rng.float64() < 0.65;

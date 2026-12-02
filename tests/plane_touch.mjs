@@ -51,6 +51,22 @@ try {
   await page.waitForFunction(() => !!document.getElementById('ddtServerLayer'), { timeout: 30000 });
   await page.click('[data-action="start-battle"]');
   await page.waitForFunction(() => window.__GUNNY_TEST__?.ready && window.__GUNNY_TEST__.combatState()?.phase === 'player', { timeout: 90000 });
+  await page.click('#sound');
+  await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
+  const starting = await page.evaluate(() => ({
+    slots: [...document.querySelectorAll('.skill-button:not([hidden])')].map((button) => button.getAttribute('aria-keyshortcuts')),
+    planeHidden: document.getElementById('carryButton').hidden,
+  }));
+  check('开局仅有 5～8 号技能，飞机需选牌获得',
+    JSON.stringify(starting.slots) === '["5","6","7","8"]' && starting.planeHidden, JSON.stringify(starting));
+  await page.evaluate(() => window.__GUNNY_TEST__.firePlayer(45, 2000));
+  const firstCard = '#skillDraft:not([hidden]) .draft-card[data-draft-index="0"]';
+  await page.waitForSelector(firstCard, { timeout: 45000 });
+  await page.click(firstCard);
+  await page.waitForFunction(() => {
+    const plane = document.getElementById('carryButton');
+    return !plane.hidden && !plane.disabled;
+  });
   await sleep(1000);
   const st = () => page.evaluate(() => window.__GUNNY_TEST__.snapshot());
   const client = () => page.evaluate(() => ({

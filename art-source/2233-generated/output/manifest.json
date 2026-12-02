@@ -1,0 +1,61 @@
+{
+  "version": "v2",
+  "reference": "art-source/2233-reference/user-reference/2233_official_lineart.png",
+  "cutoutDir": "art-source/2233-generated/v2/cutout",
+  "note": "Image-to-image redraw locked to the official lineart; alpha-bbox crop + 3x downsample + unsharp. Not wired into dist/.",
+  "format": {
+    "cell": [
+      114,
+      95
+    ],
+    "grid": [
+      13,
+      3
+    ],
+    "frameMap": {
+      "0": "aim",
+      "30": "aim",
+      "31": "aim",
+      "32": "aim",
+      "33": "aim",
+      "34": "aim",
+      "35": "aim",
+      "13": "walk",
+      "14": "walk",
+      "15": "walk",
+      "16": "hit",
+      "17": "hit",
+      "18": "hit",
+      "36": "aim"
+    },
+    "source": "dist/js/renderer.js ACTOR_FRAMES"
+  },
+  "characters": {
+    "22": {
+      "sheet": "character-22-sheet.png",
+      "portrait": "portrait-22.png",
+      "roomCharacter": "room-character-22.png",
+      "sources": {
+        "aim": "22_battle_prone.png",
+        "walk": "22_walk.png",
+        "hit": "22_hit.png",
+        "portrait": "22_portrait.png",
+        "fullbody": "22_fullbody.png"
+      },
+      "note": "Generated art; not yet wired into dist/ runtime."
+    },
+    "33": {
+      "sheet": "character-33-sheet.png",
+      "portrait": "portrait-33.png",
+      "roomCharacter": "room-character-33.png",
+      "sources": {
+        "aim": "33_battle_prone.png",
+        "walk": "33_walk.png",
+        "hit": "33_hit.png",
+        "portrait": "33_portrait.png",
+        "fullbody": "33_fullbody.png"
+      },
+      "note": "Generated art; not yet wired into dist/ runtime."
+    }
+  }
+}

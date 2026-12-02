@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE_HIT_DAMAGE, DAMAGE_RULE_VERSION, POW_DAMAGE_BONUS } from './engine-loader.js';
+import { BASE_HIT_DAMAGE, DAMAGE_RULE_VERSION, POW_DAMAGE_BONUS, constants } from './engine-loader.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(here, '../..');
@@ -75,7 +75,7 @@ export const config = {
   debug: process.env.DDT_DEBUG === '1',
   tickMs: intEnv('DDT_TICK_MS', 40),
   playerId: 'local-player',
-  playerName: '本地玩家',
+  playerName: String(constants.PLAYER_NAME ?? 'BOOM'),
 
   /** 固定规则机器人：走与玩家完全相同的伤害入口（同样 D 点伤害），无专属低攻击倍率。 */
   bot: {

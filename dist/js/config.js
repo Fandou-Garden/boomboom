@@ -1,4 +1,4 @@
-import { CHARGE_RATE, FORCE_MAX, STAMINA_MAX } from './engine/constants.js?v=59';
+import { CHARGE_RATE, FORCE_MAX, HEALS_PER_ROUND, STAMINA_MAX } from './engine/constants.js?v=69';
 
 /**
  * Central configuration for Gunny Wind Arena.
@@ -9,7 +9,7 @@ import { CHARGE_RATE, FORCE_MAX, STAMINA_MAX } from './engine/constants.js?v=59'
  * rows or art assets are not readable in this checkout. Never scatter tuning
  * constants through gameplay code — change them here.
  */
-export const BUILD_VERSION = '3.0.15';
+export const BUILD_VERSION = '3.0.26';
 export const SOURCE_COMMIT = '057c71aab877b42ebf08258aa5c642adc6a039ec';
 export const SOURCE_REPO = 'https://github.com/phucdz2kk4/Gunny';
 
@@ -24,8 +24,6 @@ export const WORLD = Object.freeze({
   sourceWidth: 1843,
   mirrorAxis: 1843,
   backgroundTileWidth: 1447,
-  // Keep the bottom rows uncarved; 1156 has no source bedrock row.
-  bedrockY: 1015,
   // PORT: source MapInfo PosX/PosX1 are not in the readable XML export.
   // These two flat Atlantis ledges keep the original 1400 px / 70 m distance.
   spawnX: [240, 1640],
@@ -87,7 +85,7 @@ export const BATTLE = Object.freeze({
   playerMaxHp: 2000,
   enemyMaxHp: 2000,
   healAmount: 1000,
-  healsPerRound: 1,
+  healsPerRound: HEALS_PER_ROUND,
   healConsumesTurn: true,
   enableTrajectoryPreview: false,
   showLastPowerMarker: true,

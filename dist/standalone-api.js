@@ -5,7 +5,7 @@
  * compiled to WASM. The Go HTTP server remains the source of truth for
  * local/online play; this path only runs on static hosting.
  */
-import { GunnyEngine } from './js/engine/index.js?v=59';
+import { GunnyEngine } from './js/engine/index.js?v=71';
 
 const API_COMMAND = '/api/command';
 const MAP_IDS = ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192', '1049'];
@@ -42,7 +42,7 @@ function startSearchWorker(mapId, map) {
   if (typeof Worker !== 'function') return;
   let worker;
   try {
-    worker = new Worker(new URL('./js/search-worker.js?v=58', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./js/search-worker.js?v=72', import.meta.url), { type: 'module' });
   } catch (error) {
     console.warn('search worker unavailable, keeping in-thread search', error);
     return;

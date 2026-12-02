@@ -1,18 +1,21 @@
 import { RenderQuality } from './render-quality.js?v=1';
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=59';
-import { loadImage, Terrain } from './terrain.js?v=58';
-import { RemoteMatch } from './net-client.js?v=59';
-import { Renderer } from './renderer.js?v=58';
-import { Camera, projectPoint } from './camera.js?v=58';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=72';
+import { loadImage, Terrain } from './terrain.js?v=72';
+import { RemoteMatch } from './net-client.js?v=72';
+import { Renderer } from './renderer.js?v=72';
+import { Camera, projectPoint } from './camera.js?v=72';
 import { InputController } from './input.js?v=59';
-import { solvePerfect } from './ai.js?v=58';
-import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=58';
+import { solvePerfect } from './ai.js?v=72';
+import { aimDialRotation, aimFacing, muzzlePoint, segmentTerrainHit } from './physics.js?v=72';
+import { simulateShot as engineSimulateShot, muzzlePoint as engineMuzzlePoint } from './engine/physics.js?v=69';
 import { getMap, resolveMapId } from './maps.js?v=53';
-import { loadSave, claimReward, hasClaimed, resetSave, formatAmount } from './save.js?v=53';
+import { loadSave, claimReward, resetSave, formatAmount } from './save.js?v=53';
 import { dataApi } from './data-api.js?v=53';
 import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=53';
-import { WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=58';
+import { DRAFT_SKILLS, ENEMY_NAME, PLAYER_NAME, SKILL_ORDER, SKILL_USES_PER_ROUND, STARTING_SKILLS, WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=69';
 import { BALL_ASSETS } from './ball-assets.js?v=58';
+import { setupDeveloperMode } from './developer-mode.js?v=63';
+import { enableBonusDraw } from './bonus-cards.js?v=65';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -29,7 +32,7 @@ const els = {
   recenter: $('recenter'), elevationNote: $('elevationNote'), lastShot: $('lastShot'),
   angle: $('angle'), angleNote: $('angleNote'), joystick: $('joystick'),
   forcePct: $('forcePct'), forceRaw: $('forceRaw'), chargeTrack: $('chargeTrack'),
-  chargeThumb: $('chargeThumb'), powerText: $('powerText'),
+  chargeFill: $('chargeFill'), chargeThumb: $('chargeThumb'), powerText: $('powerText'),
   aimStatus: $('aimStatus'), recommendMarker: $('recommendMarker'), lastPowerMarker: $('lastPowerMarker'),
   recommendBand: $('recommendBand'), recommendText: $('recommendText'), lastPowerText: $('lastPowerText'),
   fire: $('fire'), fireLabel: $('fireLabel'),
@@ -42,11 +45,15 @@ const els = {
   skillBoost20: $('skillBoost20'), skillBoost10: $('skillBoost10'),
   pow: $('pow'), powPct: $('powPct'),
   carryButton: $('carryButton'),
+  skillDraft: $('skillDraft'), skillDraftChoices: $('skillDraftChoices'),
+  skillDraftTimer: $('skillDraftTimer'),
+  draftInventory: $('draftInventory'), draftInventoryItems: $('draftInventoryItems'),
   left: $('left'), right: $('right'), up: $('up'), down: $('down'),
   sound: $('sound'), timerToggle: $('timerToggle'), help: $('help'), fullscreen: $('fullscreen'), restart: $('restart'),
   pause: $('pause'), pauseMenu: $('pauseMenu'), pauseResume: $('pauseResume'), pauseQuit: $('pauseQuit'), pauseBody: $('pauseBody'),
   modal: $('modal'), modalTitle: $('modalTitle'), modalBody: $('modalBody'), modalAction: $('modalAction'), modalClose: $('modalClose'),
-  toast: $('toast'), turnFlash: $('turnFlash'), battleOutcome: $('battleOutcome'), loading: $('loading'), fatal: $('fatal'), fatalText: $('fatalText'),
+  toast: $('toast'), turnFlash: $('turnFlash'), battleOutcome: $('battleOutcome'),
+  battleOutcomeLabel: $('battleOutcomeLabel'), loading: $('loading'), fatal: $('fatal'), fatalText: $('fatalText'),
   displayTip: $('displayTip'), displayTipTitle: $('displayTipTitle'), displayTipText: $('displayTipText'), displayTipClose: $('displayTipClose'),
   portraitHint: $('portraitHint'),
   rotateNotice: $('rotateNotice'), rotateFull: $('rotateFull'), rotateDismiss: $('rotateDismiss'),
@@ -65,8 +72,17 @@ const isStandalone = window.navigator.standalone === true
   || window.matchMedia?.('(display-mode: standalone)').matches;
 // Fixed slots in reading order. Spending a skill never reorders this table;
 // slots 1–3 are source attack items and 4–8 are stackable damage boosts.
-const SKILL_SLOTS = ['extra2', 'scatter', 'extra1', 'boost50', 'boost40', 'boost30', 'boost20', 'boost10'];
+const SKILL_SLOTS = SKILL_ORDER;
 const SKILL_BUTTONS = [...document.querySelectorAll('.skill-button')];
+const DRAFT_DIGITS = Array.from({ length: 10 }, (_, digit) => `assets/ui/num-${digit}.png`);
+// game.swf layers from TurnAsset (751), winAsset (793) and lostAsset (778).
+const BATTLE_CUE_ART = {
+  turn: 'assets/ui/battle-turn.webp',
+  win: 'assets/ui/battle-win.webp',
+  lose: 'assets/ui/battle-lose.webp',
+};
+const battleCueBlobs = new Map();
+const TURN_FLASH_MS = Math.round(43 * 1000 / 24);
 const WIND_BARS = [...(els.windBars?.children || [])];
 
 let terrain = null;
@@ -94,7 +110,10 @@ const MINIMAP_HEIGHT = 128;
 const MINIMAP_MIN_FRAME = 12;
 let layout = { width: 1, height: 1, topInset: 0, bottomInset: 0, dpr: 1 };
 let view = null;
+let cameraMode = null;
 let lastFrame = performance.now();
+// 力度轨道像素宽度：只在布局变化时测量，蓄力帧里只做乘法。
+let chargeTrackWidth = 0;
 let minimapAccum = 0;
 let paused = true;
 let lastPausedDraw = 0;
@@ -122,7 +141,7 @@ let outcomeAge = 0;
 let pendingResult = null;
 let lastTurnKey = '';
 // ArrowView.as: arrowClone_mc keeps the previous shot's angle line.
-let lastDialAngle = null;
+let lastDialRotation = null;
 let portraitDismissed = false;
 let booted = false;
 /** 是否已进入战斗（enterBattle 完成）。选图/房间阶段为 false，frame 不跑战斗循环。 */
@@ -140,24 +159,30 @@ function newMatchId() {
 }
 
 const uiCache = {
-  phase: '', angle: null, forcePct: null, fillPct: null, wind: null, hp: [null, null], distance: null,
-  elevation: null, note: '', disabled: null, charging: null, round: null, turn: '',
-  fireLabel: '', countdown: null, countdownSecond: null, lastPower: undefined, recommendKey: '',
+  phase: '', angle: null, dialRotation: null, dialRange: '', forcePct: null, fillPct: null, wind: null, hp: [null, null], distance: null,
+  elevation: null, note: '', disabled: null, charging: null, round: null, turn: null,
+  fireLabel: '', countdown: null, countdownSecond: null, draftSecond: null, lastPower: undefined, recommendKey: '',
   selectedSkill: undefined, skillUses: '', powSelected: null, powPct: null,
   stamina: null, energy: null, healDisabled: null, healCount: null, manualPan: null,
   weapon: null, weaponLocked: null, aimStatus: '', aimBad: null,
 };
 
+const SOUND_MASTER_GAIN = 0.8;
+
 class SoundEngine {
   constructor() {
     this.enabled = false;
-    this.userMuted = false;
+    this.userMuted = true;
     this.ctx = null;
+    // 蓄力持续音（原创短音：020 素材缺失）：一个振荡器，频率跟随力度进度。
+    this.chargeLoop = null;
+    this.draftCountdownVoice = null;
     this.master = null;
     this.analyser = null;
     this.events = [];
     this.peak = 0;
     this.buffers = new Map();
+    this.sampleJobs = new Map();
     // 一次性音效的并发上限：每次 play 都会建一个 BufferSource + Gain，连点
     // 或连续命中时节点会无限增长（声音叠成一片、主线程也要多建节点）。超过
     // 上限就不再新建，另外同名音效在 55ms 内重复触发只保留第一次。
@@ -172,12 +197,12 @@ class SoundEngine {
     // BGM: 原版按场景切换。房间 065 / 大厅 062 / 战斗按 LoadMapsItems.xml
     // 的 BackMusic（不是地图编号本身）。证据与映射见 audio-scenes.js 与
     // docs/AUDIO_EVIDENCE.md。decode 后的 buffer 带 LRU 上限，切场景会释放旧的。
-    this.scene = 'battle';
+    this.scene = 'room';
     this.sceneMapId = currentMapId;
-    this.bgmUrl = bgmFileFor('battle', currentMapId);
+    this.bgmUrl = bgmFileFor('room');
     this.bgmBuffers = new Map();
     this.bgmLoadingByUrl = new Map();
-    this.bgmCacheLimit = 3;
+    this.bgmCacheLimit = 2;
     this.bgmBuffer = null;
     this.bgmGain = null;
     this.bgmSource = null;
@@ -200,12 +225,16 @@ class SoundEngine {
       'skill-select': '008',
       'pow-select': '008',
       'skill-use': '039',
+      // 019 = 蓄力松手确认（EnergyView.as:223 play("019")）；020 是蓄力中的
+      // 循环音（:190-191），由 startChargeLoop 用 BufferSource 循环播放。
+      'charge-release': '019',
       heal: '039',
       pow: '039',
       carry: '039',
       death: '042',
       'turn-self': '016',
       'turn-enemy': '038',
+      'battle-over': '040',
       win: '063',
       lose: '064',
       // 048 = LuckyCard.play() 翻牌；067 / 014 = CardCountDown 倒计时。
@@ -235,6 +264,10 @@ class SoundEngine {
       '016': 'assets/audio/sound-016-turn-self.mp3',
       '038': 'assets/audio/sound-038-turn-enemy.mp3',
       '039': 'assets/audio/sound-039-item.mp3',
+      '040': 'assets/audio/sound-040-battle-over.wav',
+      // SOURCE audio.swf Sound019/Sound020（FFDec 导出 Nellymoser FLV → MP3）。
+      '019': 'assets/audio/sound-019-charge-release.mp3',
+      '020': 'assets/audio/sound-020-charge-loop.mp3',
       '042': 'assets/audio/sound-042-death.mp3',
       '048': 'assets/audio/sound-048-card-flip.mp3',
       '014': 'assets/audio/sound-014-countdown.mp3',
@@ -263,7 +296,7 @@ class SoundEngine {
     if (!this.ctx) return false;
     if (!this.master) {
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.8;
+      this.master.gain.value = SOUND_MASTER_GAIN;
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 512;
       this.master.connect(this.analyser);
@@ -272,25 +305,24 @@ class SoundEngine {
     return true;
   }
 
-  /** Called from a real pointer/key event. Failure never blocks gameplay. */
+  _audioContext() {
+    if (this.ctx) return this.ctx;
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    return this.ctx;
+  }
+
+  /** Called from a real pointer/key event. */
   async unlock() {
     if (this.userMuted) return false;
-    if (this.enabled && this.ctx) {
-      this.loadSamples();
-      this.bgmWanted = true;
-      this.startBgm();
-      return true;
-    }
     try {
-      this.ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = this._audioContext();
       this._ensureGraph();
-      // Enable before awaiting resume so the same gesture's select/fire event
-      // is not lost; the graph starts as soon as the context is running.
+      if (ctx.state !== 'running') await ctx.resume();
+      if (this.userMuted || ctx.state !== 'running') return false;
+      if (!this.enabled) this.master.gain.value = SOUND_MASTER_GAIN;
       this.enabled = true;
-      if (this.ctx.state === 'suspended') await this.ctx.resume();
-      this.loadSamples();
-      this.bgmWanted = true;
-      this.startBgm();
+      void this.loadSamples();
+      void this.startBgm();
       return true;
     } catch {
       this.enabled = false;
@@ -298,40 +330,38 @@ class SoundEngine {
     }
   }
 
-  /** Fetch/decode originals early. This never enables playback or starts audio. */
-  async preload() {
-    if (this.sampleLoading) return this.sampleLoading;
-    try {
-      this.ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-      this._ensureGraph();
-      return await this.loadSamples();
-    } catch {
-      return 0;
-    }
-  }
-
-  loadSamples() {
-    if (this.sampleLoading || !this.ctx) return this.sampleLoading;
-    this.sampleError = '';
-    const loadOne = async (id) => {
-      if (this.buffers.has(id)) return;
-      const url = this.sampleFiles[id];
+  _loadSample(id) {
+    if (this.buffers.has(id) || !this.sampleFiles[id] || !this.ctx) return Promise.resolve();
+    if (this.sampleJobs.has(id)) return this.sampleJobs.get(id);
+    const job = (async () => {
       try {
-        const response = await fetch(url, { cache: 'force-cache' });
+        const response = await fetch(this.sampleFiles[id], { cache: 'force-cache' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.arrayBuffer();
-        const buffer = await new Promise((resolve, reject) => {
-          this.ctx.decodeAudioData(data, resolve, reject);
-        });
+        const buffer = await this.ctx.decodeAudioData(data);
         this.buffers.set(id, buffer);
       } catch (error) {
         this.sampleError = `${id}: ${error?.message || error}`;
+      } finally {
+        this.sampleJobs.delete(id);
       }
-    };
-    // UI clicks and prop effects must always use original samples — never the
-    // browser synth. Decode the small 008/039 set first for prompt feedback.
-    this.uiSampleLoading = Promise.all(['008', '039'].map(loadOne));
-    this.sampleLoading = Promise.all(Object.keys(this.sampleFiles).map(loadOne)).then(() => this.buffers.size);
+    })();
+    this.sampleJobs.set(id, job);
+    return job;
+  }
+
+  loadUiSamples() {
+    this.uiSampleLoading ??= Promise.all(['008', '039'].map((id) => this._loadSample(id)));
+    return this.uiSampleLoading;
+  }
+
+  loadSamples() {
+    if (this.sampleLoading || !this.ctx || this.userMuted) return this.sampleLoading;
+    this.sampleLoading = (async () => {
+      await this.loadUiSamples();
+      for (const id of Object.keys(this.sampleFiles)) await this._loadSample(id);
+      return this.buffers.size;
+    })();
     return this.sampleLoading;
   }
 
@@ -341,7 +371,12 @@ class SoundEngine {
    */
   async loadBgm(url = this.bgmUrl) {
     if (!this.ctx) return null;
-    if (this.bgmBuffers.has(url)) return this.bgmBuffers.get(url);
+    const cached = this.bgmBuffers.get(url);
+    if (cached) {
+      this.bgmBuffers.delete(url);
+      this.bgmBuffers.set(url, cached);
+      return cached;
+    }
     if (this.bgmLoadingByUrl.has(url)) return this.bgmLoadingByUrl.get(url);
     const pending = (async () => {
       try {
@@ -351,8 +386,8 @@ class SoundEngine {
         const buffer = await new Promise((resolve, reject) => {
           this.ctx.decodeAudioData(data, resolve, reject);
         });
+        if (this.bgmLoadingByUrl.get(url) !== pending) return null;
         this.bgmBuffers.set(url, buffer);
-        // 只保留最近 3 条；旧 buffer 断开引用由 GC 回收。
         while (this.bgmBuffers.size > this.bgmCacheLimit) {
           const oldest = this.bgmBuffers.keys().next().value;
           this.bgmBuffers.delete(oldest);
@@ -361,7 +396,7 @@ class SoundEngine {
       } catch {
         return null;
       } finally {
-        this.bgmLoadingByUrl.delete(url);
+        if (this.bgmLoadingByUrl.get(url) === pending) this.bgmLoadingByUrl.delete(url);
       }
     })();
     this.bgmLoadingByUrl.set(url, pending);
@@ -369,14 +404,14 @@ class SoundEngine {
   }
 
   /** Start (or resume) the BGM loop for the current scene. Safe before gesture. */
-  async startBgm(force = false) {
+  async startBgm() {
     this.bgmWanted = true;
-    if (!this.enabled || !this.ctx) return false;
+    if (!this.enabled || this.userMuted || this.ctx?.state !== 'running') return false;
     const url = this.bgmUrl;
-    const buffer = this.bgmBuffers.get(url) || await this.loadBgm(url);
-    if (!buffer) return false;
+    const buffer = await this.loadBgm(url);
+    if (!buffer || !this.bgmWanted || !this.enabled || this.userMuted || url !== this.bgmUrl) return false;
     this.bgmBuffer = buffer;
-    if (this.bgmSource && !force) {
+    if (this.bgmSource) {
       // Already playing (or scheduled); just make sure gain is up.
       this._fadeBgm(this.bgmPaused ? 0.0001 : (this.bgmDuck ?? this.bgmVolume));
       return true;
@@ -423,7 +458,7 @@ class SoundEngine {
     this.bgmUrl = url;
     if (!this.enabled || !this.ctx) return true; // 解锁后按当前 url 起播
     this._stopBgmSource(0.22);
-    return this.startBgm(true);
+    return this.startBgm();
   }
 
   /** 原版 BaseStoreView 进商店 pauseMusic() / 退出 resumeMusic()。 */
@@ -491,20 +526,21 @@ class SoundEngine {
   }
 
   async ready() {
-    if (!this.sampleLoading) await this.unlock();
-    return this.sampleLoading ? this.sampleLoading : 0;
+    if (!this.enabled) await this.unlock();
+    return this.loadSamples() ?? 0;
   }
 
   async setEnabled(enabled) {
     this.userMuted = !enabled;
     if (!enabled) {
-      this.stopBgm();
       this.enabled = false;
+      if (this.master) this.master.gain.value = 0;
+      this.stopBgm();
+      this.stopChargeLoop();
+      this.stopDraftCountdown();
       return false;
     }
-    const ok = await this.unlock();
-    if (ok && this.bgmWanted) await this.startBgm();
-    return ok;
+    return this.unlock();
   }
 
   tone(frequency, duration, type = 'sine', volume = 0.045, endFrequency = null, delay = 0) {
@@ -542,12 +578,12 @@ class SoundEngine {
   }
 
   _playBuffer(buffer, name) {
-    if (!buffer || !this.ctx || !this.master) return false;
+    if (!buffer || !this.ctx || !this.master) return null;
     // 并发与去重：短时间重复的同名音效直接丢弃，节点数封顶。
     const now = this.ctx.currentTime * 1000;
     const last = this._lastVoiceAt.get(name) || -Infinity;
-    if (now - last < this.voiceDedupMs) return false;
-    if (this.activeVoices >= this.maxVoices) return false;
+    if (now - last < this.voiceDedupMs) return null;
+    if (this.activeVoices >= this.maxVoices) return null;
     this._lastVoiceAt.set(name, now);
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
@@ -555,7 +591,7 @@ class SoundEngine {
       fire: 0.95, explosion: 1, heal: 0.7, pow: 0.8, carry: 0.8, death: 0.9,
       select: 0.55, 'skill-select': 0.55, 'pow-select': 0.55,
       'turn-self': 0.62, 'turn-enemy': 0.5, win: 0.7, lose: 0.7,
-      '048': 0.75, '067': 0.6, '014': 0.55,
+      '048': 0.75, '067': 0.6, '014': 0.55, 'charge-release': 0.6,
     };
     source.buffer = buffer;
     gain.gain.value = volumes[name] ?? 0.8;
@@ -563,12 +599,13 @@ class SoundEngine {
     // onended 释放计数并断开节点，避免短音效累积成几百个悬挂节点。
     this.activeVoices += 1;
     source.onended = () => {
+      if (this.draftCountdownVoice === source) this.draftCountdownVoice = null;
       this.activeVoices = Math.max(0, this.activeVoices - 1);
       try { source.disconnect(); } catch { /* no-op */ }
       try { gain.disconnect(); } catch { /* no-op */ }
     };
     source.start();
-    return true;
+    return source;
   }
 
   _playSynth(name) {
@@ -645,22 +682,94 @@ class SoundEngine {
     // which is exactly the fake "not from the source" audio. Wait for the
     // (tiny) UI decode instead, then stay silent if it truly failed.
     if (id && !buffer && !retried) {
-      const uiClick = ['select', 'skill-select', 'skill-use', 'pow-select', 'pow', 'heal', 'carry', 'critical'].includes(name);
-      const pending = uiClick ? this.uiSampleLoading : this.sampleLoading;
-      if (pending) {
-        Promise.resolve(pending).then(() => this.play(name, weapon, true, pow, carry));
-        return;
-      }
+      const match = game;
+      const started = performance.now();
+      void this._loadSample(id).then(() => {
+        if (game === match && performance.now() - started < 350) this.play(name, weapon, true, pow, carry);
+      });
+      return;
     }
     this._measure(name, buffer ? id : null);
-    if (buffer && this._playBuffer(buffer, name)) return;
+    if (buffer) return this._playBuffer(buffer, name);
     if (id) return;
     this._playSynth(name);
+  }
+
+  playDraftCountdown(seconds) {
+    this.stopDraftCountdown();
+    // CardCountDown.as __updateView: 014 each second, restart 067 at 04 and below.
+    const sample = seconds <= 4 ? '067' : '014';
+    if (this.buffers.has(sample)) this.draftCountdownVoice = this.play(sample);
+  }
+
+  stopDraftCountdown() {
+    const voice = this.draftCountdownVoice;
+    if (!voice) return;
+    this.draftCountdownVoice = null;
+    voice.stop();
+  }
+
+  /**
+   * 蓄力持续音。SOURCE EnergyView.as:190–191 calcForce() 蓄力中每帧
+   * play("020")、:222–226 松手 stop("020") + play("019")。020 = audio.swf
+   * Sound020（3.58 s），这里用循环 BufferSource 播它；019（0.65 s）在松手
+   * 时经 play('charge-release') 播一次。素材缺失/晚到时静音，不用合成音
+   * 冒充（与项目「有 SoundID 就只用原版采样」的规则一致）。
+   */
+  startChargeLoop() {
+    if (!this.enabled) return;
+    // 幂等：已标记就不重复登记，但尚未起播（音频未解锁/采样未解码）时
+    // 允许每帧重试（syncUI 的 re-arm 会再调一次）。
+    this.chargeLoopWanted = true;
+    if (this.chargeLoop) return;
+    const buffer = this.buffers.get('020');
+    if (!buffer) {
+      // 晚到的采样解码完成后，先确认这轮蓄力还在，再起播。
+      Promise.resolve(this.sampleLoading).then(() => {
+        if (this.chargeLoopWanted && !this.chargeLoop) this._startChargeSource();
+      });
+      return;
+    }
+    this._startChargeSource();
+  }
+
+  _startChargeSource() {
+    if (!this.enabled || this.ctx?.state !== 'running' || !this.master) return;
+    const buffer = this.buffers.get('020');
+    if (!buffer) return;
+    const now = this.ctx.currentTime;
+    const source = this.ctx.createBufferSource();
+    const gain = this.ctx.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.5, now + 0.05);
+    source.connect(gain).connect(this.master);
+    source.start(now);
+    source.onended = () => {
+      try { source.disconnect(); } catch { /* already gone */ }
+      try { gain.disconnect(); } catch { /* already gone */ }
+    };
+    this.chargeLoop = { source, gain };
+    this._measure('charge-loop', '020');
+  }
+
+  /** 取消、失焦、切后台、回合结束、松手都走这里清理音源。 */
+  stopChargeLoop() {
+    this.chargeLoopWanted = false;
+    const loop = this.chargeLoop;
+    if (!loop) return;
+    this.chargeLoop = null;
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    loop.gain.gain.cancelScheduledValues(now);
+    loop.gain.gain.setTargetAtTime(0.0001, now, 0.02);
+    try { loop.source.stop(now + 0.1); } catch { /* already stopped */ }
   }
 
   debug() {
     return {
       enabled: this.enabled,
+      chargeLoop: !!this.chargeLoop,
       userMuted: this.userMuted,
       state: this.ctx?.state ?? 'none',
       bgm: {
@@ -684,8 +793,6 @@ class SoundEngine {
 }
 
 const sound = new SoundEngine();
-// 音效预载延后到 boot 完成后执行（见 boot() 末尾）：避免与 WASM/地图图片
-// 抢首屏带宽——静态主机不压缩传输，音频合计约 2MB。
 
 function setViewportVariables() {
   const vv = window.visualViewport;
@@ -715,6 +822,11 @@ function measureLayout() {
   const dpr = renderQuality.dpr(width, height, window.devicePixelRatio, game?.lowPower);
   layout = { width, height, dpr, topInset: 0, bottomInset: 0 };
   renderer?.resize(width, height, dpr);
+  const trackWidth = els.chargeTrack?.clientWidth || 0;
+  if (trackWidth !== chargeTrackWidth) {
+    chargeTrackWidth = trackWidth;
+    uiCache.fillPct = null;
+  }
   // The viewport frame is derived from the live view on every draw, but redraw
   // once here so it is correct on the very next paint after a resize.
   drawMinimap();
@@ -840,7 +952,33 @@ function clearBattleOutcome() {
   deathClocks.clear();
   outcomeAge = 0;
   pendingResult = null;
-  els.battleOutcome.hidden = true;
+  hideBattleCue(els.battleOutcome);
+  hideTurnFlash();
+}
+
+function preloadBattleCueArt() {
+  for (const url of Object.values(BATTLE_CUE_ART)) {
+    if (battleCueBlobs.has(url)) continue;
+    void fetch(url, { cache: 'force-cache' }).then(async (response) => {
+      if (response.ok) battleCueBlobs.set(url, await response.blob());
+    }).catch(() => {});
+  }
+}
+
+function showBattleCue(el, name) {
+  const url = BATTLE_CUE_ART[name];
+  const blob = battleCueBlobs.get(url);
+  // A fresh object URL restarts the one-shot animation on every turn.
+  el.querySelector('img').src = blob ? URL.createObjectURL(blob) : url;
+  el.hidden = false;
+}
+
+function hideBattleCue(el) {
+  const image = el.querySelector('img');
+  const url = image.getAttribute('src');
+  if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+  image.removeAttribute('src');
+  el.hidden = true;
 }
 
 function advanceBattleOutcome(dt) {
@@ -852,10 +990,12 @@ function advanceBattleOutcome(dt) {
   }
   if (els.battleOutcome.hidden) {
     const win = pendingResult.winner === 0;
-    els.battleOutcome.textContent = win ? '胜利' : '惜败';
-    sound.play(win ? 'win' : 'lose');
-    els.turnFlash.classList.remove('show');
-    els.battleOutcome.hidden = false;
+    els.battleOutcomeLabel.textContent = win ? '胜利' : '失败';
+    els.battleOutcome.classList.toggle('is-loss', !win);
+    hideTurnFlash();
+    showBattleCue(els.battleOutcome, win ? 'win' : 'lose');
+    // GameOverAction.execute plays 040 with either battle result.
+    sound.play('battle-over');
     return;
   }
   outcomeAge += dt;
@@ -863,8 +1003,8 @@ function advanceBattleOutcome(dt) {
   const result = pendingResult;
   outcomeAge = null;
   pendingResult = null;
-  els.battleOutcome.hidden = true;
-  showResult(result, { outcomePlayed: true });
+  hideBattleCue(els.battleOutcome);
+  showResult(result);
 }
 
 // ---- 帧内分段计时（性能日志 / 验收工具共用） --------------------------------
@@ -981,10 +1121,11 @@ function frame(now) {
   const cameraShot = game.shot
     ? { ...game.shot, x: game.shot.renderX ?? game.shot.x, y: game.shot.renderY ?? game.shot.y }
     : null;
+  cameraMode = effectiveCameraMode();
   view = camera.update({
     width: layout.width,
     height: layout.height,
-    mode: effectiveCameraMode(),
+    mode: cameraMode,
     shot: cameraShot,
     actors: game.actors,
     activeIndex: game.turn,
@@ -1025,6 +1166,12 @@ function clampPercent(value) {
   return Math.max(0, Math.min(100, value));
 }
 
+/** HUD 角度读数：保留 0.1°（−22.5° 要能到达并显示），负号用 −。 */
+function formatAngle(value) {
+  const rounded = Math.round(value * 10) / 10;
+  return String(rounded).replace('-', '−');
+}
+
 function setHpNumber(el, hp, maxHp, label) {
   if (!el) return;
   setText(el, Math.round(hp));
@@ -1035,24 +1182,27 @@ function phaseLabel() {
   if (!game) return '装载中';
   if (game.phase === 'player') return game.charging ? '蓄力锁定' : '你的回合';
   if (game.phase === 'heal') return '治疗中';
+  if (game.phase === 'skill_pick') return '';
   if (game.phase === 'enemy_move') return '电脑移动中';
   if (game.phase === 'enemy_think') return '电脑测算中';
   if (game.phase === 'enemy_aim') return '电脑瞄准中';
   if (game.phase === 'flight') {
+    if (!game.shot) return game.turn === 0 ? '准备出手' : `${ENEMY_NAME}准备出手`;
     const total = game.shots?.length || 1;
     const alive = game.shots?.filter((shot) => shot.alive).length || 1;
     return total > 1 ? `弹道飞行 ${alive}/${total}` : (game.shot?.owner === 0 ? '弹道飞行中' : '炮弹来袭');
   }
   if (game.phase === 'resolve') return '落点结算';
-  if (game.phase === 'over') return game.winner === 0 ? '蓝波胜利' : '芽芽胜利';
+  if (game.phase === 'over') return `${game.winner === 0 ? PLAYER_NAME : ENEMY_NAME}胜利`;
   return '准备中';
 }
 
-function angleNoteText() {
-  if (!game) return '';
-  // 与人物、瞄准线、弹道共用引擎权威的 facing，不再另算一遍方向。
-  const direction = Math.sign(game.player.facing) || Math.sign(game.enemy.x - game.player.x) || 1;
-  return direction > 0 ? '朝右上' : '朝左上';
+function angleNoteText(elevation, direction) {
+  const angle = Math.round(elevation * 10);
+  if (angle === 900) return '垂直向上';
+  const side = direction > 0 ? '右' : '左';
+  if (angle === 0) return `朝${side}`;
+  return angle < 0 ? `朝${side}下` : `朝${side}上`;
 }
 
 const skillButtonState = new WeakMap();
@@ -1061,19 +1211,22 @@ function updateSkillButtons(phase) {
   for (const button of SKILL_BUTTONS) {
     const id = button.dataset.skill;
     if (!id) continue;
+    const unlocked = STARTING_SKILLS.includes(id) || game.draftInventory[id] > 0;
     const uses = Math.max(0, game.skillUses?.[id] ?? 0);
     const staged = game.selectedSkill === id || buffs.includes(id);
     // Highlight every card that has already been played at least once this
     // turn, on top of the ones staged for the next shot.
     const played = Math.max(0, game.skillPlayed?.[id] ?? 0);
     const highlighted = staged || played > 0;
-    const disabled = phase !== 'player' || game.charging || uses <= 0;
+    // 蓄力中仍可出牌（只准备本次松手用的攻击），所以这里不再按 charging 禁用。
+    const disabled = phase !== 'player' || !game.player?.alive || uses <= 0;
     // Keep every selected attack/boost visible, including multi-select boosts.
     const cost = BATTLE.skillDefs[id]?.staminaCost || 0;
     const unaffordable = Number.isFinite(game.stamina) && game.stamina < cost;
-    const key = `${uses}/${highlighted}/${played}/${disabled}/${unaffordable}`;
+    const key = `${unlocked}/${uses}/${highlighted}/${played}/${disabled}/${unaffordable}`;
     if (skillButtonState.get(button) === key) continue;
     skillButtonState.set(button, key);
+    button.hidden = !unlocked;
     button.disabled = disabled;
     button.classList.toggle('is-selected', highlighted);
     button.classList.toggle('is-played', played > 0);
@@ -1132,6 +1285,91 @@ function syncPowPulse(ready) {
   ], { duration: 1800, iterations: Infinity, easing: 'ease-in-out' });
 }
 
+function updateDraftUI() {
+  const draft = game.skillDraft;
+  const justOpened = draft && els.skillDraft.hidden;
+  els.skillDraft.hidden = !draft;
+  if (draft) {
+    const seconds = Math.ceil(draft.remaining);
+    if (justOpened || uiCache.draftSecond !== seconds) {
+      uiCache.draftSecond = seconds;
+      const [tens, ones] = els.skillDraftTimer.children;
+      tens.src = DRAFT_DIGITS[Math.floor(seconds / 10)];
+      ones.src = DRAFT_DIGITS[seconds % 10];
+      els.skillDraftTimer.setAttribute('aria-label', `剩余 ${seconds} 秒`);
+      sound.playDraftCountdown(seconds);
+    }
+    if (justOpened) {
+      els.skillDraftChoices.innerHTML = draft.choices.map((_, index) => `
+        <div class="draft-slot">
+          <button class="draft-card" type="button" data-draft-index="${index}">
+            <img class="draft-icon" alt="" draggable="false">
+            <strong></strong>
+            <small class="draft-effect"></small>
+            <small class="draft-cost" hidden></small>
+          </button>
+          <button class="draft-reroll" type="button" data-draft-index="${index}" data-draft-reroll>
+            <span aria-hidden="true">↻</span>
+          </button>
+        </div>`).join('');
+    }
+    const used = draft.rerolled ?? [];
+    const key = `${draft.index}|${draft.choices.join('|')}|${used.join('|')}|${game.draftSelecting}`;
+    if (uiCache.draft !== key) {
+      uiCache.draft = key;
+      for (const [index, id] of draft.choices.entries()) {
+        const def = DRAFT_SKILLS[id];
+        const slot = els.skillDraftChoices.children[index];
+        const card = slot.firstElementChild;
+        const reroll = slot.lastElementChild;
+        if (card.dataset.skillId !== id) {
+          const hadCard = !!card.dataset.skillId;
+          card.dataset.skillId = id;
+          reroll.dataset.skillId = id;
+          // PropCell.as resolves Template.Pic to Prop{Pic}Asset in corei.swf.
+          card.querySelector('.draft-icon').src = `assets/skill-${def.templateId}.png?v=53`;
+          setText(card.querySelector('strong'), def.label);
+          setText(card.querySelector('.draft-effect'), def.description);
+          const cost = card.querySelector('.draft-cost');
+          cost.hidden = !def.staminaCost;
+          setText(cost, `${def.staminaCost} 体力`);
+          if (hadCard && !reducedMotion) {
+            card.animate?.([{ opacity: .4, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }],
+              { duration: 180, easing: 'ease-out' });
+          }
+        }
+        card.disabled = game.draftSelecting;
+        reroll.disabled = game.draftSelecting || !!used[index];
+        reroll.title = used[index] ? `${def.label}，此卡位已刷新` : `刷新${def.label}，本轮一次`;
+        reroll.setAttribute('aria-label', reroll.title);
+      }
+    }
+    if (justOpened) {
+      input?.cancelAll('skill-draft');
+      els.skillDraftChoices.querySelector('.draft-card')?.focus({ preventScroll: true });
+    }
+  } else {
+    uiCache.draft = '';
+    if (uiCache.draftSecond !== null) {
+      uiCache.draftSecond = null;
+      sound.stopDraftCountdown();
+    }
+  }
+
+  const items = Object.entries(game.draftInventory).filter(([id, count]) =>
+    count > 0 && id !== 'carry' && !SKILL_SLOTS.includes(id) && Object.hasOwn(DRAFT_SKILLS, id));
+  els.draftInventory.hidden = items.length === 0;
+  const canUse = game.phase === 'player' && game.player?.alive;
+  const key = `${canUse}|${items.map(([id, count]) => `${id}:${count}`).join('|')}`;
+  if (uiCache.draftItems === key) return;
+  uiCache.draftItems = key;
+  els.draftInventoryItems.innerHTML = items.map(([id, count]) => {
+    const def = DRAFT_SKILLS[id];
+    return `<button type="button" data-draft-skill="${id}" title="${def.description}" ${canUse ? '' : 'disabled'}>
+      ${def.label} ×${count} · ${def.staminaCost} 体力</button>`;
+  }).join('');
+}
+
 function syncUI() {
   if (!game) return;
   const p = game.player;
@@ -1140,32 +1378,43 @@ function syncUI() {
   const wind = game.wind.value;
   const fillPct = game.force / PHYSICS.forceMax * 100;
   const pct = Math.round(fillPct);
+  updateDraftUI();
 
   if (uiCache.hp[0] !== p.hp) {
     els.hpBar0.style.width = `${Math.max(0, p.hp / p.maxHp * 100)}%`;
-    setHpNumber(els.hp0, p.hp, p.maxHp, '蓝波');
+    setHpNumber(els.hp0, p.hp, p.maxHp, p.name);
     els.playerCard.classList.toggle('is-defeated', !p.alive);
     if (uiCache.hp[0] != null) flashCard(els.playerCard);
     uiCache.hp[0] = p.hp;
   }
   if (uiCache.hp[1] !== e.hp) {
     els.hpBar1.style.width = `${Math.max(0, e.hp / e.maxHp * 100)}%`;
-    setHpNumber(els.hp1, e.hp, e.maxHp, '芽芽');
+    setHpNumber(els.hp1, e.hp, e.maxHp, e.name);
     els.enemyCard.classList.toggle('is-defeated', !e.alive);
     if (uiCache.hp[1] != null) flashCard(els.enemyCard);
     uiCache.hp[1] = e.hp;
   }
 
-  if (uiCache.angle !== Math.round(game.angle)) {
-    uiCache.angle = Math.round(game.angle);
-    setText(els.angle, uiCache.angle);
-    // ArrowView.as: arrow.rotation follows gunAngle; the original bitmap
-    // handAsset is the red current-angle line only, so rotate it with the
-    // authoritative angle instead of drawing a new pointer.
-    els.joystick?.style.setProperty('--dial-angle', `${uiCache.angle}deg`);
-    els.joystick?.classList.toggle('is-coincident', lastDialAngle === uiCache.angle);
+  const facing = aimFacing(p, e);
+  const rotation = aimDialRotation(game.angle, facing);
+  if (uiCache.angle !== game.angle) {
+    uiCache.angle = game.angle;
+    setText(els.angle, formatAngle(game.angle));
   }
-  const note = angleNoteText();
+  if (uiCache.dialRotation !== rotation) {
+    uiCache.dialRotation = rotation;
+    els.joystick?.style.setProperty('--dial-rotation', `${rotation}deg`);
+    els.joystick?.classList.toggle('is-coincident', lastDialRotation === rotation);
+  }
+  const dialRange = `${facing}|${game.angleMin}|${game.angleMax}`;
+  if (uiCache.dialRange !== dialRange) {
+    uiCache.dialRange = dialRange;
+    // conic-gradient starts at the top, 90° before the pointer's base.
+    const start = aimDialRotation(facing < 0 ? game.angleMin : game.angleMax, facing) + 90;
+    els.joystick?.style.setProperty('--dial-from', `${start}deg`);
+    els.joystick?.style.setProperty('--dial-span', `${game.angleMax - game.angleMin}deg`);
+  }
+  const note = angleNoteText(game.angle, facing);
   if (uiCache.note !== note) {
     uiCache.note = note;
     setText(els.angleNote, note);
@@ -1197,6 +1446,7 @@ function syncUI() {
   if (uiCache.turn !== turnText) {
     uiCache.turn = turnText;
     setText(els.turn, turnText);
+    els.turn.parentElement.classList.toggle('is-drafting', phase === 'skill_pick');
   }
   if (uiCache.forcePct !== pct) {
     uiCache.forcePct = pct;
@@ -1204,9 +1454,12 @@ function syncUI() {
     els.fire.style.setProperty('--charge', `${pct}%`);
     els.chargeTrack.setAttribute('aria-valuenow', String(pct));
   }
+  // 填充与游标每帧按小数进度用 transform 驱动（不逐帧测量 DOM、不走布局）；
+  // 轨道宽度只在布局变化时量一次（measureLayout）。
   if (uiCache.fillPct !== fillPct) {
     uiCache.fillPct = fillPct;
-    els.chargeTrack.style.setProperty('--charge', `${fillPct}%`);
+    els.chargeFill.style.transform = `scaleX(${fillPct / 100})`;
+    els.chargeThumb.style.transform = `translate(${((fillPct / 100) * chargeTrackWidth).toFixed(1)}px, var(--charge-thumb-y, -50%))`;
   }
   const roundedForce = Math.round(game.force);
   setText(els.forceRaw, `力度 ${roundedForce} / ${PHYSICS.forceMax}`);
@@ -1227,17 +1480,20 @@ function syncUI() {
   const lastPct = game.lastPower != null ? Math.round(game.lastPower / PHYSICS.forceMax * 100) : null;
   const recPct = recommendation?.reachable ? recommendation.pct : null;
   const recRange = recommendation?.reachable ? recommendation.range : null;
+  const effectHint = game.ballSkill === 'frost' ? '冻结' : e.frostTurns != null ? '解冻' : '';
+  const digShots = recommendation?.shotsToHit > 1 ? recommendation.shotsToHit : 0;
   const recKey = recommendation?.reachable
-    ? `${recPct}|${recommendation.hitType}|${recommendation.range?.minPct}|${recommendation.range?.maxPct}`
+    ? `${recPct}|${recommendation.hitType}|${recRange?.minPct}|${recRange?.maxPct}|${digShots}`
     : (recommendation ? 'unreachable' : 'none');
   if (uiCache.recommendKey !== recKey) {
     uiCache.recommendKey = recKey;
     els.recommendMarker.hidden = recPct == null;
     els.recommendBand.hidden = !recRange || recRange.minPct >= recRange.maxPct;
+    els.chargeTrack.classList.toggle('is-dig', digShots > 0);
     if (recPct != null) {
       els.chargeTrack.style.setProperty('--recommend', `${recPct}%`);
-      const suffix = recommendation.hitType === 'splash' ? ' · 溅射' : ' · 直击';
-      els.recommendMarker.setAttribute('title', `推荐力度 ${recPct}%${suffix}（实测可命中）`);
+      const hint = digShots ? `同角度和力度预计第 ${digShots} 发命中` : '当前地形可命中';
+      els.recommendMarker.setAttribute('title', `推荐力度 ${recPct}% · ${hint}`);
     }
     if (recRange) {
       els.chargeTrack.style.setProperty('--recommend-start', `${recRange.minPct}%`);
@@ -1255,7 +1511,7 @@ function syncUI() {
   }
   const recLabel = recPct == null
     ? '推荐 —'
-    : `推荐 ${recPct}${recommendation.hitType === 'splash' ? ' · 溅射' : ' · 直击'}`;
+    : `推荐 ${recPct}% · ${digShots ? '打穿' : effectHint || (recommendation.hitType === 'splash' ? '溅射' : '直击')}`;
   setText(els.recommendText, recLabel);
   setText(els.lastPowerText, `上一发 ${lastPct ?? '—'}`);
   els.powerText.classList.toggle('unreachable', phase === 'player' && recommendation && !recommendation.reachable);
@@ -1263,17 +1519,21 @@ function syncUI() {
   let aimMessage = '等待对手';
   let aimBad = false;
   if (phase === 'player') {
-    if (p.walkDirection) aimMessage = '移动中 · 停稳后计算';
+    if (game.carryArmed) aimMessage = '传送弹 · 以落点为准';
+    else if (p.walkDirection || p.falling || e.falling) aimMessage = '移动中 · 停稳后计算';
     else if (angleHeld) aimMessage = '调角中 · 停稳后计算';
-    else if (recommendation?.reachable) aimMessage = '当前角度可覆盖';
+    else if (digShots) aimMessage = `打穿预估 · 第 ${digShots} 发`;
+    else if (recommendation?.reachable) aimMessage = `预测${effectHint || (recommendation.hitType === 'direct' ? '直击' : '溅射')}`;
     else if (recommendation) {
       aimMessage = '当前角度无可命中力度';
       aimBad = true;
+    } else if (!game.recommendationAvailable()) {
+      aimMessage = '推荐不可用';
     } else if (game.recommendationPending()) {
       aimMessage = '推荐计算中…';
     }
   } else if (phase === 'flight') {
-    aimMessage = '飞行中 · 镜头跟随';
+    aimMessage = game.shot ? '飞行中 · 镜头跟随' : '准备出手';
   } else if (phase === 'resolve') {
     aimMessage = '落点结算中';
   } else if (phase.startsWith('enemy')) {
@@ -1293,6 +1553,7 @@ function syncUI() {
   const healCount = Math.max(0, game.healsRemaining);
   if (uiCache.healCount !== healCount) {
     uiCache.healCount = healCount;
+    els.heal.hidden = healCount === 0;
     setText(els.healCount, String(healCount));
   }
   const healDisabled = !game.canHeal();
@@ -1309,7 +1570,7 @@ function syncUI() {
 
   const powReady = game.energy >= BATTLE.energyMax;
   const powPct = Math.round(game.energy);
-  const powDisabled = phase !== 'player' || game.charging || (!powReady && !game.powSelected);
+  const powDisabled = phase !== 'player' || !p.alive || !!game.ballSkill || (!powReady && !game.powSelected);
   if (uiCache.powPct !== powPct) {
     uiCache.powPct = powPct;
     setText(els.powPct, `${powPct}%`);
@@ -1334,16 +1595,18 @@ function syncUI() {
     // SOURCE: LocalPlayer.useFlyImp() sets flyEnabled=false right after the
     // plane is armed — the F slot locks, it is not a cancel toggle. Mirror
     // that by disabling the cell once armed, so a second tap cannot unselect.
-    const canCarry = game.canCarry !== false && phase === 'player' && !game.charging && !armed;
-    const carryKey = `${armed}|${canCarry}`;
+    const canCarry = game.canCarry && phase === 'player' && p.alive && !game.ballSkill && !game.guided && !armed;
+    const carryKey = `${game.canCarry}|${armed}|${canCarry}`;
     if (uiCache.carry !== carryKey) {
       uiCache.carry = carryKey;
+      els.carryButton.hidden = !game.canCarry && !armed;
       els.carryButton.classList.toggle('is-armed', armed);
       els.carryButton.setAttribute('aria-pressed', String(armed));
       els.carryButton.disabled = !canCarry;
       els.carryButton.title = armed
         ? '飞行已选中：下一发为传送弹，落在哪里你就飞到哪里'
-        : canCarry ? '飞行（原版 F 槽道具 10016 · 发射 Ball 3 纸飞机弹，每回合一次）' : '本回合飞行已使用';
+        : canCarry ? '飞行（F）· 消耗一张飞机卡传送到落点' : '当前无法准备传送弹';
+      els.carryButton.setAttribute('aria-label', els.carryButton.title);
     }
   }
 
@@ -1466,31 +1729,35 @@ function hideDisplayTip() {
   els.displayTip.hidden = true;
 }
 
-function showTurnFlash(turn) {
+function hideTurnFlash() {
   clearTimeout(flashTimer);
-  // 文案按原版战斗过场截图（art-source/REFERENCE_CHECK.md 的 01-battle.png）：
-  // 玩家出手时中央弹出「轮到你出手啦!!!」，敌方回合用较短的对应提示。
-  els.turnFlash.textContent = turn === 0 ? '轮到你出手啦!!!' : '电脑出手';
-  els.turnFlash.classList.toggle('enemy', turn === 1);
-  els.turnFlash.classList.remove('show');
-  void els.turnFlash.offsetWidth;
-  els.turnFlash.classList.add('show');
-  flashTimer = window.setTimeout(() => els.turnFlash.classList.remove('show'), 1600);
+  hideBattleCue(els.turnFlash);
+}
+
+function showTurnFlash(turn) {
+  hideTurnFlash();
+  // ChangePlayerAction.executeImp creates TurnAsset for the local turn.
+  if (turn !== 0) return;
+  showBattleCue(els.turnFlash, 'turn');
+  flashTimer = window.setTimeout(hideTurnFlash, TURN_FLASH_MS);
 }
 
 function skillName(skill) {
-  return BATTLE.skillDefs[skill]?.label || '';
+  return (BATTLE.skillDefs[skill] || DRAFT_SKILLS[skill])?.label || '';
 }
 
 function handleEvent(type, data = {}) {
   if (type === 'toast') {
-    showToast(data.text || '', { duration: 4200 });
+    showToast(data.text || '', { duration: 4200, alert: !!data.alert });
   } else if (type === 'sound') {
     sound.play(data.name, data.weapon, false, !!data.pow, !!data.carry);
+  } else if (type === 'charge-lost') {
+    // 权威端已结束这次蓄力（例如力度回落到 0 跳回合）：清掉按键与动画状态。
+    input?.cancelAll('charge-lost');
   } else if (type === 'reset') {
     clearBattleOutcome();
     lastTurnKey = '';
-    lastDialAngle = null;
+    lastDialRotation = null;
     els.joystick?.classList.remove('has-last-angle', 'is-coincident');
     clearTimeout(countdownIntroTimer);
     camera?.reset();
@@ -1519,15 +1786,18 @@ function handleEvent(type, data = {}) {
       }
     }
   } else if (type === 'heal') {
-    showToast(`自我治疗 +${data.amount} · ${data.hp} / ${data.maxHp}，本回合行动已消耗`, { duration: 2600 });
+    const turn = data.consumesTurn === false ? '' : '，本回合行动已消耗';
+    showToast(`自我治疗 +${data.amount} · ${data.hp} / ${data.maxHp}${turn}`, { duration: 2600 });
     if (navigator.vibrate) navigator.vibrate(24);
   } else if (type === 'fire') {
     if (data.owner === 0) {
-      lastDialAngle = Math.round(game?.angle ?? 0);
-      if (els.joystick) {
-        els.joystick.style.setProperty('--dial-last-angle', `${lastDialAngle}deg`);
+      if (!data.followup && els.joystick) {
+        const facing = data.direction ?? aimFacing(game?.player, game?.enemy);
+        const elevation = Number.isFinite(data.angle) ? data.angle : (game?.angle ?? 0);
+        lastDialRotation = aimDialRotation(elevation, facing);
+        els.joystick.style.setProperty('--dial-last-rotation', `${lastDialRotation}deg`);
         els.joystick.classList.add('has-last-angle');
-        els.joystick.classList.toggle('is-coincident', lastDialAngle === Math.round(game?.angle ?? 0));
+        els.joystick.classList.toggle('is-coincident', lastDialRotation === uiCache.dialRotation);
       }
       const weaponLabel = game?.weapons?.find((w) => w.id === data.weapon)?.label || '';
       const followup = data.followup
@@ -1536,9 +1806,9 @@ function handleEvent(type, data = {}) {
       const extra = !data.followup && data.shells > 1
         ? ` · ${skillName(data.skill)} 共 ${data.shells} 发`
         : '';
-      showToast(`${weaponLabel ? `${weaponLabel} · ` : ''}炮弹已出膛${followup}${extra} · 观察风偏`, { duration: 1900 });
+      showToast(`${weaponLabel ? `${weaponLabel} · ` : ''}准备出手${followup}${extra}`, { duration: 1900 });
     } else {
-      showToast('电脑开火，注意落点', { duration: 1800 });
+      showToast(`${ENEMY_NAME}准备出手`, { duration: 1800 });
     }
   } else if (type === 'skill-select') {
     const active = [data.skill, ...(data.buffs || [])].filter(Boolean);
@@ -1553,17 +1823,25 @@ function handleEvent(type, data = {}) {
     showToast(data.selected ? 'POW 已选中 · 下一发增强，仍用蓝色主键发射' : '已取消 POW', { duration: 2200 });
     // Sound plays in usePowShortcut() at click time (original UI-click timing).
   } else if (type === 'impact') {
-    const sentinel = data.owner === 0 ? '芽芽' : '你';
-    if (data.damage > 0) {
-      showToast(`${data.owner === 0 ? '命中' : '你被命中'} ${sentinel} · −${data.damage} HP`, { alert: data.owner === 1, duration: 2200 });
+    if (data.status) {
+      showToast(data.status === 'frozen' ? '冰弹命中 · 对手冻结两回合' : '命中 · 冰冻已解除', { duration: 2200 });
+    } else if (data.damage > 0) {
+      const kind = data.type === 'actor' ? '直击' : '溅射';
+      const text = data.owner === 0 ? `${kind}对手` : `你受到${kind}`;
+      showToast(`${text} · −${data.damage} HP${data.noHole ? ' · 免坑生效' : ''}`, { alert: data.owner === 1, duration: 2200 });
       if (data.owner === 1 && navigator.vibrate) navigator.vibrate(40);
-    } else if (data.type === 'out') {
+    } else if (data.type === 'out' && data.shells <= 1) {
       showToast('炮弹飞出了战场', { duration: 1800 });
-    } else if (!data.shells || data.shells === 1) {
+    } else if (data.type === 'ground' && data.shells <= 1) {
       showToast('炮弹落地，未命中', { duration: 1700 });
     }
+  } else if (type === 'fallout') {
+    showToast(data.actor === 0 ? '你坠落阵亡' : '对手坠落阵亡', { alert: data.actor === 0, duration: 2200 });
   } else if (type === 'volley-resolve') {
-    if (data.shots > 1) showToast(`${data.shots} 发已全部结算，即将切换回合`, { duration: 1700 });
+    if (data.shots > 1 && data.pendingWinner == null && !data.status) {
+      const result = data.damage > 0 ? `累计 ${data.damage} 伤害` : '未命中';
+      showToast(`${data.shots} 发结算 · ${result}`, { duration: 2000 });
+    }
   } else if (type === 'gameover') {
     if (outcomeAge !== null) pendingResult ??= data;
   } else if (type === 'translate') {
@@ -1601,14 +1879,14 @@ function openHelp() {
       <dt>飞行</dt><dd>炮弹出手后镜头跟随炮弹，允许飞入天空，双方可能暂时离屏。小地图、风向、力度尺、转盘、技能和发射键始终固定在屏幕原位；飞行中不能再次发射。最后一发爆炸并结算后，镜头平滑回到下一回合双方视角，不会在飞行中反复缩放。</dd>
       <dt>移动</dt><dd>按住左下转盘左右键，或键盘 A / D、← / →。角色在 ${WORLD.width} px 的亚特兰蒂斯地图上真实行走；本版本体力无限，移动不会耗尽体力。陡坎会挡住，脚下被炸空会受重力下落。</dd>
       <dt>角度</dt><dd>按住转盘上下键，或 W / S、↑ / ↓；桌面也可在中心角度数字上上下拖动。当前武器 <strong>${weaponLabel}</strong> 的范围是 ${weaponRange}。角色旁只显示一小段方向虚线与角度扇形，不预测整条弹道。</dd>
-      <dt>力度</dt><dd>按住右下蓝色主键或空格蓄力，松手发射。力度从 5% 连续升到 100% 后立即回弹，不自动开炮；松手那一帧的实际力度就是出手力度。底部细尺显示当前值、蓝色实测推荐三角和白色上一发竖线；连续可命中时另显示蓝色区间。推荐值按当前角度、当前技能、POW 和同一套风力/碰撞逻辑逐发复算，打不到时只提示调角，不会自动调角或发射。</dd>
-      <dt>战斗道具</dt><dd>右侧 1–8 格对应原版 10001–10008：<strong>1 攻击 +2</strong>（同轨迹连续 3 发，每发伤害 60%）、<strong>2 三向散射</strong>（0°、-5°、+5° 同时各一发，每发伤害 50%）、<strong>3 攻击 +1</strong>（同轨迹连续 2 发，每发伤害 90%）、<strong>4–8 伤害增幅 50/40/30/20/10%</strong>。攻击格与增幅格可以同时选择，增幅可叠加；每格每回合 1 次。选中后仍由蓝色主键或空格发射。治疗移到顶部心形按钮，快捷键 H，恢复 ${BATTLE.healAmount} 点并消耗本回合。</dd>
+      <dt>力度</dt><dd>按住右下蓝色主键或空格蓄力，松手发射。满格后回弹，回到零时跳过本回合。蓄力时可以出牌。蓝色三角表示当前地形可命中。白色三角表示保持角度和力度挖穿后预计可命中。白色竖线是上一发实际力度。</dd>
+      <dt>战斗道具</dt><dd>前五个回合，双方各行动一次后可选一张技能牌。开局可用 5～8 号增伤技能，分别增加 40%、30%、20%、10% 伤害。选牌可解锁 1 号攻击 +2、2 号三向散射、3 号攻击 +1 和 4 号增伤 50%。已解锁的编号技能每回合各有 ${SKILL_USES_PER_ROUND} 次，增伤可以叠加。飞机卡选中后点击飞行或按 F，下一发会变成传送弹。其余道具卡在选中时生效，暂时用不了的会留在战斗界面供之后点按。</dd>
       <dt>武器</dt><dd>开局只在<b>司马砸缸</b>与<b>极·黑白家电</b>之间切换；第一发炮弹出手后锁定，重开后可再选。两把武器的角度、武器外观、飞行炮弹、必杀炮弹、爆炸与音效均按原版 XML/SWF 对应资源接入。</dd>
       <dt>POW</dt><dd>POW 对应 R 键，也只负责选择（再按一次取消），不会自动开炮。能量满 ${BATTLE.energyMax}% 才亮；不足时按 R 会提示能量不足并保留当前技能。选中后蓝色主键发射，伤害、爆炸半径与弹坑更大。</dd>
       <dt>标记</dt><dd>你出手后，地图上以世界坐标标出上一发的站位“起”和实际落点“落”；镜头移动不会让标记漂移。电脑的落点不会覆盖你的记录。</dd>
       <dt>倒计时</dt><dd>默认开启 60 秒出手倒计时，右上时钟按钮可关闭；最后 10 秒播放原版倒计时采样，到时只提示，不替你自动出手。</dd>
       <dt>全屏</dt><dd>${displayHelp}</dd>
-      <dt>音效</dt><dd>首次点技能、按空格或按发射键时会自动尝试解锁音频，不需要先点空白处；静音、解锁失败或素材加载失败都不会阻断蓄力与开炮。开炮与爆炸按 <code>BombConfig.xml</code>/<code>BallList.xml</code> 的 Common 弹体逐武器取原版音：司马砸缸 116/107、极·黑白家电 110/100；道具/POW 039、阵亡 042、选道具 008、回合 016/038、胜负 063/064 同样来自 <code>audio.swf</code> 离线提取。原版没有独立受击音，受击反馈由爆炸声承担，不再合成替代。完整映射见 <a href="docs/AUDIO_MAPPING.md" target="_blank" rel="noopener"><code>docs/AUDIO_MAPPING.md</code></a>。</dd>
+      <dt>音效</dt><dd>每次打开页面默认静音。点击战斗界面右上角的喇叭开启背景音乐和音效，再点一次即可静音。静音、解锁失败或素材加载失败都不会阻断蓄力与开炮。开炮与爆炸按 <code>BombConfig.xml</code>/<code>BallList.xml</code> 的 Common 弹体逐武器取原版音。司马砸缸用 116/107，极·黑白家电用 110/100。道具/POW 039、阵亡 042、选道具 008、回合 016/038、胜负 063/064 同样来自 <code>audio.swf</code> 离线提取。受击反馈由爆炸声承担。完整映射见 <a href="docs/AUDIO_MAPPING.md" target="_blank" rel="noopener"><code>docs/AUDIO_MAPPING.md</code></a>。</dd>
     </dl>
     <p><strong>物理来源：</strong> 重力、空气阻力与风力来自 <code>BombObject.UpdateAGW()</code> 与 <code>EulerVector.ComputeOneEulerStep()</code>；开炮速度使用 <code>Living.ShootImp()</code>；风每回合按 <code>BaseGame.GetNextWind()</code> 变化。</p>
     <p><strong>音效来源：</strong> 原版 <code>SoundManager.as</code> 的 SoundID 经 <code>audio.swf</code> 离线解码为 MP3，不运行 Flash；触发点按 <code>ShootBombAction.executeImp()</code>、<code>SimpleBomb.bomb()</code>、<code>doUseItemAnimation()</code> 与 <code>die()</code> 对齐。</p>
@@ -1715,8 +1993,15 @@ function setupResultCards(win, resultData = {}) {
   window.clearInterval(resultCardTimer);
   const CARD_COLUMNS = 3;
   const COUNTDOWN = 5;
-  const MAX_PICKS = win ? 3 : 2;
-  const alreadyClaimed = hasClaimed(matchId);
+  const MAX_PICKS = (win ? REWARD_TABLE.win : REWARD_TABLE.lose).picks;
+  const previous = loadSave().claims.find((entry) => entry.id === matchId);
+  if (previous) {
+    if (timer) timer.textContent = '本局奖励已领取';
+    if (sumEl) sumEl.textContent = `已领取 · 金币 +${previous.coins} · 玄武石 +${previous.stones}`;
+    if (claimBtn) claimBtn.textContent = '本局奖励已领取';
+    $('resultReplay').disabled = false;
+    return;
+  }
   const rewards = rollRewards(win);
   row.style.setProperty('--card-columns', String(CARD_COLUMNS));
   row.innerHTML = rewards.map((prize, i) => `
@@ -1741,7 +2026,7 @@ function setupResultCards(win, resultData = {}) {
   const tally = { coins: 0, stones: 0 };
   let remaining = COUNTDOWN;
   let finished = false;
-  let claimed = alreadyClaimed;
+  let claimed = false;
 
   const refreshClaim = () => {
     if (!claimBtn) return;
@@ -1752,11 +2037,12 @@ function setupResultCards(win, resultData = {}) {
       claimBtn.classList.add('is-claimed');
       return;
     }
-    const ready = finished || picked.size >= MAX_PICKS;
+    const ready = finished && picked.size > 0;
     claimBtn.disabled = !ready;
     claimBtn.textContent = ready
       ? `领取 ${tally.coins} 金币 · ${tally.stones} 玄武石`
-      : `再翻 ${MAX_PICKS - picked.size} 张可领取`;
+      : finished ? '本局未选卡牌' : `再翻 ${MAX_PICKS - picked.size} 张可领取`;
+    if (finished && picked.size === 0) $('resultReplay').disabled = false;
   };
   const refreshSum = () => {
     if (sumEl) {
@@ -1764,11 +2050,13 @@ function setupResultCards(win, resultData = {}) {
     }
     refreshClaim();
   };
-  const reveal = (card, silent = false) => {
+  const reveal = (card, selected) => {
     if (card.classList.contains('is-flipped')) return false;
-    card.classList.add('is-flipped');
+    card.classList.add('is-flipped', selected ? 'is-picked' : 'is-preview');
+    card.disabled = true;
+    card.setAttribute('aria-label', `${selected ? '奖励牌' : '预览'} · ${rewardLabel(card.dataset.kind)} +${card.dataset.amount}`);
     // SOURCE LuckyCard.play(): the card flip itself plays 048.
-    if (!silent) sound.play('048');
+    if (selected) sound.play('048');
     return true;
   };
   const bank = (card) => {
@@ -1780,37 +2068,25 @@ function setupResultCards(win, resultData = {}) {
     if (finished) return;
     finished = true;
     window.clearInterval(resultCardTimer);
-    cards.forEach((card) => card.classList.add('is-disabled'));
-    if (auto) cards.forEach((card) => { if (reveal(card, true)) bank(card); });
-    if (timer) timer.textContent = auto ? '时间到 · 战利品自动揭晓' : '翻牌结束';
+    cards.forEach((card) => reveal(card, false));
+    if (timer) timer.textContent = auto ? '时间到 · 剩余牌面已揭晓' : '剩余牌面已揭晓';
     refreshSum();
-    showToast(auto ? '翻牌时间到，战利品自动揭晓' : (win ? '战利品已全部翻开，别忘了领取' : '翻牌完成，再战一局换个角度试试'), { duration: 2400 });
+    if (win && picked.size === MAX_PICKS) enableBonusDraw($('bonusDraw'), matchId);
+    showToast(picked.size ? '牌面已揭晓，可领取选中卡牌的奖励' : '翻牌时间到', { duration: 2400 });
   };
   if (timer) timer.textContent = `翻牌倒计时 ${remaining}s`;
   refreshSum();
-  if (alreadyClaimed) {
-    // Re-opened settlement: show what was paid and lock the cards.
-    cards.forEach((card) => {
-      card.classList.add('is-flipped', 'is-disabled');
-      bank(card);
-    });
-    picked.add(-1);
-    finished = true;
-    if (timer) timer.textContent = '本局奖励已领取';
-    refreshSum();
-  } else {
-    // SOURCE CardCountDown.as: 067 起始提示 + 014 每秒滴答（用户提供的原码证据）。
-    sound.play('067');
-    resultCardTimer = window.setInterval(() => {
-      remaining -= 1;
-      if (timer) timer.textContent = `翻牌倒计时 ${Math.max(0, remaining)}s`;
-      if (remaining > 0) sound.play('014');
-      if (remaining <= 0) finish(true);
-    }, 1000);
-  }
-  if (claimBtn && !alreadyClaimed) {
+  // SOURCE CardCountDown.as: 067 起始提示 + 014 每秒滴答。
+  sound.play('067');
+  resultCardTimer = window.setInterval(() => {
+    remaining -= 1;
+    if (timer) timer.textContent = `翻牌倒计时 ${Math.max(0, remaining)}s`;
+    if (remaining > 0) sound.play('014');
+    if (remaining <= 0) finish(true);
+  }, 1000);
+  if (claimBtn) {
     claimBtn.addEventListener('click', () => {
-      if (claimed) return;
+      if (claimed || !finished || picked.size === 0) return;
       const result = claimReward(matchId, tally.coins, tally.stones);
       if (!result.ok) {
         showToast(result.reason === 'already-claimed' ? '本局奖励已领取过' : '本地存档不可用，奖励未写入', { alert: true });
@@ -1830,11 +2106,10 @@ function setupResultCards(win, resultData = {}) {
   }
   row.addEventListener('click', (event) => {
     const card = event.target.closest('.result-card');
-    if (!card || finished || claimed || card.classList.contains('is-disabled')) return;
-    if (card.classList.contains('is-flipped') || picked.size >= MAX_PICKS) return;
-    if (!reveal(card)) return;
+    if (!card || card.disabled || finished || claimed || picked.size >= MAX_PICKS) return;
     // SOURCE LuckyCard.__onClick(): the click plays 008 before the flip.
     sound.play('008');
+    if (!reveal(card, true)) return;
     picked.add(Number(card.dataset.card));
     bank(card);
     refreshSum();
@@ -1842,7 +2117,7 @@ function setupResultCards(win, resultData = {}) {
   });
 }
 
-function showResult(data, { outcomePlayed = false } = {}) {
+function showResult(data) {
   input?.cancelAll('result');
   modalMode = 'result';
   if (dataApi.isServer() && !data.battleId) {
@@ -1850,10 +2125,11 @@ function showResult(data, { outcomePlayed = false } = {}) {
   }
   const win = data.winner === 0;
   const save = paintWallet();
-  if (!outcomePlayed) sound.play(win ? 'win' : 'lose');
+  // ExpView uses 063/064 on settlement, after the battle scene cue.
+  sound.play(win ? 'win' : 'lose');
   const accuracy = data.stats.playerShots ? Math.round(data.stats.playerHits / data.stats.playerShots * 100) : 0;
   els.modal.classList.add('is-result');
-  els.modalTitle.textContent = win ? '漂亮的一击，你赢了！' : '芽芽笑到了最后';
+  els.modalTitle.textContent = win ? '漂亮的一击，你赢了！' : `${ENEMY_NAME}笑到了最后`;
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
@@ -1895,6 +2171,7 @@ function showResult(data, { outcomePlayed = false } = {}) {
               <p class="reward-sum" id="rewardSum"></p>
               <p class="reward-balance" id="rewardBalance">存档余额：金币 ${save.coins} · 玄武石 ${save.stones}</p>
               <button class="reward-claim-btn" id="claimReward" type="button" disabled>翻牌后可领取</button>
+              <button class="reward-claim-btn" id="bonusDraw" type="button" hidden>额外抽卡</button>
             </div>
           </div>
         </section>
@@ -1949,7 +2226,7 @@ function pushPauseToAuthority(pausedNow) {
 function openPauseMenu() {
   if (!els.pauseMenu || !els.pauseMenu.hidden) return false;
   if (!game || !booted) return false;
-  if (game.phase === 'over' || !els.modal.hidden || !els.weaponPicker.hidden) return false;
+  if (game.phase === 'over' || game.skillDraft || !els.modal.hidden || !els.weaponPicker.hidden) return false;
   // 松手取消蓄力：暂停不该把正在进行的一发打出去（input.cancelAll 会触发
   // onAbort → cancelPlayerCharge）。
   input?.cancelAll('pause');
@@ -1986,18 +2263,27 @@ function releaseBattle(reason = 'leave') {
   clearBattleOutcome();
   window.clearInterval(resultCardTimer);
   resultCardTimer = 0;
-  clearTimeout(flashTimer);
   game?.dispose();
   if (dataApi.isServer()) window.__GUNNY_SEARCH__?.dispose?.();
   els.modal.classList.remove('is-result');
   els.modal.hidden = true;
   els.pauseMenu.hidden = true;
+  els.skillDraft.hidden = true;
+  els.draftInventory.hidden = true;
+  sound.stopDraftCountdown();
+  uiCache.draft = '';
+  uiCache.draftSecond = null;
+  uiCache.draftItems = '';
   modalMode = 'help';
   syncPauseButton();
   game = null;
   terrain = null;
   renderer = null;
   camera = null;
+  view = null;
+  cameraMode = null;
+  lastDialRotation = null;
+  els.joystick?.classList.remove('has-last-angle', 'is-coincident');
   minimapBase = null;
   battleActive = false;
   battleEntering = false;
@@ -2113,18 +2399,28 @@ function syncSoundButton() {
 }
 
 function unlockSound() {
+  if (sound.userMuted) return;
   // Fire-and-forget: decode/fetch failure must never block charging or firing.
-  sound.unlock().then((ok) => { if (ok) syncSoundButton(); }).catch(() => {});
+  void sound.unlock().then((ok) => {
+    if (!ok) return;
+    syncSoundButton();
+    if (game?.charging && !sound.chargeLoop) sound.startChargeLoop();
+  });
 }
 
-function canUsePlayerUi() {
+/** 蓄力中也允许的操作（1～8 号技能、POW）：只准备本次松手要用的攻击。 */
+function canStageAttack() {
   return !!game
     && !paused
     && game.phase === 'player'
+    && !!game.player?.alive
     && els.modal.hidden
     && els.rotateNotice.hidden
-    && els.weaponPicker.hidden
-    && !game.charging;
+    && els.weaponPicker.hidden;
+}
+
+function canUsePlayerUi() {
+  return canStageAttack() && !game.charging;
 }
 
 /**
@@ -2145,6 +2441,7 @@ async function loadExplosionSheets(target) {
   // 只覆盖八形态武器弹，不把 Ball 3 混进自动生成文件。
   const entries = [...Object.entries(BALL_ASSETS.explosions || {}), [FLY_BLAST.id, FLY_BLAST]];
   for (const [id, meta] of entries) {
+    if (target !== renderer) return;
     const frames = await Promise.all(Array.from({ length: meta.frames }, (_, i) => {
       const name = `f${String(i + 1).padStart(3, '0')}.png`;
       return loadImage(`${meta.dir}/${name}`).catch(() => null);
@@ -2160,6 +2457,7 @@ async function loadExplosionSheets(target) {
       scale: 0.85,
     };
   }
+  if (target !== renderer) return;
   // SOURCE: PrepareShootAction.as:84 → BallManager.createShootMovieMovie(currentBomb)
   // → blastout3.swf 的 shootMovie3（DefineSprite_10），飞行弹专属出手挥动轨迹。
   const shoot = await loadImage('assets/balls/shoot-3.png').catch(() => null);
@@ -2256,7 +2554,8 @@ function confirmWeaponChoice() {
 function useSkillSlot(index) {
   unlockSound();
   const id = SKILL_SLOTS[index];
-  if (!id || !canUsePlayerUi()) return false;
+  // 按住发射时也可出牌：不取消蓄力、不改角度与力度，松手时一并结算。
+  if (!id || !canStageAttack()) return false;
   if (id === 'heal') {
     if (!game.canHeal()) return false;
     input?.cancelAll('heal');
@@ -2290,7 +2589,7 @@ function useHeal() {
 
 function usePowShortcut() {
   unlockSound();
-  if (!canUsePlayerUi()) return false;
+  if (!canStageAttack()) return false;
   if (game.energy < BATTLE.energyMax) {
     showToast('能量不足：POW 尚未充能', { alert: true, duration: 2000 });
     return false;
@@ -2315,15 +2614,14 @@ function usePowShortcut() {
 // original bottom prop bar.
 function useCarryShortcut() {
   unlockSound();
-  if (!canUsePlayerUi()) return false;
-  if (game.phase !== 'player' || game.charging) return false;
-  // SOURCE: WeaponPropBar.__itemClicked() 先播 008，再调用 _self.useFly()。
-  sound.play('select');
+  if (!canStageAttack()) return false;
   if (!game.canCarry) {
-    showToast('飞行已用过：每回合只能飞行一次', { alert: true, duration: 2000 });
+    showToast('在技能选择中获得飞机后可使用', { alert: true, duration: 2000 });
     return false;
   }
   if (game.toggleCarry()) {
+    // SOURCE: WeaponPropBar.__itemClicked() 播放 008，再调用 _self.useFly()。
+    sound.play('select');
     // SOURCE: useFlyImp() -> useItem(10016) -> GamePlayer.doUseItemAnimation() 播 039。
     // 取消选中不进入这个生效分支，和原版一致。
     if (game.carryArmed) sound.play('carry');
@@ -2350,6 +2648,7 @@ function beginPlayerCharge() {
     return false;
   }
   if (!game.startCharge()) return false;
+  sound.startChargeLoop();
   lastFrame = performance.now();
   return true;
 }
@@ -2361,12 +2660,18 @@ function releasePlayerCharge() {
     fireLockUntil = performance.now() + 500;
     input?.cancelAll('shot');
   }
+  // 松手：SOURCE EnergyView.as:222–226 stop("020") + play("019")——持续音停止、
+  // 原版 019 确认声播一次；炮弹出膛仍由 fire 事件播放武器专属音效。
+  sound.stopChargeLoop();
+  if (success) sound.play('charge-release');
   lastFrame = performance.now();
   return success;
 }
 
 function cancelPlayerCharge() {
   game?.cancelCharge();
+  // 取消 / 失焦 / 切后台 / 回合结束都清理蓄力音源。
+  sound.stopChargeLoop();
   lastFrame = performance.now();
 }
 
@@ -2603,6 +2908,19 @@ function setupMinimap() {
 }
 
 function setupEvents() {
+  els.skillDraftChoices.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-draft-index]');
+    if (!button || button.disabled) return;
+    const reroll = button.hasAttribute('data-draft-reroll');
+    if (game?.submitDraftChoice({ index: Number(button.dataset.draftIndex), skill: button.dataset.skillId, reroll })) {
+      sound.play('008');
+    }
+  });
+  els.draftInventoryItems.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-draft-skill]');
+    if (!button || !canStageAttack() || !game.useDraftSkill(button.dataset.draftSkill)) return;
+    sound.play('select');
+  });
   els.help.addEventListener('click', openHelp);
   els.heal.addEventListener('click', (event) => {
     if (event.detail === 0) return;
@@ -2610,8 +2928,7 @@ function setupEvents() {
     if (document.activeElement === els.heal) els.heal.blur();
   });
   for (const button of document.querySelectorAll('.skill-button[data-skill]')) {
-    button.addEventListener('click', (event) => {
-      if (event.detail === 0) return;
+    button.addEventListener('click', () => {
       const id = button.dataset.skill;
       const success = useSkillSlot(SKILL_SLOTS.indexOf(id));
       if (document.activeElement === button) button.blur();
@@ -2623,11 +2940,17 @@ function setupEvents() {
     openWeaponPicker();
     els.weaponButton.blur();
   });
-  els.carryButton?.addEventListener('click', (event) => {
-    if (event.detail === 0 || !game) return;
+  const armCarryButton = () => {
+    if (!game || game.carryArmed || els.carryButton.disabled) return;
     // 和 F 键共用同一条路径：008 按键音 + 039 道具生效音，避免两条入口漂移。
     useCarryShortcut();
     els.carryButton.blur();
+  };
+  els.carryButton?.addEventListener('click', armCarryButton);
+  els.carryButton?.addEventListener('pointerup', (event) => {
+    // 蓄力时第二根手指的点按可能没有合成 click。
+    if (event.pointerType === 'touch' && !event.isPrimary
+      && els.carryButton.contains(document.elementFromPoint(event.clientX, event.clientY))) armCarryButton();
   });
   els.weaponConfirm.addEventListener('click', () => confirmWeaponChoice());
   els.weaponGrid.addEventListener('click', (event) => {
@@ -2685,8 +3008,9 @@ function setupEvents() {
     const enabled = await sound.setEnabled(next);
     syncSoundButton();
     if (enabled) {
+      if (game?.charging) sound.startChargeLoop();
       sound.play('select');
-      showToast('音效已开启 · 原版开炮/爆炸声已就绪', { duration: 1900 });
+      showToast('音效已开启', { duration: 1900 });
     } else if (!next) {
       showToast('音效已关闭 · 蓄力与发射不受影响', { duration: 1700 });
     }
@@ -2742,8 +3066,10 @@ function setupEvents() {
     observer.observe(els.app);
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) input?.cancelAll('visibility');
-    else lastFrame = performance.now();
+    if (document.hidden) {
+      input?.cancelAll('visibility');
+      sound.stopDraftCountdown();
+    } else lastFrame = performance.now();
   });
   window.addEventListener('blur', () => input?.cancelAll('window-blur'));
   document.addEventListener('dragstart', (event) => event.preventDefault());
@@ -2761,6 +3087,174 @@ function actorScreenRect(actor) {
     height: (artH + 8) * view.zoom,
     centerX: projectPoint(view, actor.x, actor.y - artH / 2).x,
     centerY: projectPoint(view, actor.x, actor.y - artH / 2).y,
+  };
+}
+
+function battleSnapshot({ solveRecommendation = false } = {}) {
+  if (!game) return null;
+  const metrics = game.metrics();
+  const cached = game.recommendationCache;
+  const recommendation = solveRecommendation
+    ? game.recommendation()
+    : (cached?.key === game.recommendationKey() ? cached.value : null);
+  return {
+    phase: game.phase,
+    time: game.time,
+    round: game.round,
+    turn: game.turn,
+    winner: game.winner,
+    wind: { value: game.wind.value, target: game.wind.target },
+    angle: game.angle,
+    force: game.force,
+    chargeElapsed: game.chargeElapsed,
+    charging: game.charging,
+    selectedSkill: game.selectedSkill,
+    selectedBuffs: [...(game.selectedBuffs || [])],
+    skillUses: { ...game.skillUses },
+    skillDraft: game.skillDraft,
+    draftInventory: { ...game.draftInventory },
+    ballSkill: game.ballSkill,
+    guided: game.guided,
+    weapon: game.weapon,
+    enemyWeapon: game.enemyWeapon,
+    weapons: game.weapons,
+    poses: game.actors.map((actor) => renderer?.poseForActor?.(game, actor) ?? null),
+    angleMin: game.angleMin,
+    angleMax: game.angleMax,
+    weaponLocked: (game.stats?.playerShots ?? 0) > 0,
+    powSelected: game.powSelected,
+    carryArmed: game.carryArmed,
+    canCarry: game.canCarry,
+    energy: game.energy,
+    stamina: Number.isFinite(game.stamina) ? game.stamina : '∞',
+    showCountdown: game.showCountdown,
+    countdown: game.countdown,
+    recommendation,
+    actors: game.actors.map((actor) => ({
+      id: actor.id, x: actor.x, y: actor.y, hp: actor.hp, maxHp: actor.maxHp, alive: actor.alive,
+      renderX: actor.renderX, renderY: actor.renderY, tombY: actor.tombY,
+      frostTurns: actor.frostTurns, hiddenTurns: actor.hiddenTurns, noHole: actor.noHole,
+      facing: actor.facing, walkDirection: actor.walkDirection, slope: actor.slope,
+      vy: actor.vy, falling: actor.falling, grounded: actor.grounded,
+      fireTimer: actor.fireTimer, hurtTimer: actor.hurtTimer,
+      tombAge: actor.tombAge ?? 0,
+    })),
+    lastPower: game.lastPower,
+    lastPowerPct: game.lastPower != null ? Math.round(game.lastPower / PHYSICS.forceMax * 100) : null,
+    healsRemaining: game.healsRemaining, canHeal: game.canHeal(),
+    shots: (game.shots || []).map((shot) => ({
+      x: shot.x, y: shot.y, renderX: shot.renderX, renderY: shot.renderY,
+      vx: shot.vx, vy: shot.vy, owner: shot.owner, direction: shot.direction,
+      alive: shot.alive, resolved: shot.resolved, impact: shot.impact,
+      slot: shot.slot, shells: shot.shells, skill: shot.skill, weapon: shot.weapon, age: shot.age,
+      pow: shot.pow, elevation: shot.elevation, force: shot.force,
+    })),
+    shot: game.shot ? {
+      x: game.shot.x, y: game.shot.y, renderX: game.shot.renderX, renderY: game.shot.renderY,
+      vx: game.shot.vx, vy: game.shot.vy, owner: game.shot.owner, direction: game.shot.direction,
+      pow: game.shot.pow, shells: game.shot.shells, slot: game.shot.slot,
+      weapon: game.shot.weapon, craterArt: game.shot.craterArt,
+      blastRadius: game.shot.blastRadius, boostPercent: game.shot.boostPercent,
+      carry: game.shot.carry,
+    } : null,
+    stats: { ...game.stats },
+    lastImpact: game.lastImpact,
+    lastPlayerSummary: game.lastPlayerSummary,
+    playerVolley: game.playerVolley ? {
+      from: { ...game.playerVolley.from },
+      impacts: game.playerVolley.impacts.map((impact) => ({ ...impact })),
+      skill: game.playerVolley.skill,
+      pow: game.playerVolley.pow,
+      force: game.playerVolley.force,
+      angle: game.playerVolley.angle,
+      shells: game.playerVolley.shells,
+    } : null,
+    metrics,
+    modalOpen: !els.modal.hidden,
+    rotateOpen: !els.rotateNotice.hidden,
+    paused,
+    layout: { ...layout },
+    mapId: battleMapId || currentMapId,
+    world: { width: WORLD.width, height: WORLD.height, chunkSize: WORLD.chunkSize },
+    terrain: terrain ? { chunks: terrain.chunks.length, craters: terrain.craters.length, dirtyChunks: terrain.dirtyChunks.size } : null,
+    camera: view ? {
+      left: view.left, top: view.top, scale: view.scale, zoom: view.zoom,
+      viewW: view.viewW, viewH: view.viewH, worldLeft: view.worldLeft, worldTop: view.worldTop,
+      cameraX: view.cameraX, cameraY: view.cameraY, allowSky: view.allowSky, allowWide: view.allowWide,
+    } : null,
+    effectiveCameraMode: cameraMode,
+    manualPan: camera?.hasManualPan() ?? false,
+    hints: renderer?.hintBoxes ? renderer.hintBoxes.map((hint) => ({ ...hint })) : [],
+    audio: sound.debug(),
+  };
+}
+
+function developerScene() {
+  if (!els.fatal.hidden) return 'error';
+  if (!els.loading.classList.contains('is-hidden')) return 'loading';
+  if ($('ddtServerLayer')?.hidden === false) {
+    if ($('roomMapPicker')?.hidden === false) return 'map-picker';
+    return $('ddtForge')?.hidden === false ? 'forge' : 'room';
+  }
+  if (!els.modal.hidden) return modalMode === 'result' ? 'settlement' : 'help';
+  if (!els.skillDraft.hidden) return 'skill-pick';
+  if (!els.pauseMenu.hidden) return 'paused';
+  if (!els.rotateNotice.hidden) return 'portrait';
+  return battleActive ? 'battle' : 'room';
+}
+
+function developerLiveText() {
+  const scene = developerScene();
+  if (scene === 'loading') return `加载中 · ${$('loadPct').textContent}`;
+  if (scene === 'battle' && game) {
+    const note = angleNoteText(game.angle, aimFacing(game.player, game.enemy));
+    return `第 ${game.round} 回合 · ${phaseLabel()} · ${note} ${formatAngle(game.angle)}° · ${els.forcePct.textContent}%`;
+  }
+  return {
+    error: '载入失败', 'map-picker': '房间选图', forge: '铁匠铺', room: '对战房间',
+    settlement: '游戏结算', help: '操作说明', paused: '已暂停', portrait: '竖屏预览', 'skill-pick': '技能选择',
+  }[scene] ?? '战斗';
+}
+
+function developerSnapshot() {
+  const scene = developerScene();
+  const room = dataApi.room;
+  const loadout = window.__GUNNY_ROOM_UI__?.getLoadout?.()
+    ?? (room ? { mapId: room.mapId, weaponId: room.equipped?.weaponId } : null);
+  return {
+    version: 1,
+    capturedAt: new Date().toISOString(),
+    buildVersion: BUILD_VERSION,
+    mode: dataApi.isServer() ? 'server' : 'offline',
+    scene,
+    mapId: battleMapId ?? loadout?.mapId ?? currentMapId,
+    room: loadout,
+    loading: scene === 'loading' ? {
+      percent: Number($('loadBarTrack').getAttribute('aria-valuenow')),
+      label: $('loadStep').textContent,
+    } : null,
+    viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
+    battle: battleSnapshot(),
+    hud: game ? {
+      angle: els.angle.textContent,
+      direction: els.angleNote.textContent,
+      dialRotation: uiCache.dialRotation,
+      previousDialRotation: lastDialRotation,
+      forcePct: els.forcePct.textContent,
+      recommendation: els.recommendText.textContent,
+      aimStatus: els.aimStatus.textContent,
+    } : null,
+    craters: terrain?.craters.map(({ x, y, artId, kind }) => ({ x, y, artId, kind })) ?? [],
+    result: scene === 'settlement' ? {
+      summary: $('rewardSum')?.textContent ?? null,
+      cards: Array.from(document.querySelectorAll('#cardsRow .result-card.is-flipped'), (card) => ({
+        index: Number(card.dataset.card),
+        picked: card.classList.contains('is-picked'),
+        label: card.getAttribute('aria-label'),
+      })),
+    } : null,
+    performance: battleActive ? perfSnapshot() : null,
+    error: game?.connectionError || window.__GUNNY_BATTLE_ERROR__ || window.__GUNNY_BOOT_ERROR__ || null,
   };
 }
 
@@ -2787,94 +3281,7 @@ function exposeTestApi() {
         playerShots: game.stats?.playerShots || 0,
       };
     },
-    snapshot() {
-      if (!game) return null;
-      const metrics = game.metrics();
-      const recommendation = game.recommendation();
-      return {
-        phase: game.phase,
-        round: game.round,
-        turn: game.turn,
-        winner: game.winner,
-        wind: { value: game.wind.value, target: game.wind.target },
-        angle: game.angle,
-        force: game.force,
-        chargeElapsed: game.chargeElapsed,
-        charging: game.charging,
-        selectedSkill: game.selectedSkill,
-        selectedBuffs: [...(game.selectedBuffs || [])],
-        skillUses: { ...game.skillUses },
-        weapon: game.weapon,
-        enemyWeapon: game.enemyWeapon,
-        weapons: game.weapons,
-        poses: game.actors.map((actor) => renderer?.poseForActor?.(game, actor) ?? null),
-        angleMin: game.angleMin,
-        angleMax: game.angleMax,
-        weaponLocked: (game.stats?.playerShots ?? 0) > 0,
-        powSelected: game.powSelected,
-        carryArmed: game.carryArmed,
-        canCarry: game.canCarry,
-        energy: game.energy,
-        stamina: Number.isFinite(game.stamina) ? game.stamina : '∞',
-        showCountdown: game.showCountdown,
-        countdown: game.countdown,
-        recommendation,
-        actors: game.actors.map((actor) => ({
-          id: actor.id, x: actor.x, y: actor.y, hp: actor.hp, maxHp: actor.maxHp, alive: actor.alive,
-          facing: actor.facing, walkDirection: actor.walkDirection, slope: actor.slope,
-          vy: actor.vy, falling: actor.falling, grounded: actor.grounded,
-          fireTimer: actor.fireTimer, hurtTimer: actor.hurtTimer,
-          tombAge: actor.tombAge ?? 0,
-        })),
-        lastPower: game.lastPower,
-        lastPowerPct: game.lastPower != null ? Math.round(game.lastPower / PHYSICS.forceMax * 100) : null,
-        healsRemaining: game.healsRemaining, canHeal: game.canHeal(),
-        shots: (game.shots || []).map((shot) => ({
-          x: shot.x, y: shot.y, renderX: shot.renderX, renderY: shot.renderY,
-          vx: shot.vx, vy: shot.vy, owner: shot.owner,
-          alive: shot.alive, resolved: shot.resolved, impact: shot.impact,
-          slot: shot.slot, shells: shot.shells, skill: shot.skill, weapon: shot.weapon, age: shot.age,
-          pow: shot.pow, elevation: shot.elevation, force: shot.force,
-        })),
-        shot: game.shot ? {
-          x: game.shot.x, y: game.shot.y, renderX: game.shot.renderX, renderY: game.shot.renderY,
-          vx: game.shot.vx, vy: game.shot.vy, owner: game.shot.owner,
-          pow: game.shot.pow, shells: game.shot.shells, slot: game.shot.slot,
-          weapon: game.shot.weapon, craterArt: game.shot.craterArt,
-          blastRadius: game.shot.blastRadius, boostPercent: game.shot.boostPercent,
-          carry: game.shot.carry,
-        } : null,
-        stats: { ...game.stats },
-        lastImpact: game.lastImpact,
-        lastPlayerSummary: game.lastPlayerSummary,
-        playerVolley: game.playerVolley ? {
-          from: { ...game.playerVolley.from },
-          impacts: game.playerVolley.impacts.map((impact) => ({ ...impact })),
-          skill: game.playerVolley.skill,
-          pow: game.playerVolley.pow,
-          force: game.playerVolley.force,
-          angle: game.playerVolley.angle,
-          shells: game.playerVolley.shells,
-        } : null,
-        metrics,
-        modalOpen: !els.modal.hidden,
-        rotateOpen: !els.rotateNotice.hidden,
-        paused,
-        layout: { ...layout },
-        mapId: battleMapId || currentMapId,
-        world: { width: WORLD.width, height: WORLD.height, chunkSize: WORLD.chunkSize },
-        terrain: terrain ? { chunks: terrain.chunks.length, craters: terrain.craters.length, dirtyChunks: terrain.dirtyChunks.size } : null,
-        camera: view ? {
-          left: view.left, top: view.top, scale: view.scale, zoom: view.zoom,
-          viewW: view.viewW, viewH: view.viewH, worldLeft: view.worldLeft, worldTop: view.worldTop,
-          cameraX: view.cameraX, cameraY: view.cameraY, allowSky: view.allowSky, allowWide: view.allowWide,
-        } : null,
-        effectiveCameraMode: effectiveCameraMode(),
-        manualPan: camera?.hasManualPan() ?? false,
-        hints: renderer?.hintBoxes ? renderer.hintBoxes.map((hint) => ({ ...hint })) : [],
-        audio: sound.debug(),
-      };
-    },
+    snapshot: () => battleSnapshot({ solveRecommendation: true }),
     config: { CONTROLS, PHYSICS, COMBAT, WORLD, AI, BATTLE, TERRAIN, VIEW },
     showResultForTest: (data) => showResult(data),
     layout: () => ({ ...layout }),
@@ -3009,22 +3416,15 @@ function exposeTestApi() {
       if (!game?.canHeal()) return false;
       return game.healPlayer();
     },
+    // 预览走权威路径（engine/physics.js simulateShot：0.04s 固定步长、整数截断、
+    // 3px 扫描、6×6 炮弹框），碰撞用客户端同一张位图的精确 6×6 探测。
     simulate(angle, force, { wind = game?.wind.value ?? 0, index = 0, includePath = false } = {}) {
       if (!game) return null;
       const shooter = game.actors[index];
       const target = game.actors[1 - index];
       const direction = Math.sign(target.x - shooter.x) || 1;
-      const muzzle = muzzlePoint(shooter, angle, direction);
-      return simulateShot({
-        origin: { x: muzzle.x, y: muzzle.y },
-        angle,
-        force,
-        direction,
-        wind,
-        target,
-        terrain: game.terrain,
-        includePath,
-      });
+      const muzzle = engineMuzzlePoint(shooter, angle, direction);
+      return engineSimulateShot(muzzle.x, muzzle.y, angle, force, direction, wind, target, game.terrain, PHYSICS.maxFlightSeconds, includePath);
     },
     terrainSolid: (x, y) => !!game?.terrain.isSolid(x, y),
     terrainAlpha: (x, y) => game?.terrain.alphaAt(x, y) ?? null,
@@ -3242,6 +3642,14 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
   try {
     window.__GUNNY_BATTLE_ERROR__ = '';
     prepareLoadingScreen();
+    // 房间进战斗的加载页：压低当前（房间）音轨，资源就绪后交给战斗音轨。
+    sound.enterBattleLoading();
+    void sound.loadSamples();
+    preloadBattleCueArt();
+    for (const src of DRAFT_DIGITS) {
+      const image = new Image();
+      image.src = src;
+    }
     setLoadProgress(6);
     matchId = newMatchId();
     // 同步 URL 但不重载：standalone-api 的 boot() 会从 ?map= 读碰撞数据文件。
@@ -3280,12 +3688,12 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
     const currentGame = game;
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=58')
+      void import('./recommendation-client.js?v=72')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
           mapId: id, isCurrent: () => game === currentGame,
           getCraters: () => terrain?.craters || [],
         }))
-        .catch((error) => console.warn('recommendation worker unavailable, keeping in-thread search', error));
+        .catch((error) => console.warn('recommendation worker unavailable', error));
     }
 
     const minimapTitle = document.querySelector('.minimap-title');
@@ -3308,6 +3716,7 @@ async function enterBattle(mapId, { wantWeaponPicker = false, weaponId = null } 
   } catch (error) {
     window.__GUNNY_BATTLE_ERROR__ = error?.stack || String(error);
     console.error('进入战斗失败', error);
+    sound.exitBattleLoading();
     hideLoadingScreen();
     showToast(`地图 ${getMap(id)?.name || id} 加载失败，请重试`, { alert: true, duration: 5000 });
     releaseBattle('load-error');
@@ -3359,30 +3768,22 @@ function prepareLoadingScreen() {
   loadUi.pct = document.getElementById('loadPct');
   loadUi.track = document.getElementById('loadBarTrack');
   setLoadProgress(6);
-  // 音频由整页首次手势统一解锁，加载页不再额外堆放按钮。
   return true;
 }
 
 export async function boot() {
   try {
     setViewportVariables();
+    setupDeveloperMode({
+      readLive: developerLiveText,
+      readSnapshot: developerSnapshot,
+      getCanvas: () => (battleActive && view ? els.canvas : null),
+    });
     // 不再按 isServer() 分流：无论连不连房间服务，都显示同一张加载页，
     // 走同一条真实资源进度，加载完自动淡出。数据接口怎么走都不影响
     // 进游戏时看到什么。
     prepareLoadingScreen();
-    // 首次手势解锁音频：加载页不再堆按钮，整页第一次点击 / 按键统一解锁。
-    const unlockOnGesture = (event) => {
-      // #sound 按钮自己负责解锁：捕获阶段若先解锁，按钮的 toggle 会读到
-      // 相反状态，第一次点「开启音效」反而变成静音。跳过它，保留监听等
-      // 下一次手势。
-      const target = event.target;
-      if (target instanceof Element && target.closest('#sound')) return;
-      unlockSound();
-      window.removeEventListener('pointerdown', unlockOnGesture, true);
-      window.removeEventListener('keydown', unlockOnGesture, true);
-    };
-    window.addEventListener('pointerdown', unlockOnGesture, true);
-    window.addEventListener('keydown', unlockOnGesture, true);
+    syncSoundButton();
     setLoadProgress(8);
     if (els.buildVersion) els.buildVersion.textContent = `v${BUILD_VERSION}`;
     const craterArtUrls = {
@@ -3411,7 +3812,7 @@ export async function boot() {
     sharedCraterArtUrls = craterArtUrls;
     // Progress is reported per resolved resource so the bar reflects real work
     // instead of a fake timer. 阶段1共 9 步（原 11 步去掉地图 back + Terrain）。
-    const LOAD_STEPS = 9;
+    const LOAD_STEPS = 8;
     let loadDone = 0;
     // 武器本体动画帧（blastOut<ID>_fla._<形态>_5）——原版挂在人物后肩、
     // 蓄力举臂、出手甩出的那张 MovieClip。与武器栏紫底 card icon 完全分离：
@@ -3424,11 +3825,9 @@ export async function boot() {
       setLoadProgress(8 + (loadDone / LOAD_STEPS) * 84);
       return value;
     };
-    // 9 load steps; skip the arms/shoot/weaponMovie slots here — carryImage
-    // is the last (paper-plane teleport shell) image, not the 8th (arms) slot.
-    const [playerSheet, enemySheet, shell, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
+    // Both combatants use the same sheet. Reuse its decoded image.
+    const [playerSheet, shell, weaponImages, projectileImages, , , , carryImage] = await Promise.all([
       loadImage('assets/character-player-sheet.png').then(tick),
-      loadImage('assets/character-enemy-sheet.png').then(tick),
       loadImage('assets/shell-bomb.png').then(tick),
       Promise.all(weaponIds.map(async (id) => [id, await loadImage(`assets/weapon-${id}.png`)])).then(Object.fromEntries).then(tick),
       // 飞行炮弹 = BallList 的 bullet<ID>（普通）与 bullet<SpecialID>（大招），
@@ -3483,7 +3882,7 @@ export async function boot() {
     // 完全沿用既有规则，这里只决定「背上画哪张原版家电」。
     // 阶段1只缓存共享资源，Renderer / terrain / game 全部延后到 enterBattle。
     sharedImages = {
-      playerSheet, enemySheet, shell, weapons: weaponImages, projectiles: projectileImages,
+      playerSheet, enemySheet: playerSheet, shell, weapons: weaponImages, projectiles: projectileImages,
       arms: armImages, shoot: shootImages,
       weaponMovies: weaponMovieImages,
     };
@@ -3494,20 +3893,20 @@ export async function boot() {
     if (isCheat) setupCheatPanel();
     syncOrientationNotice();
     paintWallet();
-    sound.exitBattleLoading();
-    sound.preload();
     els.weaponPicker.hidden = true;
     // 进度不到 100 就先淡出加载页，会在房间木框/座位/武器图标/地图预览还没
     // 解码完时露出只有文字的绿底房间。initServerMode 现在会等房间首屏素材
     // 全部解码成功后才 showLayer 并 resolve，所以 100% 与隐藏加载页都推到
     // 它之后，加载页淡出时房间已一次性完整可见。
-    const { initServerMode } = await import('./server-mode.js?v=59');
+    const { initServerMode } = await import('./server-mode.js?v=72');
     await initServerMode();
+    sound.exitBattleLoading();
     setLoadProgress(100);
     hideLoadingScreen();
   } catch (error) {
     window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);
     console.error(error);
+    sound.exitBattleLoading();
     hideLoadingScreen();
     els.fatal.hidden = false;
     els.fatalText.textContent = `${error.message || error}。请确认通过 HTTP 服务打开，且 assets 目录完整。`;

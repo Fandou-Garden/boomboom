@@ -15,10 +15,10 @@
  * mask. The match RNG never runs here: the main thread applies the aim error
  * itself, so the deterministic wind/AI random stream is unchanged.
  */
-import { loadTerrainFromBytes } from './engine/terrain.js?v=58';
-import { solveShotForWeapon } from './engine/ai.js?v=58';
-import { solveForceForAngle } from './ai.js?v=58';
-import { encodeTerrainRuns, loadWasmSearch, solveWasmShot } from './search-wasm.js?v=58';
+import { loadTerrainFromBytes } from './engine/terrain.js?v=61';
+import { solveShotForWeapon } from './engine/ai.js?v=69';
+import { solveForceForAngle } from './ai.js?v=72';
+import { encodeTerrainRuns, loadWasmSearch, solveWasmShot } from './search-wasm.js?v=69';
 
 let terrain = null;
 let applied = 0;
@@ -87,7 +87,9 @@ self.onmessage = (event) => {
     }
     try {
       let result;
-      if (wasmSearch) {
+      // The Rust port rejects a search lower bound < 0°; bot jobs keep the
+      // original (non-negative) range, but never let one disable the JS path.
+      if (wasmSearch && job.angleMin >= 0) {
         try {
           terrainRuns ??= encodeTerrainRuns(terrain.mask);
           result = solveWasmShot(wasmSearch, terrain, terrainRuns, job);

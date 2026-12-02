@@ -1,4 +1,4 @@
-import { muzzlePoint, simulateShot } from './engine/physics.js?v=58';
+import { muzzlePoint, simulateShot } from './engine/physics.js?v=69';
 
 // Rebuilt only after terrain changes, never once per candidate trajectory.
 export function encodeTerrainRuns(mask) {

@@ -18,9 +18,11 @@
  *    1/2 号强化石槽、3 神恩符槽、4 幸运符槽在单机规则下置灰禁用。
  */
 import { dataApi } from './data-api.js?v=53';
+import { BUILD_VERSION } from './config.js?v=72';
 import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
-import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS } from './engine/constants.js?v=58';
+import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS, PLAYER_NAME } from './engine/constants.js?v=69';
 import { loadSave } from './save.js?v=53';
+import { enableBonusDraw, openCardBag } from './bonus-cards.js?v=65';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -106,7 +108,7 @@ function readLocalRoom() {
   return {
     mapId,
     mapName: map?.name || '',
-    playerName: save?.playerName || '本地玩家',
+    playerName: PLAYER_NAME,
     wallet: { coins: Number(save?.coins || 0), items: [{ quantity: Number(save?.stones || 0) }] },
     maps: MAPS.map((m) => ({ ...m })),
     weapons: WEAPON_ORDER.map((id) => ({
@@ -167,7 +169,7 @@ function buildLayer() {
       <div class="room-shell"></div>
       <!-- 左上角客户端版本号：房间层盖住了战斗界面的 #buildVersion，这里单独
            复刻一份，与站点版同一版本号，进房/战斗中始终可见。 -->
-      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v3.0.15</span>
+      <span id="ddtBuildVersion" class="ddt-build-version" title="客户端版本">v${BUILD_VERSION}</span>
 
       <!-- 左侧 2×2 玩家位（room.xml: asset.room.roomBg 408×425；
            MatchRoomView.initTileList SimpleTileList(2) + 4×RoomPlayerItem） -->
@@ -175,7 +177,7 @@ function buildLayer() {
         <div class="room-seat is-host">
           <img class="room-seat-bg" src="assets/room/seat-red.png?v=37" alt="">
           <div class="room-seat-avatar"><img src="assets/ui/room-character.png?v=37" alt=""></div>
-          <div class="room-seat-name" id="ddtPlayerName">本地玩家</div>
+          <div class="room-seat-name" id="ddtPlayerName">${PLAYER_NAME}</div>
           <div class="room-seat-equip" id="ddtEquipped"></div>
           <span class="room-seat-host" title="房主">房主</span>
           <img class="room-seat-signal" src="assets/room/signal-green.png?v=37" alt="">
@@ -281,6 +283,8 @@ function buildLayer() {
       </div>
 
       <div class="room-footbar">
+        <button class="room-tool is-action" type="button" data-action="open-card-bag">
+          <img src="assets/room/tool-bag.png?v=37" alt="">背包</button>
         <button class="room-tool is-action" type="button" data-action="open-forge" title="打开铁匠铺" ${isLocalRoom() ? 'hidden' : ''}>
           <img src="assets/room/tool-bag.png?v=37" alt="">铁匠铺</button>
       </div>
@@ -408,7 +412,7 @@ function renderRoom(room) {
     record(`装备 · ${room.equipped.label}`);
   }
   paintWalletChips(room.wallet);
-  $('ddtPlayerName').textContent = room.playerName || '本地玩家';
+  $('ddtPlayerName').textContent = room.playerName || PLAYER_NAME;
   $('ddtWallet').innerHTML = `
     <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=53" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
     <span class="ddt-chip"><img src="assets/ui/icon-stones.png?v=53" alt=""><b>${fmt(stoneTotal(room.wallet))}</b><small>材料</small></span>`;
@@ -681,6 +685,10 @@ async function onLayerClick(event) {
         return;
       }
       await saveSelection(() => dataApi.equipWeapon(target.dataset.weapon));
+      return;
+    }
+    if (action === 'open-card-bag') {
+      await openCardBag();
       return;
     }
     if (action === 'open-forge') {
@@ -966,7 +974,7 @@ export async function reopenSettlement() {
 
 function cardHtml(card) {
   return `
-    <button class="result-card ${card.revealed ? 'is-flipped' : ''}" type="button"
+    <button class="result-card" type="button"
             data-card="${card.index}" aria-label="第 ${card.index + 1} 张卡">
       <span class="card-inner">
         <span class="card-back"><img src="assets/ui/card-back.png?v=53" alt="" draggable="false"></span>
@@ -992,9 +1000,9 @@ function fillPrize(cardEl, reward) {
 
 /**
  * 由 main.js 的 setupResultCards 在 server 模式下调用。
- * 复用原版九宫格 DOM/CSS/卡背素材；奖励内容只有服务端翻牌后才下发。
+ * 选中的奖励逐张下发，服务端关盘后揭晓剩余卡面。
  */
-export async function renderServerCards({ resultData, sound, showToast }) {
+export async function renderServerCards({ win, resultData, sound, showToast }) {
   const row = $('cardsRow');
   const timer = $('cardsCountdown');
   const claimBtn = $('claimReward');
@@ -1023,51 +1031,51 @@ export async function renderServerCards({ resultData, sound, showToast }) {
   }
 
   if (!row.isConnected) return;
-  let picksUsed = board.picksUsed;
-  let closed = board.status === 'closed';
   let busy = false;
-  const tally = { coins: 0, stones: 0 };
-  const MAX = board.maxPicks;
+  let timedOut = false;
 
   row.style.setProperty('--card-columns', '3');
   row.innerHTML = board.cards.map(cardHtml).join('');
   const cards = [...row.querySelectorAll('.result-card')];
-  for (const card of cards) {
-    const info = board.cards[Number(card.dataset.card)];
-    if (!info?.revealed) continue;
-    fillPrize(card, info.reward);
-    if (info.reward?.kind === 'coin') tally.coins += Number(info.reward.amount || 0);
-    else tally.stones += Number(info.reward?.amount || 0);
-  }
-
   const replay = $('resultReplay');
   const refresh = () => {
-    if (replay) replay.disabled = picksUsed === 0;
-    if (sumEl) sumEl.textContent = `已翻开 ${picksUsed}/${MAX} · 金币 +${fmt(tally.coins)} · 材料 +${fmt(tally.stones)}`;
+    if (!row.isConnected) return;
+    const closed = board.status === 'closed';
+    let coins = 0;
+    let stones = 0;
+    for (const info of board.cards) {
+      const card = cards[info.index];
+      const picked = info.picked ?? info.revealed;
+      if (info.revealed && !card.classList.contains('is-flipped')) {
+        fillPrize(card, info.reward);
+        card.classList.add('is-flipped', picked ? 'is-picked' : 'is-preview');
+        card.setAttribute('aria-label', `${picked ? '奖励牌' : '预览'} · ${info.reward.label} +${fmt(info.reward.amount)}`);
+      }
+      card.disabled = closed || timedOut || info.revealed;
+      if (picked && info.reward?.kind === 'coin') coins += Number(info.reward.amount || 0);
+      if (picked && info.reward?.kind === 'item') stones += Number(info.reward.amount || 0);
+    }
+    if (replay) replay.disabled = board.picksUsed === 0;
+    if (sumEl) sumEl.textContent = `已翻开 ${board.picksUsed}/${board.maxPicks} · 金币 +${fmt(coins)} · 材料 +${fmt(stones)}`;
     if (balanceEl && board.wallet) {
       balanceEl.textContent = `存档余额：金币 ${fmt(board.wallet.coins)} · 材料 ${fmt(stoneTotal(board.wallet))}`;
     }
-  };
-
-  const finish = (auto) => {
-    window.clearInterval(state.cardTimer);
-    state.cardTimer = 0;
-    for (const card of cards) if (!card.classList.contains('is-flipped')) card.classList.add('is-disabled');
-    if (timer) timer.textContent = auto ? '翻牌时间到 · 剩余次数可在房间继续领取' : '翻牌结束';
-    showToast?.(auto ? '倒计时结束，未翻卡片可在房间继续领取' : '翻牌完成', { duration: 2200 });
+    if (claimBtn) claimBtn.textContent = closed ? '返回房间' : '返回房间 / 稍后继续翻牌';
+    if (closed) {
+      window.clearInterval(state.cardTimer);
+      state.cardTimer = 0;
+      if (timer) timer.textContent = '剩余牌面已揭晓';
+      if (win) enableBonusDraw($('bonusDraw'), battleId);
+    }
   };
 
   if (claimBtn) {
     claimBtn.disabled = false;
-    claimBtn.textContent = '返回房间 / 稍后继续翻牌';
     claimBtn.onclick = () => { returnToRoom(); };
   }
   refresh();
 
-  if (closed) {
-    for (const card of cards) card.classList.add('is-disabled');
-    if (timer) timer.textContent = '本局翻牌已完成';
-  } else {
+  if (board.status !== 'closed') {
     let remaining = 5;
     if (timer) timer.textContent = `翻牌倒计时 ${remaining}s`;
     // 原版 CardCountDown.as：067 起始提示 + 014 每秒滴答。
@@ -1076,52 +1084,40 @@ export async function renderServerCards({ resultData, sound, showToast }) {
       remaining -= 1;
       if (timer) timer.textContent = `翻牌倒计时 ${Math.max(0, remaining)}s`;
       if (remaining > 0) sound?.play?.('014');
-      if (remaining <= 0) finish(true);
+      if (remaining <= 0) {
+        window.clearInterval(state.cardTimer);
+        state.cardTimer = 0;
+        timedOut = true;
+        refresh();
+        if (timer) timer.textContent = '翻牌时间到 · 可回房继续';
+        showToast?.('剩余次数可在房间继续领取', { duration: 2200 });
+      }
     }, 1000);
   }
 
   row.onclick = async (event) => {
     const card = event.target.closest('.result-card');
-    if (!card || busy || closed || card.classList.contains('is-flipped') || card.classList.contains('is-disabled')) return;
+    if (!card || card.disabled || busy) return;
     const cardIndex = Number(card.dataset.card);
     busy = true;
-    card.classList.add('is-disabled');
+    card.disabled = true;
     const requestId = dataApi.newRequestId();
     try {
       sound?.play?.('008');
       const result = await dataApi.claimCard(battleId, cardIndex, requestId);
       sound?.play?.('048');
-      card.classList.remove('is-disabled');
-      card.classList.add('is-flipped');
-      fillPrize(card, result.reward);
-      if (result.reward?.kind === 'coin') tally.coins += Number(result.reward.amount || 0);
-      else tally.stones += Number(result.reward?.amount || 0);
-      picksUsed = result.picksUsed;
-      closed = result.status === 'closed' || picksUsed >= MAX;
-      board.wallet = result.wallet;
       paintWalletChips(result.wallet);
+      board.cards[cardIndex] = { index: cardIndex, picked: true, revealed: true, reward: result.reward };
+      board = { ...board, ...result, cards: result.cards ?? board.cards };
       refresh();
-      if (balanceEl) balanceEl.textContent = `存档余额：金币 ${fmt(result.wallet.coins)} · 材料 ${fmt(stoneTotal(result.wallet))}`;
-      if (closed) {
-        for (const c of cards) if (!c.classList.contains('is-flipped')) c.classList.add('is-disabled');
-        window.clearInterval(state.cardTimer);
-        if (timer) timer.textContent = '本局翻牌已完成';
-      }
     } catch (error) {
-      card.classList.remove('is-disabled');
       showToast?.(`翻牌失败：${error.message}`, { alert: true });
       // 重试或并发导致的已领卡：重新同步服务端盘面，避免界面与存档不一致。
       try {
-        const fresh = await dataApi.getRewards(battleId);
-        const info = fresh.cards[cardIndex];
-        if (info?.revealed) {
-          card.classList.add('is-flipped', 'is-disabled');
-          fillPrize(card, info.reward);
-        }
-        picksUsed = fresh.picksUsed;
-        closed = fresh.status === 'closed';
-        refresh();
+        board = await dataApi.getRewards(battleId);
+        paintWalletChips(board.wallet);
       } catch { /* keep current view */ }
+      refresh();
     } finally {
       busy = false;
     }

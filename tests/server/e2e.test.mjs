@@ -216,7 +216,7 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   assert.equal(board.cards.length, 9);
   assert.equal(board.maxPicks, 3);
   assert.equal(board.picksUsed, 0);
-  assert.ok(board.cards.every((c) => !c.revealed), '未翻卡不得下发奖励内容');
+  assert.ok(board.cards.every((c) => !c.revealed && !c.picked && c.reward === null), '选牌开始前卡面保密');
 
   // 白盒测试夹具：服务端 9 张卡整体洗牌后落位（没有固定卡位），固定翻 0/1/2
   // 有概率三张都不是材料卡，会让后续强化闭环偶发失败。这里直接读**隔离的临时库**
@@ -256,6 +256,9 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   const pick1 = await api.post(`/api/server/battles/${battleId}/rewards/claim`, { cardIndex: picked[0], requestId: req1 });
   assert.equal(pick1.status, 200);
   assert.ok(pick1.body.reward, '奖励由服务端返回');
+  const partial = (await api.get(`/api/server/battles/${battleId}/rewards`)).body.board;
+  assert.equal(partial.cards[picked[0]].picked, true);
+  assert.ok(partial.cards.filter((c) => !c.picked).every((c) => !c.revealed && c.reward === null));
 
   const replay = await api.post(`/api/server/battles/${battleId}/rewards/claim`, { cardIndex: picked[0], requestId: req1 });
   assert.equal(replay.status, 200);
@@ -271,6 +274,16 @@ test('服务端版完整业务闭环 + 事务防重 + 重启存档', async (t) =
   const pick3 = await api.post(`/api/server/battles/${battleId}/rewards/claim`, { cardIndex: picked[2], requestId: 'e2e-request-3' });
   assert.equal(pick3.status, 200);
   assert.equal(pick3.body.status, 'closed');
+  board = (await api.get(`/api/server/battles/${battleId}/rewards`)).body.board;
+  assert.deepEqual(pick3.body.cards, board.cards, '最后一次翻牌返回完整牌面');
+  assert.ok(board.cards.every((c) => c.revealed && c.reward));
+  assert.deepEqual(board.cards.filter((c) => c.picked).map((c) => c.index), picked.toSorted((a, b) => a - b));
+  for (const card of board.cards.filter((c) => !c.picked)) {
+    const stored = storedCards[card.index];
+    assert.equal(card.reward.kind, stored.kind);
+    assert.equal(card.reward.amount, stored.amount);
+    assert.equal(card.reward.weaponInstanceId, undefined, '仅展示的武器不创建实例');
+  }
 
   const tooMany = await api.post(`/api/server/battles/${battleId}/rewards/claim`, {
     cardIndex: unclaimed, requestId: 'e2e-request-4',

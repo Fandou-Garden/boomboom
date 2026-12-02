@@ -5,11 +5,11 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=59';
-import { solveForceForAngle } from './ai.js?v=58';
-import { muzzlePoint } from './physics.js?v=58';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=72';
+import { solveForceForAngle } from './ai.js?v=72';
+import { muzzlePoint } from './physics.js?v=72';
 
-import { THROW_ANIM_SECONDS } from './engine/constants.js?v=58';
+import { THROW_ANIM_SECONDS, chargeForce } from './engine/constants.js?v=69';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const HURT_ANIM_SECONDS = 0.5;
@@ -61,16 +61,27 @@ export class RemoteMatch {
     this.selectedSkill = null;
     this.selectedBuffs = [];
     this.skillUses = {};
+    this.skillDraft = null;
+    this.draftInventory = {};
+    this.ballSkill = null;
+    this.guided = false;
+    this.draftSelecting = false;
     // Skill cards are paid/highlighted optimistically. A snapshot captured
     // before the server processed the skill command still carries the old
     // counters; applying it would make the just-pressed card blink off. Hold
     // the local skill block until the server echoes this press (or a short
     // window expires), mirroring the `_pendingWeapon` guard below.
     this._pendingSkill = null;
+    this._pendingPow = null;
+    this._pendingCarry = null;
     this.powSelected = false;
+    // 命令按发出顺序串行提交（skill → charge_release 不能被网络乱序颠倒）。
+    this._commandChain = Promise.resolve();
+    this._chargeSerial = 0;
+    this._releasePending = false;
     // SOURCE: FlyCommand / UseFlySkill — carry (fly/teleport) ball state.
     this.carryArmed = false;
-    this.canCarry = true;
+    this.canCarry = false;
     this.energy = 0;
     this.stamina = BATTLE.staminaMax;
     this.healsRemaining = BATTLE.healsPerRound;
@@ -94,6 +105,7 @@ export class RemoteMatch {
     this._releaseAt = 0;
     this._localCharging = false;
     this._pendingAngle = null;
+    this._angleSending = false;
     this._lastAngleSent = 0;
     this._angleDirtyUntil = 0;
     this._lastMoveDir = 0;
@@ -140,6 +152,8 @@ export class RemoteMatch {
   }
 
   dispose() {
+    this._disposed = true;
+    this._commandAbort?.abort();
     window.clearTimeout(this._readyTimer);
     this._source?.close();
     this.connected = false;
@@ -292,7 +306,7 @@ export class RemoteMatch {
     if (this._pendingSkill) {
       const p = this._pendingSkill;
       const echoed = (s.skillPlayed?.[p.id] || 0) >= p.played;
-      if (echoed || nowMs >= p.until || s.round !== p.round) {
+      if (echoed || nowMs >= p.until || s.round !== p.round || s.phase !== 'player') {
         this._pendingSkill = null;
       } else {
         staleSkill = true;
@@ -313,14 +327,27 @@ export class RemoteMatch {
         this._pendingWeapon = null;
       }
       this.weapon = s.weapon || this.weapon;
+      if (Number.isFinite(s.angleMin)) this.angleMin = s.angleMin;
+      if (Number.isFinite(s.angleMax)) this.angleMax = s.angleMax;
     }
     this.enemyWeapon = s.enemyWeapon || this.enemyWeapon;
     this.weapons = Array.isArray(s.weapons) ? s.weapons : this.weapons;
-    if (Number.isFinite(s.angleMin)) this.angleMin = s.angleMin;
-    if (Number.isFinite(s.angleMax)) this.angleMax = s.angleMax;
-    this.powSelected = !!s.powSelected;
-    this.carryArmed = !!s.carryArmed;
-    this.canCarry = s.canCarry !== false;
+    const pow = this._pendingPow;
+    if (!pow || s.powSelected === pow.selected || nowMs >= pow.until || s.phase !== 'player') {
+      this._pendingPow = null;
+      this.powSelected = !!s.powSelected;
+    }
+    const carry = this._pendingCarry;
+    if (!carry || !!s.carryArmed === carry.armed || nowMs >= carry.until
+      || s.phase !== 'player' || s.round !== carry.round || !s.canCarry) {
+      this._pendingCarry = null;
+      this.carryArmed = !!s.carryArmed;
+    }
+    this.canCarry = !!s.canCarry;
+    this.skillDraft = s.skillDraft ?? null;
+    this.draftInventory = s.draftInventory ?? {};
+    this.ballSkill = s.ballSkill ?? null;
+    this.guided = !!s.guided;
     if (this._energyOverride && nowMs < this._energyOverride.until) {
       this.energy = this._energyOverride.value;
       if (s.energy >= this._energyOverride.value) this._energyOverride = null;
@@ -338,11 +365,16 @@ export class RemoteMatch {
     this.stats = s.stats || {};
     this.time = s.time || 0;
 
-    if (this._localCharging) {
+    if (this._localCharging && s.phase === 'player' && this.player.alive) {
       this.charging = true;
-      this.chargeElapsed = Math.max(0, (now - this._chargeStartedAt) / 1000);
-      this.force = this.forceForElapsed(this.chargeElapsed);
-    } else if (now < this._releaseAt + 350) {
+    } else if (this._localCharging) {
+      // 权威端已结束这次蓄力（力度回落到 0 跳回合等）：本地同步收尾，不再按住。
+      this._localCharging = false;
+      this.charging = false;
+      this.force = 0;
+      this.chargeElapsed = 0;
+      this.onEvent('charge-lost', {});
+    } else if (this._releasePending || now < this._releaseAt + 350) {
       this.charging = false;
       this.force = 0;
       this.chargeElapsed = 0;
@@ -354,7 +386,9 @@ export class RemoteMatch {
         this._chargeStartedAt = now - this.chargeElapsed * 1000;
       }
     }
-    if (now >= this._angleDirtyUntil) {
+    // 蓄力期间角度锁定为玩家最后看到的有效角度：迟到的旧快照不能把它拉回去。
+    if (now >= this._angleDirtyUntil && !this._localCharging && !this._releasePending
+        && !this._angleSending && this._pendingAngle == null && !this._pendingWeapon) {
       this.angle = s.angle;
     }
     this._syncCraters(s.craters || []);
@@ -427,6 +461,7 @@ export class RemoteMatch {
         pow: data.pow,
         force: data.force,
         angle: data.angle,
+        direction: data.direction,
       });
       return;
     }
@@ -460,7 +495,7 @@ export class RemoteMatch {
     }
     if (type === 'sound' && data.name === 'fire') this._spawnMuzzle(data);
     if (type === 'toast' || type === 'sound' || type === 'skill-select' || type === 'weapon-select' || type === 'pow-select'
-      || type === 'volley-resolve' || type === 'wind' || type === 'carry' || type === 'translate') {
+      || type === 'volley-resolve' || type === 'fallout' || type === 'wind' || type === 'carry' || type === 'translate') {
       this.onEvent(type, data);
     }
   }
@@ -605,10 +640,17 @@ export class RemoteMatch {
       this.chargeElapsed = Math.max(0, (now - this._chargeStartedAt) / 1000);
       this.force = this.forceForElapsed(this.chargeElapsed);
     }
-    if (this._pendingAngle != null && now - this._lastAngleSent >= 34) {
-      this._post({ type: 'aim_absolute', value: this._pendingAngle });
+    if (!this.charging && this.phase === 'player' && !this._angleSending
+        && this._pendingAngle != null && now - this._lastAngleSent >= 34) {
+      const value = this._pendingAngle;
+      this._angleSending = true;
       this._lastAngleSent = now;
       this._pendingAngle = null;
+      void this._post({ type: 'aim_absolute', value }).then(() => {
+        this._angleSending = false;
+        // Let the state following a slow acknowledgement reach the HUD.
+        this._angleDirtyUntil = Math.max(this._angleDirtyUntil, performance.now() + 320);
+      });
     }
     const e = this.effects;
     for (const p of e.particles) {
@@ -635,24 +677,39 @@ export class RemoteMatch {
     e.flash = Math.max(0, e.flash - dt * 1.8);
   }
 
+  /** 与权威引擎同一条蓄力曲线（engine/constants.chargeForce）。 */
   forceForElapsed(elapsedSeconds) {
-    const ramp = Math.max(0, elapsedSeconds) * PHYSICS.chargeRate;
-    if (ramp <= PHYSICS.forceMax) return ramp;
-    return Math.max(0, 2 * PHYSICS.forceMax - ramp);
+    return chargeForce(elapsedSeconds);
   }
 
+  /**
+   * 串行提交：每个命令等上一个收到响应（或超时）后再发。HTTP 下多个 POST
+   * 可能乱序到达，「最后一张技能后立刻松手」必须让引擎先收技能再锁定发射。
+   */
   _post(body) {
-    return fetch('/api/command', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    }).then(async (response) => {
-      if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
-      return response.json().catch(() => ({}));
-    }).catch((error) => {
-      console.warn('server command failed', body.type, error);
-      return null;
-    });
+    const send = () => {
+      if (this._disposed) return null;
+      const controller = this._commandAbort = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), 4000) : 0;
+      return fetch('/api/command', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller?.signal,
+      }).then(async (response) => {
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        return response.json().catch(() => ({}));
+      }).catch((error) => {
+        console.warn('server command failed', body.type, error);
+        return null;
+      }).finally(() => {
+        window.clearTimeout(timer);
+        this._commandAbort = null;
+      });
+    };
+    const next = this._commandChain.then(send, send);
+    this._commandChain = next.catch(() => {});
+    return next;
   }
 
   movePlayer(direction, dt) {
@@ -685,36 +742,39 @@ export class RemoteMatch {
   }
 
   setAngle(delta) {
-    if (this.phase !== 'player' || this.charging) return;
-    this.angle = clamp(this.angle + delta, this.angleMin, this.angleMax);
-    this._pendingAngle = this.angle;
-    this._angleDirtyUntil = performance.now() + 320;
+    return this.setAngleAbsolute(this.angle + delta);
   }
 
   setAngleAbsolute(value) {
-    if (this.phase !== 'player' || this.charging) return false;
-    this.angle = clamp(value, this.angleMin, this.angleMax);
+    if (this.phase !== 'player' || this.charging || this._releasePending || !Number.isFinite(value)) return false;
+    const angle = clamp(value, this.angleMin, this.angleMax);
+    if (this.angle === angle) return true;
+    this.angle = angle;
     this._pendingAngle = this.angle;
     this._angleDirtyUntil = performance.now() + 320;
     return true;
   }
 
   startCharge() {
-    if (this.phase !== 'player' || this.charging || !this.player?.alive) return false;
-    if (this._pendingAngle != null) {
-      this._post({ type: 'aim_absolute', value: this._pendingAngle });
-      this._lastAngleSent = performance.now();
-      this._pendingAngle = null;
-    }
+    if (this.phase !== 'player' || this.charging || this._releasePending || !this.player?.alive) return false;
+    this._pendingAngle = null;
     this._localCharging = true;
     this.charging = true;
     this._chargeStartedAt = performance.now();
     this.chargeElapsed = 0;
     this.force = 0;
-    this._post({ type: 'charge_start' });
+    this._chargeSerial += 1;
+    const serial = this._chargeSerial;
+    void this._post({ type: 'charge_start', angle: this.angle, serial }).then((ok) => {
+      if (ok || this._disposed || !this._localCharging || this._chargeSerial !== serial) return;
+      this._localCharging = this.charging = false;
+      this.force = this.chargeElapsed = 0;
+      this.onEvent('charge-lost', {});
+    });
     return true;
   }
 
+  /** 松手事件当下采样按住时长；前端立即确认，权威引擎校验后算最终力度。 */
   releaseCharge() {
     if (!this.charging) return false;
     const elapsed = Math.max(0, (performance.now() - this._chargeStartedAt) / 1000);
@@ -723,7 +783,11 @@ export class RemoteMatch {
     this._releaseAt = performance.now();
     this.chargeElapsed = 0;
     this.force = 0;
-    this._post({ type: 'charge_release', value: elapsed });
+    // 排在已提交的 skill/pow 之后（_post 串行），引擎先收技能再锁定本发。
+    this._releasePending = true;
+    void this._post({ type: 'charge_release', value: elapsed, serial: this._chargeSerial }).then(() => {
+      this._releasePending = false;
+    });
     return true;
   }
 
@@ -733,7 +797,8 @@ export class RemoteMatch {
     this.charging = false;
     this.chargeElapsed = 0;
     this.force = 0;
-    this._post({ type: 'charge_cancel' });
+    this._releaseAt = performance.now();
+    this._post({ type: 'charge_cancel', serial: this._chargeSerial });
     return true;
   }
 
@@ -741,7 +806,8 @@ export class RemoteMatch {
   // stamina cost. Calling the same slot again plays another card instead of
   // cancelling (the old toggle behaviour).
   toggleSkill(id) {
-    if (this.phase !== 'player' || this.charging) return false;
+    // 蓄力中也可出牌：只准备本次松手用的攻击，不立即发射。
+    if (this.phase !== 'player' || this._releasePending || !this.player?.alive) return false;
     const uses = this.skillUses?.[id] ?? 0;
     if (uses <= 0) return false;
     const def = BATTLE.skillDefs[id];
@@ -783,14 +849,16 @@ export class RemoteMatch {
     this.angleMin = def.angleMin;
     this.angleMax = def.angleMax;
     this.angle = def.startAngle;
+    this._pendingAngle = null;
     this._post({ type: 'select_weapon', weapon: id });
     return true;
   }
 
   togglePow() {
-    if (this.phase !== 'player' || this.charging) return false;
+    if (this.phase !== 'player' || this._releasePending || !this.player?.alive || this.ballSkill) return false;
     if (this.energy < BATTLE.energyMax && !this.powSelected) return false;
     this.powSelected = !this.powSelected;
+    this._pendingPow = { selected: this.powSelected, until: performance.now() + 1500 };
     this._post({ type: 'pow', value: this.energy });
     return true;
   }
@@ -798,9 +866,36 @@ export class RemoteMatch {
   // SOURCE: FlyCommand.cs (cmd 40) / Player.UseFlySkill() -> SetBall(3).
   // Arms the next shot as a zero-damage teleport ball; once per own turn.
   toggleCarry() {
-    if (this.phase !== 'player' || this.charging || !this.canCarry) return false;
+    if (this.phase !== 'player' || this._releasePending || !this.player?.alive || this.ballSkill || this.guided || !this.canCarry) return false;
     this.carryArmed = !this.carryArmed;
-    this._post({ type: 'carry' });
+    const pending = { armed: this.carryArmed, round: this.round, until: performance.now() + 1500 };
+    this._pendingCarry = pending;
+    void this._post({ type: 'carry', armed: pending.armed }).then((result) => {
+      if (result || this._pendingCarry !== pending) return;
+      this._pendingCarry = null;
+      this.carryArmed = !pending.armed;
+      this.onEvent('toast', { text: '飞行操作提交失败，请重试', alert: true });
+    });
+    return true;
+  }
+
+  submitDraftChoice({ index, skill, reroll }) {
+    const draft = this.skillDraft;
+    if (!skill || draft?.choices[index] !== skill || this.draftSelecting || (reroll && draft.rerolled?.[index])) return false;
+    this.draftSelecting = true;
+    void this._post({ type: reroll ? 'reroll_skill' : 'choose_skill', draft: draft.index, index, skill }).then((result) => {
+      if (!result && this.skillDraft?.index === draft.index) {
+        this.onEvent('toast', { text: '选牌操作提交失败，请重试', alert: true });
+      }
+    }).finally(() => {
+      this.draftSelecting = false;
+    });
+    return true;
+  }
+
+  useDraftSkill(id) {
+    if (this.phase !== 'player' || this._releasePending || !this.player?.alive || !(this.draftInventory[id] > 0)) return false;
+    void this._post({ type: 'use_draft_skill', skill: id });
     return true;
   }
 
@@ -819,7 +914,7 @@ export class RemoteMatch {
 
   healPlayer() {
     if (!this.canHeal()) return false;
-    this._post({ type: 'heal', actor: 0, hp: this.player.hp });
+    this._post({ type: 'heal' });
     return true;
   }
 
@@ -932,31 +1027,37 @@ export class RemoteMatch {
 
   recommendationKey() {
     const powActive = this.powSelected && this.energy >= BATTLE.energyMax;
-    return [this.angle.toFixed(2), this.wind.value.toFixed(2),
-      this.player?.x.toFixed(1), this.player?.y.toFixed(1),
-      this.enemy?.x.toFixed(1), this.enemy?.y.toFixed(1),
-      this.terrain?.craters?.length ?? 0, this.trajectorySkill || '-',
-      this.selectedBuffs.join(',') || '-', this.weapon || '-',
-      powActive ? 'pow' : '-'].join('|');
+    return [this.round, this.angle, this.wind.value, this.angleMin, this.angleMax,
+      this.player?.x, this.player?.y, this.player?.slope, this.enemy?.x, this.enemy?.y,
+      this._appliedCraters, this.weapon, this.trajectorySkill || '-', this.selectedBuffs.join(','),
+      this.skillPlayed?.extra1 || 0, this.skillPlayed?.extra2 || 0,
+      this.ballSkill, this.guided, this.enemy?.frostTurns,
+      this.carryArmed ? 'carry' : powActive ? 'pow' : '-'].join('|');
   }
 
   recommendationRequest() {
     const powActive = this.powSelected && this.energy >= BATTLE.energyMax;
     return {
       shooter: { x: this.player.x, y: this.player.y, slope: this.player.slope || 0 },
-      target: { x: this.enemy.x, y: this.enemy.y, alive: this.enemy.alive },
+      target: { x: this.enemy.x, y: this.enemy.y, alive: this.enemy.alive, frostTurns: this.enemy.frostTurns },
       wind: this.wind.value,
       angle: this.angle,
       skill: this.trajectorySkill || null,
       buffs: [...this.selectedBuffs],
+      weapon: this.weapon,
+      selectedSkill: this.selectedSkill || null,
+      skillPlayed: { extra1: this.skillPlayed?.extra1 || 0, extra2: this.skillPlayed?.extra2 || 0, scatter: this.skillPlayed?.scatter || 0 },
       angleMin: this.angleMin,
       angleMax: this.angleMax,
       pow: powActive,
+      carry: !!this.carryArmed,
+      ballSkill: this.ballSkill,
+      guided: this.guided,
     };
   }
 
   recommendation() {
-    if (this.phase !== 'player' || !this.player?.alive || !this.enemy?.alive) {
+    if (this.phase !== 'player' || !this.player?.alive || !this.enemy?.alive || this.carryArmed) {
       return { reachable: false, force: null, reason: 'not-player' };
     }
     const key = this.recommendationKey();
@@ -969,39 +1070,31 @@ export class RemoteMatch {
     return value;
   }
 
-  /**
-   * UI-path recommendation: uses the Web Worker replica when the static host
-   * provides one, so the angle sweep never blocks the animation frame. Returns
-   * the cached value for the current aim state, or null while the worker is
-   * still computing (the caller shows a neutral "calculating" state). Falls
-   * back to the synchronous sweep on the Go backend or if the worker died.
-   */
+  /** One worker request at a time. The next frame only requests the current aim. */
   requestRecommendation() {
-    if (this.phase !== 'player' || !this.player?.alive || !this.enemy?.alive) {
-      return { reachable: false, force: null, reason: 'not-player' };
-    }
+    if (this._releasePending || this.carryArmed || this.phase !== 'player'
+        || !this.player?.alive || !this.enemy?.alive || this.player.falling || this.enemy.falling) return null;
     const key = this.recommendationKey();
     if (this.recommendationCache?.key === key) return this.recommendationCache.value;
-    const search = typeof window !== 'undefined' ? window.__GUNNY_SEARCH__ : null;
-    if (!search || !search.ready?.()) {
+    const search = window.__GUNNY_SEARCH__;
+    if (!search?.ready?.() || this._recommendationPendingKey != null) return null;
+    this._recommendationPendingKey = key;
+    search.recommend(this.recommendationRequest(), (value) => {
       this._recommendationPendingKey = null;
-      return this.recommendation();
-    }
-    if (this._recommendationPendingKey !== key) {
-      this._recommendationPendingKey = key;
-      const request = this.recommendationRequest();
-      search.recommend(request, (value) => {
-        if (this._recommendationPendingKey === key) this._recommendationPendingKey = null;
-        // Only accept a result that still describes the current aim state.
-        if (!value || this.recommendationKey() !== key) return;
+      if (!this._disposed && this.phase === 'player' && key === this.recommendationKey()) {
         this.recommendationCache = { key, value };
-      });
-    }
+      }
+    });
     return null;
   }
 
   /** True while an off-thread recommendation for the current aim is in flight. */
   recommendationPending() {
     return this._recommendationPendingKey != null;
+  }
+
+  /** False when no search worker exists at all (the HUD then hides the recommendation). */
+  recommendationAvailable() {
+    return !!window.__GUNNY_SEARCH__;
   }
 }

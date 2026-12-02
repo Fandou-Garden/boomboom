@@ -6,7 +6,6 @@
  * really is LITTLE-endian — dist/data/1156.fore.map starts 33 07 00 00 fc 03).
  * Crater art comes from baked alpha bitmasks generated out of the original PNGs.
  */
-import { BEDROCK_Y } from './constants.js?v=58';
 import { CRATER_MASKS } from './crater-masks.js?v=53';
 
 function base64ToBytes(b64) {
@@ -155,9 +154,8 @@ export class Terrain {
 
   /**
    * Mirrors Tile.cs Dig(cx, cy, surface, border): the crater bitmap is centred
-   * on the impact and only existing solid pixels are removed. The last rows
-   * (y >= BEDROCK_Y) are never carved so stacked craters cannot dig through
-   * the arena floor.
+   * on the impact and only existing solid pixels are removed, including
+   * at the lower edge. A clear column lets a character fall out of the map.
    */
   carve(cx, cy, artId, kind) {
     const art = this.art[artId];
@@ -169,7 +167,7 @@ export class Terrain {
     let any = false;
     for (let ay = 0; ay < art.h; ay += 1) {
       const wy = y0 + ay;
-      if (wy < 0 || wy >= this.height || wy >= BEDROCK_Y) continue;
+      if (wy < 0 || wy >= this.height) continue;
       const row = wy * this.width;
       const arow = ay * art.w;
       for (let ax = 0; ax < art.w; ax += 1) {

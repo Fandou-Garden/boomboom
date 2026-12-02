@@ -6,13 +6,22 @@
  * internally the launch is the equivalent of the original signed angle
  * (positive unit vector toward the opponent, negative screen Y).
  */
-import { PHYSICS, WIND, COMBAT, WORLD } from './config.js?v=58';
+import { PHYSICS, WIND, COMBAT, WORLD } from './config.js?v=72';
 
-import { intersectsPlayer, muzzlePoint as handPoint } from './engine/physics.js?v=58';
+import { intersectsPlayer, muzzlePoint as handPoint } from './engine/physics.js?v=69';
 
 export const TAU = Math.PI * 2;
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 export const lerp = (a, b, t) => a + (b - a) * t;
+
+export function aimFacing(actor, target) {
+  return Math.sign(actor?.facing) || Math.sign(target?.x - actor?.x) || 1;
+}
+
+/** Screen rotation, clockwise from the right-facing pointer asset. */
+export function aimDialRotation(elevation, facing) {
+  return facing < 0 ? elevation - 180 : -elevation;
+}
 
 /** C# int cast truncates toward zero. */
 function trunc10(value) {

@@ -22,6 +22,7 @@ interface Subscriber {
 const PLAYER_INTENTS = new Set([
   'move', 'aim_delta', 'aim_absolute', 'charge_start', 'charge_release',
   'charge_cancel', 'skill', 'carry', 'pow', 'heal', 'select_weapon',
+  'choose_skill', 'reroll_skill', 'use_draft_skill',
   // 暂停/继续：暂停期间服务端 tick 不推进模拟，倒计时、机器人、飞行中的
   // 炮弹一起停住；继续后从同一状态接着走（不回滚、不快进）。
   'pause', 'resume',

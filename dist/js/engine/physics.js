@@ -10,7 +10,7 @@ import {
   MAP_GRAVITY, MOVE_STEP_X, PHYSICS_DT,
   WIND_FACTOR, WORLD_HEIGHT, WORLD_WIDTH,
   degToRad,
-} from './constants.js?v=58';
+} from './constants.js?v=69';
 
 /** Mirrors Game.Logic/Phy/Maths/EulerVector; X0 is an int in C#. */
 export class Euler {
@@ -101,8 +101,8 @@ export function stepProjectile(p, target, terrain, wind) {
   const arf = MAP_DRAG_INDEX * AIR_RESIST_FACTOR;
   const gf = MAP_GRAVITY * GRAVITY_FACTOR * BALL_MASS;
   const wf = wind * WIND_FACTOR;
-  p.ax = (wf - arf * p.vx) / BALL_MASS;
-  p.ay = (gf - arf * p.vy) / BALL_MASS;
+  p.ax = p.coasting ? 0 : (wf - arf * p.vx) / BALL_MASS;
+  p.ay = p.coasting ? 0 : (gf - arf * p.vy) / BALL_MASS;
   p.vx += p.ax * PHYSICS_DT;
   p.vy += p.ay * PHYSICS_DT;
   p.x = Math.trunc(p.x + p.vx * PHYSICS_DT);
@@ -135,6 +135,17 @@ export function stepProjectile(p, target, terrain, wind) {
   }
   p.x = startX + dx;
   p.y = startY + dy;
+  // SimpleBomb.StartMoving: a descending guided shot gets one 150 px lock.
+  if (p.guided && !p.coasting && p.vy > 0 && target?.alive) {
+    const tx = target.x - p.x;
+    const ty = target.y - p.y;
+    const distance = Math.hypot(tx, ty);
+    if (distance > 0 && distance < 150) {
+      p.vx = Math.trunc(tx * 1000 / distance);
+      p.vy = Math.trunc(ty * 1000 / distance);
+      p.coasting = true;
+    }
+  }
   return '';
 }
 
@@ -142,10 +153,10 @@ export function stepProjectile(p, target, terrain, wind) {
  * Deterministic AI/acceptance simulator: same Euler + 3 px collision model as a
  * live shell, but never mutates terrain.
  */
-export function simulateShot(originX, originY, angle, force, direction, wind, target, terrain, maxSeconds, includePath) {
+export function simulateShot(originX, originY, angle, force, direction, wind, target, terrain, maxSeconds, includePath, guided = false) {
   const { vx, vy } = launch(force, angle, direction);
   const p = createProjectile({
-    x: originX, y: originY, vx, vy, alive: true, direction, elevation: angle, force,
+    x: originX, y: originY, vx, vy, alive: true, direction, elevation: angle, force, guided,
   });
   const r = {
     x: 0, y: 0, impact: '', closest: Infinity, closestX: originX, closestY: originY,
@@ -173,13 +184,37 @@ export function simulateShot(originX, originY, angle, force, direction, wind, ta
 }
 
 /**
- * 命中范围判定（SIMPLE_DAMAGE_V1）：目标中心到爆点的距离小于爆炸半径
+ * 溅射边界距离。SOURCE 链路：SimpleBomb.cs:89 → Map.cs:480 FindHitByHitPiont()
+ * → Living.cs:780 BoundDistance()，按人物实际矩形采样（Player.cs:419 脚底相对框
+ * (−15,−20,30,30)；此处 Y 向下，所以框是 x∈[X−15,X+15]、y∈[Y−20,Y+10]）。
+ * 上下边每 10px 取点、左右边每 10px 取点，返回爆点到这些点的最短距离。
+ * 高低差与边缘爆炸下比「脚底 y−38 当中心」更贴近原版。
+ */
+export function boundDistance(target, impactX, impactY) {
+  const x0 = Math.trunc(target.x) - 15;
+  const y0 = Math.trunc(target.y) - 20;
+  const x1 = x0 + 30;
+  const y1 = y0 + 30;
+  let best = Infinity;
+  const top = (y0 - impactY) ** 2;
+  const bottom = (y1 - impactY) ** 2;
+  const left = (x0 - impactX) ** 2;
+  const right = (x1 - impactX) ** 2;
+  for (let i = x0; i <= x1; i += 10) {
+    best = Math.min(best, (i - impactX) ** 2 + Math.min(top, bottom));
+  }
+  for (let j = y0; j <= y1; j += 10) {
+    best = Math.min(best, (j - impactY) ** 2 + Math.min(left, right));
+  }
+  return Math.sqrt(best);
+}
+
+/**
+ * 命中范围判定（SIMPLE_DAMAGE_V1）：爆点到目标矩形的边界距离小于爆炸半径
  * 才算一次**有效命中**。范围内不再按距离衰减——范围内就是固定 D 点伤害。
  * 原版的 MakeDamage / MakeCriticalDamage 公式已从运行链路移除。
  */
 export function blastHit(target, impactX, impactY, radius) {
-  const dx = impactX - target.x;
-  const dy = impactY - (target.y - 38);
-  const distance = Math.hypot(dx, dy);
+  const distance = boundDistance(target, impactX, impactY);
   return { distance, inRange: distance < radius };
 }

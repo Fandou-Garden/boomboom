@@ -12,8 +12,8 @@
  * masks pre-baked (scripts/gen_engine_assets.go), so the crater buffers are
  * accepted for signature compatibility but no longer required.
  */
-import { loadTerrainFromBytes } from './terrain.js?v=58';
-import { Match } from './match.js?v=59';
+import { loadTerrainFromBytes } from './terrain.js?v=61';
+import { Match } from './match.js?v=71';
 
 let seedCounter = 0;
 

@@ -2,8 +2,8 @@
  * Pure-JS port of server/game/snapshot.go. Field order follows the Go struct
  * so the emitted JSON matches what the Go server/SSE and WASM bridge produce.
  */
-import { WEAPON_DEFS, WEAPON_ORDER } from './constants.js?v=58';
-import { actorJson, copyProjectile } from './json.js?v=58';
+import { WEAPON_DEFS, WEAPON_ORDER } from './constants.js?v=69';
+import { actorJson, copyProjectile } from './json.js?v=65';
 
 export function buildSnapshot(m) {
   const weapon = m.playerWeapon();
@@ -43,6 +43,15 @@ export function buildSnapshot(m) {
     powSelected: m.powSelected,
     carryArmed: m.carryArmed,
     canCarry: m.canCarry,
+    skillDraft: m.skillDraft ? {
+      index: m.skillDraft.index,
+      choices: [...m.skillDraft.choices],
+      rerolled: [...m.skillDraft.rerolled],
+      remaining: Math.ceil(m.skillDraft.remaining),
+    } : null,
+    draftInventory: { ...m.draftInventory },
+    ballSkill: m.ballSkill,
+    guided: m.guided,
     energy: m.energy,
     stamina: m.stamina,
     countdown: m.countdown,

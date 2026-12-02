@@ -38,13 +38,16 @@
 | 点击翻牌 | `LuckyCard.__onClick()` | 008 | `sound-008-ui.mp3` |
 | 翻开卡牌 | `LuckyCard.play()` | 048 | `sound-048-card-flip.mp3` |
 | 道具 / POW | `GameLiving.doUseItemAnimation()` | 039 | `sound-039-item.mp3` |
+| 蓄力循环 | `EnergyView.calcForce()` 每帧 `play("020")` | 020 | `sound-020-charge-loop.mp3` |
+| 蓄力松手确认 | `EnergyView.__enterFrame()` 松手分支 `play("019")` | 019 | `sound-019-charge-release.mp3` |
 | 角色阵亡 | `GamePlayer.die()` | 042 | `sound-042-death.mp3` |
 | 玩家回合开始 | `ChangePlayerAction`（本地玩家分支） | 016 | `sound-016-turn-self.mp3` |
 | 敌方回合开始 | `ChangePlayerAction`（敌方分支） | 038 | `sound-038-turn-enemy.mp3` |
 | 出手倒计时起始（**复用**原版采样） | 原版战斗回合未找到专属 SoundID；采样取自 `CardCountDown.as` | 067 | `sound-067-countdown.mp3` |
 | 出手倒计时最后 10 秒每秒（**复用**） | 同上，`CardCountDown.as` | 014 | `sound-014-countdown.mp3` |
-| 胜利 | `ExpView` 胜利分支 | 063 | `sound-063-win.mp3` |
-| 失败 | `ExpView` 失败分支 | 064 | `sound-064-lose.mp3` |
+| 战场胜负动画 | `GameOverAction.as` 播放 WIN 或 LOSE 时 | 040 | `sound-040-battle-over.wav` |
+| 结算胜利 | `ExpView` 胜利分支 | 063 | `sound-063-win.mp3` |
+| 结算失败 | `ExpView` 失败分支 | 064 | `sound-064-lose.mp3` |
 | 受击（仅扣血） | 原版无独立 SoundID | — | **不播放**，爆炸声即受击反馈 |
 | 炮弹出界 / 落地 | 原版无独立 SoundID | — | 不播放额外音效 |
 | 飞行（F 槽）点击 | `WeaponPropBar.as:61` `play("008")` | 008 | `sound-008-ui.mp3` |
@@ -127,7 +130,7 @@ ffmpeg -i in.mp3 -af "volume=+0.9dB" -codec:a libmp3lame -b:a 128k out.mp3
 | 场景 | 使用音频 | 处理 |
 | --- | --- | --- |
 | 战斗加载过场 | **当前场景的同一条原版 BGM**（由 `dist/js/audio-scenes.js` 的 `bgmFileFor()` 解析，不再固定 1001） | 音量压到 45% 播放，进入战斗后 0.5 s 内升回 `bgmVolume`；同一条 loop，不会与战斗 BGM 叠加 |
-| 首次冷启动 | 当前场景 BGM | 受浏览器手势限制，加载卡片提供「点击开启音效」，点击后才解锁；未点击则静默 |
+| 打开或刷新页面 | 当前场景 BGM | 默认静音。点击战斗界面右上角的喇叭后加载并播放音频 |
 
 > **阶段 9 更正**：旧版描述「固定使用 `assets/audio/bgm-map1001.mp3`」已过时。
 > 地图音乐按 `LoadMapsItems.xml` 的 `BackMusic` 字段解析（见下节）；旧文件
@@ -196,3 +199,5 @@ ffmpeg -i in.mp3 -af "volume=+0.9dB" -codec:a libmp3lame -b:a 128k out.mp3
   不是铁匠铺专属 BGM。
 - `gunny-30` 与 `ddt-research` 两份 `LoadMapsItems.xml` 条目集不同（111 vs 456 行），
   1157 只存在于后者；本项目按后者（含 12 张本站地图）解析，差异已记录。
+| sound-019 | 019 | 5f698a183c2ddef691719e8cb18c1a53fbb07ef8dfe49cb3c000f355581e7d67 |
+| sound-020 | 020 | ca267fb217fabf7fce9b33ec554896ab701eacb1661c6edac56b7692fb8c6989 |

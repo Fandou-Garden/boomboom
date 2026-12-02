@@ -23,6 +23,8 @@ export function copyProjectile(p) {
   if (p.craterArt) c.craterArt = p.craterArt;
   if (p.blastRadius) c.blastRadius = p.blastRadius;
   if (p.carry) c.carry = true;
+  if (p.ballSkill) c.ballSkill = p.ballSkill;
+  if (p.guided) c.guided = true;
   return c;
 }
 
@@ -64,6 +66,12 @@ export function actorJson(a) {
     alive: a.alive, walkDirection: a.walkDirection, walkTime: a.walkTime,
     animTime: a.animTime, slope: a.slope, vy: a.vy, falling: a.falling,
     grounded: a.grounded, fireTimer: a.fireTimer, firePow: !!a.firePow, hurtTimer: a.hurtTimer,
+    tombY: a.tombY ?? null,
+    tombStartY: a.tombStartY ?? null,
+    tombSlope: a.tombSlope ?? 0,
+    frostTurns: a.frostTurns ?? null,
+    hiddenTurns: a.hiddenTurns || 0,
+    noHole: !!a.noHole,
     aimAngle: a.aimAngle, flash: a.flash, weapon: a.weapon,
     baseDamage: a.baseDamage, attack: a.attack, baseGuard: a.baseGuard,
     defence: a.defence, grade: a.grade, lucky: a.lucky,

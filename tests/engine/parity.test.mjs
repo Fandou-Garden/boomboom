@@ -21,7 +21,8 @@ import path from 'node:path';
 
 import { loadTerrainFromBytes } from '../../dist/js/engine/terrain.js';
 import { Match } from '../../dist/js/engine/match.js';
-import { PHYSICS_DT } from '../../dist/js/engine/constants.js';
+import { evaluateVolleyForForce, solveForceForAngle } from '../../dist/js/ai.js';
+import { DRAFT_ROUNDS, PHYSICS_DT } from '../../dist/js/engine/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -70,7 +71,7 @@ test('parity: connecting shot deals the fixed damage D', () => {
   assert.equal(r.a1.hp, 1660);
   assert.equal(r.lastImpact.damage, 340);
   assert.equal(r.lastImpact.type, 'actor');
-  assert.equal(r.lastImpact.distance, 36.6742416417845);
+  assert.equal(r.lastImpact.distance, Math.sqrt(26));
   assert.equal(r.lastImpact.craterArt, '381');
   assert.equal(r.lastImpact.removed, 1527);
   assert.equal(r.summary, '第 1 回合 · 命中 340 伤害');
@@ -117,7 +118,11 @@ test('parity: POW fires the special ball with the fixed +50% damage', () => {
 
 test('parity: carry teleport lands on the same point', () => {
   const r = runScenario({
-    setup: (m) => m.command({ type: 'carry' }),
+    setup: (m) => {
+      m.draftInventory.carry = 1;
+      m.canCarry = true;
+      m.command({ type: 'carry' });
+    },
     angle: 45, force: 1200,
   });
   assert.equal(r.seq, 11);
@@ -134,6 +139,7 @@ test('parity: carry teleport lands on the same point', () => {
 
 test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
   const m = new Match({ terrain: loadTerrain(), seed: 42, debug: true, clock: () => 0 });
+  m.draftCount = DRAFT_ROUNDS;
   m.command({ type: 'fire', actor: 0, angle: 45, force: 1200 });
   const phases = [];
   let lastPhase = '';
@@ -165,9 +171,10 @@ test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
   ]);
   const s = m.snapshot();
   assert.equal(s.phase, 'player');
-  assert.equal(s.actors[0].hp, 2000);
+  assert.equal(s.actors[0].hp, 1660);
   assert.equal(s.actors[1].hp, 2000);
-  assert.equal(s.lastImpact.damage, 0);
+  assert.equal(s.lastImpact.type, 'ground');
+  assert.equal(s.lastImpact.damage, 340);
   assert.equal(s.lastImpact.owner, 1);
 
   const fires = m.eventsSince(0).filter((e) => e.type === 'fire');
@@ -176,4 +183,62 @@ test('parity: full AI exchange (move, aim, fire, resolve, next turn)', () => {
   assert.equal(fires[1].data.angle, 61.31384641409352);
   assert.equal(fires[1].data.force, 1301.502970668103);
   assert.equal(fires[1].data.volleyId, '1-1-6880');
+});
+
+test('1156: recommendation and actual splash agree in both height directions', () => {
+  const cases = [
+    { from: [240, 389], to: [1640, 522], force: 1220, x: 1700, y: 521 },
+    { from: [1640, 522], to: [240, 389], force: 1480, x: 266, y: 392 },
+  ];
+  for (const { from, to, force, x, y } of cases) {
+    const terrain = loadTerrain();
+    const m = new Match({ terrain, seed: 42, debug: true });
+    m.command({ type: 'debug_set_position', dir: 0, x: from[0] });
+    m.command({ type: 'debug_set_position', dir: 1, x: to[0] });
+    const [shooter, target] = m.actors;
+    assert.deepEqual([shooter.x, shooter.y], from);
+    assert.deepEqual([target.x, target.y], to);
+    const angle = 20;
+    const preview = evaluateVolleyForForce({
+      shooter, target, terrain, angle, force, wind: 0, weapon: m.playerWeaponId,
+    });
+    m.command({ type: 'fire', actor: 0, angle, force });
+    for (let i = 0; i < 400 && m.phase === 'flight'; i++) m.update(PHYSICS_DT);
+    assert.equal(preview.hitType, 'splash');
+    assert.equal(preview.impact, 'ground');
+    assert.deepEqual([preview.impactX, preview.impactY], [x, y]);
+    assert.deepEqual([m.lastImpact.type, m.lastImpact.x, m.lastImpact.y, m.lastImpact.damage],
+      [preview.impact, preview.impactX, preview.impactY, preview.damage]);
+  }
+});
+
+test('recommendation distinguishes a clear shot from a destructible obstacle', () => {
+  const terrain = loadTerrain();
+  const floor = 700;
+  terrain.mask.fill(0);
+  terrain.mask.fill(1, floor * terrain.width);
+  const request = {
+    shooter: { x: 240, y: floor, slope: 0 }, target: { x: 1400, y: floor, alive: true },
+    terrain, angle: 22, wind: 0, weapon: 'sbrick-1',
+  };
+  const direct = solveForceForAngle(request);
+  assert.equal(direct.reachable, true);
+  assert.equal(direct.shotsToHit, 1);
+
+  for (let y = 0; y < floor; y += 1) terrain.mask.fill(1, y * terrain.width + 780, y * terrain.width + 804);
+  const blocked = solveForceForAngle(request);
+  assert.equal(blocked.reachable, true);
+  assert.equal(blocked.shotsToHit, 2);
+  assert.equal(terrain.craters.length, 0, 'the preview must leave live terrain intact');
+  assert.equal(terrain.isSolid(790, blocked.impactY - 120), true);
+  const attempt = { ...request, force: blocked.force };
+  const first = evaluateVolleyForForce(attempt);
+  assert.equal(first.impact, 'ground');
+  assert.equal(first.hit, false);
+  assert.ok(terrain.carve(first.impactX, first.impactY, '381', 'medium').removed > 0);
+  const next = evaluateVolleyForForce(attempt);
+  assert.deepEqual([next.hitType, next.impactX, next.impactY], [blocked.hitType, blocked.impactX, blocked.impactY]);
+
+  for (let y = 0; y < floor; y += 1) terrain.mask.fill(1, y * terrain.width + 780, y * terrain.width + 1050);
+  assert.equal(solveForceForAngle(request).reachable, false);
 });

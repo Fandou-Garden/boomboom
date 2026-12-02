@@ -1,8 +1,8 @@
 /** Canvas renderer. World layers use world coordinates; HUD stays in DOM. */
-import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=58';
-import { clamp, muzzlePoint } from './physics.js?v=58';
-import { projectPoint } from './camera.js?v=58';
-import { PHYSICS_DT, WEAPON_DEFS, THROW_ANIM_SECONDS, THROW_FRAME_SECONDS, THROW_RELEASE_SECONDS } from './engine/constants.js?v=58';
+import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=72';
+import { aimFacing, clamp, muzzlePoint } from './physics.js?v=72';
+import { projectPoint } from './camera.js?v=72';
+import { FALL_GRAVITY, PHYSICS_DT, WEAPON_DEFS, THROW_ANIM_SECONDS, THROW_FRAME_SECONDS, THROW_RELEASE_SECONDS } from './engine/constants.js?v=69';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -275,9 +275,9 @@ export class Renderer {
     // Our body is anchored at its feet; restore the movie PNG's SWF crop offset there.
     pose.x = -COMBAT.characterFrameWidth / 2 + movie.cropX;
     pose.y = -COMBAT.characterAnchorY + movie.cropY;
-    const elapsed = Math.max(0, THROW_ANIM_SECONDS - actor.fireTimer);
-    const tick = Math.floor((elapsed + 1e-8) / THROW_FRAME_SECONDS);
-    if (actor.fireTimer > 0) {
+    if (actor.fireTimer > 0 && actor.fireTimer <= THROW_ANIM_SECONDS + 1e-8) {
+      const elapsed = Math.max(0, THROW_ANIM_SECONDS - actor.fireTimer);
+      const tick = Math.floor((elapsed + 1e-8) / THROW_FRAME_SECONDS);
       const recovery = elapsed + 1e-8 >= THROW_RELEASE_SECONDS;
       pose.phase = recovery ? 'hidethrows' : 'throws';
       pose.movieFrame = recovery
@@ -292,8 +292,9 @@ export class Renderer {
   }
 
   _preparingThrow(game, actor) {
+    // The extra charge-release time holds the raised pose before THROWS begins.
     return actor.index === 0
-      ? game.charging || this._releaseHolding(game, actor)
+      ? game.charging || actor.fireTimer > THROW_ANIM_SECONDS || this._releaseHolding(game, actor)
       : game.phase === 'enemy_aim';
   }
 
@@ -361,7 +362,7 @@ export class Renderer {
       const progress = clamp(1 - actor.hurtTimer / HURT_ANIM_SECONDS, 0, 0.999);
       return ACTOR_FRAMES.hit[Math.floor(progress * ACTOR_FRAMES.hit.length)];
     }
-    if (actor.fireTimer > 0) {
+    if (actor.fireTimer > 0 && actor.fireTimer <= THROW_ANIM_SECONDS + 1e-8) {
       const frames = this._fireFrames(game, actor);
       const tick = Math.floor((THROW_ANIM_SECONDS - actor.fireTimer + 1e-8) / THROW_FRAME_SECONDS);
       return frames[clamp(tick, 0, frames.length - 1)];
@@ -400,10 +401,42 @@ export class Renderer {
     ctx.restore();
   }
 
+  _drawTomb(ctx, actor) {
+    // TombView starts at the death position and rotates once it lands.
+    const ground = actor.tombY ?? Math.min(actor.y, WORLD.height - 1);
+    const start = actor.tombStartY ?? ground;
+    const age = actor.tombAge || 0;
+    const y = Math.min(ground, start + FALL_GRAVITY * age * age / 2);
+    ctx.save();
+    ctx.translate(actor.x, y);
+    if (y >= ground) ctx.rotate((actor.tombSlope || 0) * Math.PI / 180);
+    ctx.fillStyle = '#7d8a8f';
+    ctx.strokeStyle = '#3c4a50';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-18, 0);
+    ctx.lineTo(-18, -30);
+    ctx.arc(0, -30, 18, Math.PI, 0);
+    ctx.lineTo(18, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#e9f2f4';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -39);
+    ctx.lineTo(0, -18);
+    ctx.moveTo(-8, -32);
+    ctx.lineTo(8, -32);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   _drawActor(ctx, game, actor) {
     const x = actor.renderX ?? actor.x;
     const y = actor.renderY ?? actor.y;
     if (!actor.alive) {
+      this._drawTomb(ctx, actor);
       this._drawSoul(ctx, actor, x, y);
       return;
     }
@@ -414,7 +447,7 @@ export class Renderer {
     // 本作左右键只移动，所以视觉方向在 walkDirection 非零时取移动方向，
     // 站定后恢复面向对手；_drawAimGuide / muzzlePoint 仍用 actor.facing，
     // 不受这里的视觉翻转影响。
-    const facing = Math.sign(actor.facing) || Math.sign(opponent.x - actor.x) || 1;
+    const facing = aimFacing(actor, opponent);
     const direction = actor.walkDirection ? Math.sign(actor.walkDirection) : facing;
     const theme = actor.index === 0 ? COLORS.player : COLORS.enemy;
     const slope = actor.falling ? 0 : (actor.slope || 0) * Math.PI / 180;
@@ -438,7 +471,7 @@ export class Renderer {
     }
 
     ctx.save();
-    ctx.globalAlpha = actor.alive ? 1 : 0.35;
+    ctx.globalAlpha = actor.hiddenTurns > 0 ? .42 : 1;
 
     const weaponVisible = actor.alive && this._weaponVisible(game, actor);
     const holdStyle = this._holdStyle(game, actor);
@@ -577,9 +610,11 @@ export class Renderer {
       ctx.font = '800 10px "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.lineWidth = 4;
       ctx.strokeStyle = 'rgba(3,24,34,0.82)';
-      ctx.strokeText(actor.name, x, barY);
-      ctx.fillStyle = actor.alive ? '#f6feff' : '#9fb5bd';
-      ctx.fillText(actor.name, x, barY);
+      const status = actor.frostTurns != null ? ' · 冰冻' : actor.noHole ? ' · 免坑' : actor.hiddenTurns > 0 ? ' · 隐身' : '';
+      const title = actor.name + status;
+      ctx.strokeText(title, x, barY);
+      ctx.fillStyle = actor.frostTurns != null ? '#9ae7ff' : '#f6feff';
+      ctx.fillText(title, x, barY);
 
       ctx.fillStyle = 'rgba(3,24,34,0.66)';
       roundedRect(ctx, x - labelWidth / 2 - 2, barY + 6, labelWidth + 4, 7, 3.5);
@@ -605,7 +640,7 @@ export class Renderer {
       y: actor.renderY ?? actor.y,
     };
     // 与人物共用同一个 facing：瞄准线、炮口与弹道方向永远一致。
-    const direction = Math.sign(actor.facing) || Math.sign(game.enemy.x - actor.x) || 1;
+    const direction = aimFacing(actor, game.enemy);
     const angle = game.angle * Math.PI / 180;
     const muzzle = muzzlePoint(visualActor, game.angle, direction);
     const screenLength = game.charging ? 58 : 44;
@@ -664,7 +699,8 @@ export class Renderer {
     // 八武器：司马砸缸家族（sbrick-*）弹体自旋（BallList SpinV=90），
     // 黑白家电家族（stelevision-*）不自旋；拖尾色调按家族区分。
     const isSbrick = String(shot.weapon || '').startsWith('sbrick');
-    const tint = isSbrick ? '255,143,86' : '143,218,255';
+    const tint = shot.ballSkill === 'frost' ? '123,232,255'
+      : shot.ballSkill === 'nuke' ? '255,100,56' : isSbrick ? '255,143,86' : '143,218,255';
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -687,6 +723,18 @@ export class Renderer {
       ctx.stroke();
     }
 
+    if (shot.ballSkill === 'frost') {
+      ctx.fillStyle = '#b9f1ff';
+      ctx.strokeStyle = '#56bce8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
     // 大招用各自的 Special 弹体（BallList Special → bullet<ID>），
     // 与普通弹是两份不同资源，不能共用一张图。
     const ammoKey = shot.carry ? 'carry' : (shot.pow ? `${shot.weapon}::pow` : shot.weapon);
@@ -697,7 +745,7 @@ export class Renderer {
     // 普通形态大（例如 324 是 94×56、321 是 44×49），不统一拉伸。
     const natW = image.naturalWidth || image.width || 32;
     const natH = image.naturalHeight || image.height || 32;
-    const AMMO_SCALE = 1;
+    const AMMO_SCALE = shot.ballSkill === 'nuke' ? 1.35 : 1;
     const AMMO_MAX = 120, AMMO_MIN = 20;
     let drawW = natW * AMMO_SCALE;
     let drawH = natH * AMMO_SCALE;
@@ -705,7 +753,7 @@ export class Renderer {
     if (longest > AMMO_MAX) { const k = AMMO_MAX / longest; drawW *= k; drawH *= k; }
     else if (longest < AMMO_MIN) { const k = AMMO_MIN / longest; drawW *= k; drawH *= k; }
     const heading = Math.atan2(shot.vy || 0, shot.vx || shot.direction || 1);
-    const spins = isSbrick && !shot.pow && !shot.carry;
+    const spins = isSbrick && !shot.pow && !shot.carry && !shot.ballSkill;
     const facing = Math.sign(shot.direction) || 1;
     const step = Math.min(BRICK_SPIN_DEGREES.length - 1, Math.round(shot.age / PHYSICS_DT));
     const spin = spins ? facing * BRICK_SPIN_DEGREES[step] * Math.PI / 180 : 0;

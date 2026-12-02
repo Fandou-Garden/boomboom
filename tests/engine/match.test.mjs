@@ -16,17 +16,17 @@ import path from 'node:path';
 import { loadTerrainFromBytes } from '../../dist/js/engine/terrain.js';
 import { Match } from '../../dist/js/engine/match.js';
 import {
-  beginTurnLocked, fireLocked, finishFlightLocked, resolveImpactLocked,
+  beginTurnLocked, fireLocked, finishFlightLocked, finishResolveLocked, resolveImpactLocked,
 } from '../../dist/js/engine/actions.js';
 import { nextWind, simulateShot, blastHit, muzzlePoint, stepProjectile, createProjectile, intersectsPlayer } from '../../dist/js/engine/physics.js';
 import { resolveHitDamage, sumBoostPercent } from '../../dist/js/engine/damage.js';
 import { chooseShotInRange, solveShotForWeapon } from '../../dist/js/engine/ai.js';
 import { GoRand } from '../../dist/js/engine/rng.js';
 import {
-  ANGLE_MAX, ANGLE_MIN, BALL_DEFS, BASE_HIT_DAMAGE, BEDROCK_Y,
-  ENERGY_MAX, FIXED_WIND, FORCE_MAX, MAX_FLIGHT_SECONDS, MOVE_STEP_Y, PHYSICS_DT,
+  ANGLE_MAX, ANGLE_MIN, BALL_DEFS, BASE_HIT_DAMAGE, CHARGE_RELEASE_HOLD_SECONDS, CHARGE_SWEEP_SECONDS,
+  DRAFT_SKILLS, ENERGY_MAX, FIXED_WIND, FORCE_MAX, MAX_FLIGHT_SECONDS, MOVE_STEP_Y, PHYSICS_DT,
   POW_DAMAGE_BONUS, SKILL_DEFS, SKILL_USES_PER_ROUND, SPAWN_PROBE_Y, START_ANGLE,
-  WEAPON_DEFS, WEAPON_ORDER, ballFor,
+  THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, WEAPON_DEFS, WEAPON_ORDER, ballFor, chargeForce,
 } from '../../dist/js/engine/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -38,6 +38,13 @@ function testTerrain() {
 
 function newMatch(seed = 7) {
   return new Match({ terrain: testTerrain(), seed, clock: () => 0 });
+}
+
+function matchWithUnlockedSlots(...skills) {
+  const m = newMatch();
+  for (const skill of skills) m.draftInventory[skill] = 1;
+  m.refreshSkillUsesLocked();
+  return m;
 }
 
 function runFlight(m, limit = 2000) {
@@ -139,7 +146,7 @@ test('attack cards only change the shell count, never the damage', () => {
     { id: 'extra2', buffs: ['boost50'], shots: 3 },
   ];
   for (const tc of cases) {
-    const m = newMatch();
+    const m = matchWithUnlockedSlots(tc.id);
     m.command({ type: 'skill', skill: tc.id });
     m.selectedBuffs = [...tc.buffs];
     assert.ok(fireLocked(m, 0, 45, FORCE_MAX), `${tc.id} fire rejected`);
@@ -155,7 +162,7 @@ test('attack cards only change the shell count, never the damage', () => {
 });
 
 test('sequential attack replays the same launch vector', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('extra2');
   m.command({ type: 'skill', skill: 'extra2' });
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
   const all = [...m.shots, ...m.queuedShots];
@@ -173,7 +180,7 @@ test('sequential attack replays the same launch vector', () => {
 });
 
 test('sequential attack launches the next shell on finishFlight', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('extra1');
   m.command({ type: 'skill', skill: 'extra1' });
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
   assert.equal(m.shots.length, 1);
@@ -198,7 +205,7 @@ test('sequential attack launches the next shell on finishFlight', () => {
 });
 
 test('damage buffs stack and spend', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('boost50');
   m.phase = 'player';
   // Selecting a card spends it immediately; firing only consumes the staging.
   m.command({ type: 'skill', skill: 'boost50' });
@@ -213,7 +220,7 @@ test('damage buffs stack and spend', () => {
 });
 
 test('pressing a skill twice plays two cards instead of cancelling', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('boost50');
   m.phase = 'player';
   const stamina0 = m.stamina;
   m.command({ type: 'skill', skill: 'boost50' });
@@ -228,7 +235,7 @@ test('pressing a skill twice plays two cards instead of cancelling', () => {
 });
 
 test('two +1 cards add two attacks to the base attack', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('extra1');
   m.phase = 'player';
   m.command({ type: 'skill', skill: 'extra1' });
   m.command({ type: 'skill', skill: 'extra1' });
@@ -238,7 +245,7 @@ test('two +1 cards add two attacks to the base attack', () => {
 });
 
 test('skills are refused without enough stamina', () => {
-  const m = newMatch();
+  const m = matchWithUnlockedSlots('extra2');
   m.phase = 'player';
   m.stamina = 100;
   m.command({ type: 'skill', skill: 'extra2' });
@@ -260,14 +267,14 @@ test('weapon locks after the first shot', () => {
 
 test('only the eight retained weapon forms remain', () => {
   const checks = [
-    { id: 'stelevision-1', label: '极·黑白家电（普通形态）', pic: 'Stelevision', ball: '321', special: '331', min: 50, max: 70 },
-    { id: 'stelevision-2', label: '极·黑白家电（形态Ⅱ）', pic: 'Stelevision2', ball: '322', special: '332', min: 50, max: 70 },
-    { id: 'stelevision-3', label: '极·黑白家电（形态Ⅲ）', pic: 'Stelevision3', ball: '323', special: '333', min: 50, max: 70 },
-    { id: 'stelevision-4', label: '极·黑白家电（形态Ⅳ）', pic: 'Stelevision4', ball: '324', special: '334', min: 50, max: 70 },
-    { id: 'sbrick-1', label: '极·司马砸缸（普通形态）', pic: 'Sbrick', ball: '381', special: '391', min: 20, max: 65 },
-    { id: 'sbrick-2', label: '极·司马砸缸（形态Ⅱ）', pic: 'Sbrick2', ball: '382', special: '392', min: 20, max: 65 },
-    { id: 'sbrick-3', label: '极·司马砸缸（形态Ⅲ）', pic: 'Sbrick3', ball: '383', special: '393', min: 20, max: 65 },
-    { id: 'sbrick-4', label: '极·司马砸缸（形态Ⅳ）', pic: 'Sbrick4', ball: '384', special: '394', min: 20, max: 65 },
+    { id: 'stelevision-1', label: '极·黑白家电（普通形态）', pic: 'Stelevision', ball: '321', special: '331', min: 35, max: 85, botMin: 50, botMax: 70 },
+    { id: 'stelevision-2', label: '极·黑白家电（形态Ⅱ）', pic: 'Stelevision2', ball: '322', special: '332', min: 35, max: 85, botMin: 50, botMax: 70 },
+    { id: 'stelevision-3', label: '极·黑白家电（形态Ⅲ）', pic: 'Stelevision3', ball: '323', special: '333', min: 35, max: 85, botMin: 50, botMax: 70 },
+    { id: 'stelevision-4', label: '极·黑白家电（形态Ⅳ）', pic: 'Stelevision4', ball: '324', special: '334', min: 35, max: 85, botMin: 50, botMax: 70 },
+    { id: 'sbrick-1', label: '极·司马砸缸（普通形态）', pic: 'Sbrick', ball: '381', special: '391', min: -22.5, max: 90, botMin: 20, botMax: 65 },
+    { id: 'sbrick-2', label: '极·司马砸缸（形态Ⅱ）', pic: 'Sbrick2', ball: '382', special: '392', min: -22.5, max: 90, botMin: 20, botMax: 65 },
+    { id: 'sbrick-3', label: '极·司马砸缸（形态Ⅲ）', pic: 'Sbrick3', ball: '383', special: '393', min: -22.5, max: 90, botMin: 20, botMax: 65 },
+    { id: 'sbrick-4', label: '极·司马砸缸（形态Ⅳ）', pic: 'Sbrick4', ball: '384', special: '394', min: -22.5, max: 90, botMin: 20, botMax: 65 },
   ];
   for (const c of checks) {
     const def = WEAPON_DEFS[c.id];
@@ -277,6 +284,8 @@ test('only the eight retained weapon forms remain', () => {
     assert.equal(def.specialBallId, c.special, `${c.id} special ball`);
     assert.equal(def.angleMin, c.min, `${c.id} angleMin`);
     assert.equal(def.angleMax, c.max, `${c.id} angleMax`);
+    assert.deepEqual([def.searchAngleMin, def.searchAngleMax], [c.botMin, c.botMax]);
+    assert.equal(def.angleMax - def.angleMin, 2.5 * (c.botMax - c.botMin));
   }
   assert.deepEqual(WEAPON_ORDER, [
     'stelevision-1', 'stelevision-2', 'stelevision-3', 'stelevision-4',
@@ -290,12 +299,12 @@ test('only the eight retained weapon forms remain', () => {
 });
 
 test('hit range: inside the blast radius counts, outside does not', () => {
-  // 目标中心 = (target.x, target.y - 38)。
+  // The foot rectangle is x=985–1015, y=480–510.
   const target = { x: 1000, y: 500 };
   const inside = blastHit(target, 1000, 500, 55);
-  assert.equal(inside.distance, 38);
+  assert.equal(inside.distance, Math.sqrt(125));
   assert.equal(inside.inRange, true);
-  const edge = blastHit(target, 1000, 407, 55);
+  const edge = blastHit(target, 995, 425, 55);
   assert.equal(edge.distance, 55);
   assert.equal(edge.inRange, false, '距离等于半径不算命中');
   const outside = blastHit(target, 1200, 500, 55);
@@ -483,17 +492,48 @@ test('crater reseats the actor and walking stays on the surface', () => {
   }
 });
 
-test('bedrock floor cannot be carved', () => {
-  const tr = testTerrain();
-  tr.carve(300, BEDROCK_Y - 10, '4', 'large');
-  for (const y of [BEDROCK_Y, BEDROCK_Y + 1, tr.height - 1]) {
-    assert.ok(tr.isSolid(300, y), `bedrock breached at y=${y}`);
-  }
-  for (let x = 260; x <= 340; x += 10) {
-    for (const y of [BEDROCK_Y, tr.height - 1]) {
-      assert.ok(tr.isSolid(x, y), `bedrock breached at (${x},${y})`);
-    }
-  }
+test('a lethal hit anchors the grave to the remaining terrain', () => {
+  const m = newMatch();
+  const enemy = m.actors[1];
+  const { x, y } = enemy;
+  enemy.hp = 1;
+  resolveImpactLocked(m, createProjectile({ owner: 0, x, y: y - 15, impact: 'actor', craterArt: '381' }));
+
+  const ground = m.terrain.findGroundY(x, y - 1, m.terrain.height - 1);
+  assert.equal(ground.ok, true);
+  const dead = m.snapshot().actors[1];
+  assert.equal(dead.alive, false);
+  assert.equal(dead.tombY, ground.y);
+  assert.ok(dead.tombY < m.terrain.height - 1);
+  assert.equal(m.pendingWinner, 0);
+});
+
+test('crater can open the bottom of the map and defeat an actor by falling', () => {
+  const m = newMatch();
+  const bottom = m.terrain.height - 1;
+  const enemy = m.actors[1];
+  const x = 300;
+  const y = bottom - 10;
+  Object.assign(enemy, { x, y });
+  assert.equal(m.terrain.isSolid(x, bottom), true);
+
+  m.phase = 'flight';
+  resolveImpactLocked(m, createProjectile({ owner: 0, x, y, impact: 'ground', craterArt: '381' }));
+  assert.equal(m.terrain.isSolid(x, bottom), false);
+  assert.equal(enemy.falling, true);
+  assert.equal(enemy.hp, 1660);
+  finishFlightLocked(m);
+  for (let i = 0; i < 200 && m.phase === 'resolve'; i++) m.update(PHYSICS_DT);
+
+  assert.equal(m.phase, 'over');
+  assert.equal(m.winner, 0);
+  assert.equal(enemy.alive, false);
+  assert.ok(enemy.y > bottom);
+  assert.equal(m.snapshot().actors[1].tombY, bottom);
+  assert.match(m.lastPlayerSummary, /对手坠落阵亡/);
+  const events = m.eventsSince(0);
+  assert.equal(events.filter((e) => e.type === 'fallout' && e.data.actor === 1).length, 1);
+  assert.equal(events.filter((e) => e.type === 'gameover').length, 1);
 });
 
 test('fixed-wind trajectory is deterministic', (t) => {
@@ -509,7 +549,10 @@ test('fixed-wind trajectory is deterministic', (t) => {
 test('carry ball teleports the owner without damage or crater', () => {
   const m = newMatch();
   m.allowDebug = true;
-  assert.ok(m.canCarry, 'CanCarry should start true');
+  assert.equal(m.canCarry, false);
+  m.beginDraftLocked();
+  m.command({ type: 'choose_skill', draft: 1, index: 0 });
+  assert.equal(m.canCarry, true);
   assert.equal(m.command({ type: 'carry' }), '');
   assert.ok(m.carryArmed, 'carry should be armed after command');
   const before = m.terrain.solidCount();
@@ -530,14 +573,224 @@ test('carry ball teleports the owner without damage or crater', () => {
   assert.ok(!m.carryArmed, 'carry must not re-arm in the same turn');
 });
 
-test('carry is available again on the next player turn', () => {
+test('a drafted airplane can be armed during charge and is consumed once', () => {
   const m = newMatch();
-  m.allowDebug = true;
-  assert.equal(m.command({ type: 'carry' }), '');
-  fireLocked(m, 0, 45, 1200);
+  m.beginDraftLocked();
+  m.command({ type: 'choose_skill', draft: 1, index: 0, skill: 'carry' });
+  m.command({ type: 'charge_start', angle: 45, serial: 1 });
+  m.command({ type: 'carry', armed: true });
+  m.command({ type: 'carry', armed: true });
+  assert.ok(m.charging && m.carryArmed);
+  m.command({ type: 'charge_release', serial: 1 });
+  assert.equal(m.shot.carry, true);
   assert.ok(!m.canCarry, 'consumed');
   beginTurnLocked(m, 0, false);
-  assert.ok(m.canCarry && !m.carryArmed, 'new player turn should restore canCarry');
+  assert.ok(!m.canCarry && !m.carryArmed);
+});
+
+test('each of the first five completed rounds grants one draft skill', () => {
+  const m = newMatch();
+  const draftRounds = [];
+  assert.equal(Object.keys(DRAFT_SKILLS).length, 15);
+  assert.equal(m.canCarry, false);
+  m.phase = 'resolve';
+  finishResolveLocked(m);
+  assert.equal(m.phase, 'enemy_move', 'a round must include both actors');
+  assert.equal(m.skillDraft, null);
+  while (m.round <= 12) {
+    m.turn = 1;
+    m.phase = 'resolve';
+    finishResolveLocked(m);
+    if (m.phase !== 'skill_pick') continue;
+    draftRounds.push(m.round);
+    const { index, choices, remaining } = m.skillDraft;
+    assert.equal(remaining, 30);
+    assert.equal(new Set(choices).size, 3);
+    if (index === 1) assert.equal(choices[0], 'carry');
+    const before = Object.values(m.draftInventory).reduce((a, b) => a + b, 0);
+    m.command({ type: 'choose_skill', draft: index - 1, index: 0 });
+    m.command({ type: 'choose_skill', draft: index, index: 3 });
+    assert.equal(m.phase, 'skill_pick');
+    if (index === 2) {
+      const time = m.time;
+      for (let i = 0; i < 374; i++) m.update(0.08);
+      assert.equal(m.phase, 'skill_pick');
+      assert.equal(m.time, time, 'combat clock stays frozen during the choice');
+      m.update(0.08);
+    } else {
+      m.command({ type: 'choose_skill', draft: index, index: 0 });
+      m.command({ type: 'choose_skill', draft: index, index: 1 });
+    }
+    assert.equal(m.phase, 'player');
+    assert.equal(Object.values(m.draftInventory).reduce((a, b) => a + b, 0), before + 1);
+  }
+  assert.deepEqual(draftRounds, [1, 2, 3, 4, 5]);
+});
+
+test('each draft slot rerolls once without revealing duplicates or resetting the timer', () => {
+  const m = newMatch();
+  m.beginDraftLocked();
+  m.update(0.08);
+  const draft = m.skillDraft;
+  const { index: number, remaining } = draft;
+  const original = [...draft.choices];
+  const shown = new Set(original);
+
+  for (let index = 0; index < original.length; index++) {
+    const before = [...draft.choices];
+    const cmd = { type: 'reroll_skill', draft: number, index, skill: before[index] };
+    m.command({ ...cmd, draft: number + 1 });
+    m.command({ ...cmd, skill: 'invalid' });
+    assert.deepEqual(draft.choices, before);
+    m.command(cmd);
+    assert.equal(draft.remaining, remaining);
+    assert.equal(draft.rerolled[index], true);
+    const replacement = draft.choices[index];
+    assert.ok(DRAFT_SKILLS[replacement] && !shown.has(replacement));
+    shown.add(replacement);
+    for (let other = 0; other < original.length; other++) {
+      if (other !== index) assert.equal(draft.choices[other], before[other]);
+    }
+    m.command({ ...cmd, skill: replacement });
+    assert.equal(draft.choices[index], replacement);
+  }
+
+  const snapshot = m.snapshot().skillDraft;
+  assert.deepEqual(snapshot.rerolled, [true, true, true]);
+  assert.deepEqual(m.draftInventory, {});
+  m.command({ type: 'choose_skill', draft: number, index: 0, skill: original[0] });
+  assert.equal(m.phase, 'skill_pick', 'a stale card click must not select the new card');
+  m.command({ type: 'choose_skill', draft: number, index: 0, skill: snapshot.choices[0] });
+  assert.equal(m.phase, 'player');
+  assert.deepEqual(Object.keys(m.draftInventory), [snapshot.choices[0]]);
+  m.beginDraftLocked();
+  assert.deepEqual(m.skillDraft.rerolled, [false, false, false]);
+});
+
+test('only slots 5–8 are available until the corresponding skill card is picked', () => {
+  const m = newMatch();
+  assert.deepEqual(Object.entries(m.snapshot().skillUses).filter(([, uses]) => uses > 0).map(([id]) => id),
+    ['boost40', 'boost30', 'boost20', 'boost10']);
+  assert.equal(m.healsRemaining, 0);
+  m.command({ type: 'skill', skill: 'scatter' });
+  assert.equal(m.attackStacks, 0);
+  assert.equal(m.stamina, 2000);
+
+  m.beginDraftLocked();
+  m.skillDraft.choices[1] = 'scatter';
+  m.command({ type: 'choose_skill', draft: 1, index: 1, skill: 'scatter' });
+  assert.equal(m.skillUses.scatter, SKILL_USES_PER_ROUND);
+  assert.equal(m.skillUses.extra2, 0);
+  assert.ok(!m.draftPool([]).includes('scatter'), 'unlocked slots no longer occupy card offers');
+  m.command({ type: 'skill', skill: 'scatter' });
+  fireLocked(m, 0, 45, 1000);
+  assert.equal(m.shots.length, 3);
+  beginTurnLocked(m, 0, false);
+  assert.equal(m.skillUses.scatter, SKILL_USES_PER_ROUND);
+  m.command({ type: 'restart' });
+  assert.equal(m.skillUses.scatter, 0);
+});
+
+test('picking a usable draft prop activates it, while a full-health heal is saved', () => {
+  const m = newMatch();
+  const player = m.actors[0];
+  const pick = (id) => {
+    m.beginDraftLocked();
+    m.skillDraft.choices[1] = id;
+    m.command({ type: 'choose_skill', draft: m.skillDraft.index, index: 1, skill: id });
+  };
+  pick('heal500');
+  assert.equal(m.snapshot().draftInventory.heal500, 1);
+  player.hp = 700;
+  m.command({ type: 'use_draft_skill', skill: 'heal500' });
+  assert.equal(player.hp, 1200);
+  assert.equal(m.draftInventory.heal500, 0);
+  pick('heal500');
+  assert.equal(player.hp, 1700, 'a useful heal is applied at the beginning of the new turn');
+  assert.equal(m.stamina, 1850);
+  pick('frost');
+  assert.equal(m.snapshot().ballSkill, 'frost');
+  assert.equal(m.draftInventory.frost, 0);
+  fireLocked(m, 0, 45, 1000);
+  assert.equal(m.shot.ballSkill, 'frost');
+  assert.equal(m.shot.blastRadius, ballFor(DRAFT_SKILLS.frost.ballId).radii);
+});
+
+test('draft tools consume inventory and apply original recovery, stealth, energy and protection', () => {
+  const m = newMatch();
+  const player = m.actors[0];
+  player.hp = 700;
+  for (const id of ['heal500', 'teamHeal', 'hide', 'teamHide', 'rage', 'boost5', 'noHole']) m.draftInventory[id] = 1;
+  const use = (skill) => m.command({ type: 'use_draft_skill', skill });
+  use('heal500');
+  use('heal500');
+  use('teamHeal');
+  assert.equal(player.hp, 1500);
+  assert.equal(m.stamina, 1680);
+  assert.equal(m.phase, 'player');
+  use('hide');
+  assert.equal(player.hiddenTurns, 3);
+  use('teamHide');
+  assert.equal(player.hiddenTurns, 2);
+  const visible = m.enemyTargetLocked().x;
+  player.x += 35;
+  assert.equal(m.enemyTargetLocked().x, visible);
+  use('rage');
+  assert.equal(m.energy, 50);
+  use('boost5');
+  assert.equal(sumBoostPercent(m.selectedBuffs), 0.05);
+  use('noHole');
+  const ground = m.terrain.solidCount();
+  resolveImpactLocked(m, createProjectile({ owner: 1, x: player.x, y: player.y, impact: 'actor' }));
+  assert.equal(m.lastImpact.noHole, true);
+  assert.equal(m.lastImpact.damage, 340);
+  assert.equal(m.terrain.solidCount(), ground);
+  assert.equal(m.enemyTargetLocked().x, player.x, 'being hit reveals the character');
+  beginTurnLocked(m, 0, false);
+  assert.equal(player.noHole, false);
+});
+
+test('draft ice skips two turns, while nuclear and guided shots use their specified effects', () => {
+  const m = newMatch();
+  const enemy = m.actors[1];
+  m.draftInventory.frost = 1;
+  m.command({ type: 'use_draft_skill', skill: 'frost' });
+  assert.ok(fireLocked(m, 0, 45, 1000));
+  assert.equal(m.shot.ballSkill, 'frost');
+  assert.equal(m.shot.blastRadius, 60);
+  const ground = m.terrain.solidCount();
+  const hit = { owner: 0, x: enemy.x, y: enemy.y, impact: 'actor' };
+  resolveImpactLocked(m, createProjectile({ ...hit, ballSkill: 'frost' }));
+  assert.equal(m.lastImpact.status, 'frozen');
+  assert.equal(m.lastImpact.damage, 0);
+  assert.equal(m.terrain.solidCount(), ground);
+  for (let i = 0; i < 2; i++) {
+    beginTurnLocked(m, 1, false);
+    assert.equal(m.phase, 'resolve');
+  }
+  beginTurnLocked(m, 1, false);
+  assert.equal(m.phase, 'enemy_move');
+  assert.equal(enemy.frostTurns, null);
+  enemy.frostTurns = 2;
+  resolveImpactLocked(m, createProjectile(hit));
+  assert.equal(m.lastImpact.status, 'thawed');
+  assert.equal(m.lastImpact.damage, 0);
+
+  beginTurnLocked(m, 0, false);
+  m.draftInventory.nuke = 1;
+  m.draftInventory.guide = 1;
+  for (const skill of ['nuke', 'guide']) m.command({ type: 'use_draft_skill', skill });
+  assert.ok(fireLocked(m, 0, 45, 1000));
+  assert.equal(m.shot.blastRadius, 120);
+  assert.equal(m.shot.craterArt, '4');
+  assert.equal(m.shot.guided, true);
+  resolveImpactLocked(m, createProjectile({ ...hit, guided: true }));
+  assert.equal(m.lastImpact.damage, 170);
+  const projectile = createProjectile({ x: 600, y: 370, vx: 100, vy: 140, guided: true, age: 0.3 });
+  const target = { x: 720, y: 400, alive: true };
+  stepProjectile(projectile, target, { isSolidRect: () => false }, 0);
+  assert.equal(projectile.coasting, true);
+  assert.ok(projectile.vx > 900);
 });
 
 test('async AI solver reproduces the synchronous plan exactly', async () => {
@@ -609,23 +862,83 @@ test('worker timeout falls back to a playable default plan', () => {
   assert.equal(m.aiPlan.force, 1200);
 });
 
+test('charge rises in five seconds, rebounds, and skips when held to zero', () => {
+  assert.deepEqual([0, 4.95, 5, 5.05, 7.5, 10].map(chargeForce), [0, 1980, 2000, 1980, 1000, 0]);
+  const m = newMatch();
+  m.command({ type: 'charge_start', angle: -40, serial: 5 });
+  assert.equal(m.angle, -22.5);
+  m.update(0);
+  assert.equal(m.charging, true);
+  for (let i = 0; i < 125; i++) m.update(PHYSICS_DT);
+  assert.ok(Math.abs(m.force - FORCE_MAX) < 1e-8);
+  m.update(PHYSICS_DT);
+  assert.ok(Math.abs(m.force - 1984) < 1e-8);
+  for (let i = 0; i < 130 && m.charging; i++) m.update(PHYSICS_DT);
+  assert.ok(m.time >= CHARGE_SWEEP_SECONDS * 2 - PHYSICS_DT);
+  assert.equal(m.charging, false);
+  assert.equal(m.turn, 1);
+  assert.equal(m.stats.playerShots, 0);
+});
+
+test('a matching release samples the shared curve and keeps the locked angle', () => {
+  const m = newMatch();
+  m.command({ type: 'charge_start', angle: 90, serial: 5 });
+  m.command({ type: 'aim_absolute', value: 33 });
+  m.energy = ENERGY_MAX;
+  m.command({ type: 'pow' });
+  assert.equal(m.powSelected, true);
+  for (let i = 0; i < 126; i++) m.update(PHYSICS_DT);
+  m.command({ type: 'charge_cancel', serial: 4 });
+  m.command({ type: 'charge_release', value: 5.05, serial: 4 });
+  assert.equal(m.charging, true);
+  m.command({ type: 'charge_release', value: 5.05, serial: 5 });
+  assert.equal(m.lastPower, 1980);
+  assert.equal(m.shots[0].elevation, 90);
+  assert.equal(m.shots[0].pow, true);
+  assert.equal(m.shots[0].craterArt, '391');
+  m.command({ type: 'charge_release', value: 5.05, serial: 5 });
+  assert.equal(m.stats.playerShots, 1);
+  const releaseTicks = Math.round((THROW_RELEASE_SECONDS + CHARGE_RELEASE_HOLD_SECONDS) / PHYSICS_DT);
+  assert.equal(m.actors[0].fireTimer, THROW_ANIM_SECONDS + CHARGE_RELEASE_HOLD_SECONDS);
+  for (let tick = 0; tick < releaseTicks; tick += 1) {
+    assert.equal(m.snapshot().shot, null, 'the projectile is hidden until the full release time');
+    assert.equal(m.shot.age, 0);
+    m.update(PHYSICS_DT);
+  }
+  assert.equal(m.snapshot().shot.force, 1980);
+  assert.equal(m.eventsSince(0).filter((event) => event.type === 'sound' && event.data.name === 'fire').length, 1);
+});
+
+test('charge rejects an out-of-window time and cancels harmlessly', () => {
+  const m = newMatch();
+  m.command({ type: 'charge_start' });
+  m.update(PHYSICS_DT);
+  m.command({ type: 'charge_cancel' });
+  assert.equal(m.charging, false);
+  assert.equal(m.stats.playerShots, 0);
+  m.command({ type: 'charge_start' });
+  m.update(0.08);
+  m.command({ type: 'charge_release', value: 5 });
+  assert.ok(Math.abs(m.lastPower - 32) < 1e-9);
+});
+
 test('adding +2, +1 and scatter fires four three-way attacks in any selection order', () => {
   for (const first of ['extra1', 'extra2', 'scatter']) {
     const rest = ['extra1', 'extra2', 'scatter'].filter((id) => id !== first);
     for (const order of [[first, ...rest], [first, ...rest.reverse()]]) {
-      const m = newMatch();
+      const m = matchWithUnlockedSlots(...order);
       assert.equal(m.stamina, 2000);
+      m.command({ type: 'charge_start', angle: 45, serial: 1 });
+      m.update(PHYSICS_DT);
       for (const skill of order) m.command({ type: 'skill', skill });
       assert.equal(m.stamina, 1670);
-      assert.ok(fireLocked(m, 0, 45, 50));
+      assert.equal(m.charging, true);
+      assert.equal(m.stats.playerShots, 0);
+      m.command({ type: 'charge_release', value: 0.125, serial: 1 });
+      assert.equal(m.lastPower, 50);
       for (let wave = 0; wave < 4; wave++) {
         assert.deepEqual(m.shots.map((p) => p.elevation), [45, 40, 50]);
         assert.deepEqual(m.shots.map((p) => p.slot), [0, 1, 2].map((lane) => 3 * wave + lane));
-        // Even a lethal first wave completes the attack already paid for.
-        if (wave === 0) {
-          m.actors[1].alive = false;
-          m.pendingWinner = 0;
-        }
         for (const shot of m.shots) shot.alive = false;
         finishFlightLocked(m);
       }
@@ -635,12 +948,37 @@ test('adding +2, +1 and scatter fires four three-way attacks in any selection or
   }
 });
 
+test('a lethal shot cancels in-flight shells and queued follow-up waves', () => {
+  const m = matchWithUnlockedSlots('extra2', 'extra1', 'scatter');
+  for (const skill of ['extra2', 'extra1', 'scatter']) m.command({ type: 'skill', skill });
+  const target = m.actors[1];
+  target.hp = 1;
+  assert.equal(fireLocked(m, 0, 45, 1000), true);
+  assert.equal(m.queuedShots.length, 9);
+  m.throwRemaining = 0;
+  Object.assign(m.shots[0], { x: target.x, y: target.y - 7, age: 0.12, vx: 0, vy: 0 });
+  m.update(PHYSICS_DT);
+  assert.equal(m.phase, 'resolve');
+  assert.equal(m.pendingWinner, 0);
+  assert.equal(m.queuedShots.length, 0);
+  assert.equal(m.shots.length, 0);
+  assert.equal(m.actors[0].fireTimer, 0);
+  assert.equal(m.eventsSince(0).filter((e) => e.type === 'fire').length, 1);
+  assert.equal(m.eventsSince(0).filter((e) => e.type === 'impact').length, 1);
+});
+
 test('throw origin turns with the actor, all three lanes release from one hand', () => {
   const a = { x: 500, y: 400, slope: 0 };
   for (const facing of [-1, 1]) {
     for (const angle of [20, 45, 65]) {
       assert.deepEqual(muzzlePoint(a, angle, facing), { x: 500 + facing * 30, y: 380 });
     }
+    const m = newMatch();
+    if (facing < 0) [m.actors[0].x, m.actors[1].x] = [m.actors[1].x, m.actors[0].x];
+    assert.ok(fireLocked(m, 0, 45, 1000));
+    const fire = m.eventsSince(0).find((event) => event.type === 'fire');
+    assert.equal(fire.data.direction, facing);
+    assert.equal(m.shot.direction, facing);
   }
   const box = { x: 500, y: 400 };
   for (const [dx, dy, hit] of [[0,-60,false],[0,-23,false],[0,-22,true],

@@ -9,7 +9,7 @@ const URL = process.env.GAME_URL || 'http://127.0.0.1:8000/?test=1';
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'sbrick-1' } = {}) {
+async function open(browser, { width = 844, height = 390, hasTouch = false, blockAudio = false, breakAudio = false, weapon = 'sbrick-1', enableAudio = true } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1, hasTouch, isMobile: hasTouch });
   const logs = [];
@@ -39,6 +39,7 @@ async function open(browser, { width = 844, height = 390, hasTouch = false, bloc
   await page.evaluate(() => document.querySelector('[data-action="start-battle"]').click());
   await page.waitForFunction(() => window.__GUNNY_HOOKS__?.battleState().active);
   await sleep(500);
+  if (enableAudio) await page.click('#sound');
   if (weapon) {
     await page.evaluate((id) => window.__GUNNY_TEST__.selectWeapon(id), weapon);
     await page.waitForFunction(
@@ -393,10 +394,14 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       await page.close();
     }
 
-    // D. Explicit mute must not block charging or firing.
+    // D. Only the sound button opts in. Muting still allows charge and fire.
     {
-      const { page, logs } = await open(browser);
-      // 音效按钮必须自己管理解锁：首次点「开启音效」不能反过来静音。
+      const { page, logs } = await open(browser, { enableAudio: false });
+      await page.keyboard.press('ArrowUp');
+      const initialAudio = (await snapshot(page)).audio;
+      assert.equal(initialAudio.enabled, false, 'gameplay input must leave audio off');
+      assert.equal(initialAudio.userMuted, true);
+      assert.equal(initialAudio.state, 'none', 'audio context must wait for opt-in');
       await page.click('#sound');
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().audio.enabled === true, { timeout: 5000 });
       assert.equal((await snapshot(page)).audio.userMuted, false, 'first sound click must enable audio');

@@ -9,17 +9,54 @@
  * readable next to their Go counterparts.
  */
 import {
-  BLAST_RADIUS, COUNTDOWN_SECONDS, ENERGY_MAX, ENERGY_PER_HIT,
+  BASE_HIT_DAMAGE, BLAST_RADIUS, COUNTDOWN_SECONDS, DRAFT_INTERVAL, DRAFT_SKILLS, ENERGY_MAX, ENERGY_PER_HIT,
   ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, GROUND_BOTTOM, HEAL_AMOUNT,
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
-  SKILL_DEFS, SKILL_ORDER, SKILL_USES_PER_ROUND, STAMINA_MAX,
+  SKILL_DEFS, STAMINA_MAX,
   THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, WORLD_WIDTH, ballFor, clamp,
-} from './constants.js?v=58';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=58';
-import { resolveHitDamage, sumBoostPercent } from './damage.js?v=58';
-import { makeImpact } from './json.js?v=58';
+} from './constants.js?v=69';
+import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=69';
+import { resolveHitDamage, sumBoostPercent } from './damage.js?v=69';
+import { makeImpact } from './json.js?v=65';
 
-export function fireLocked(m, index, angle, force) {
+/**
+ * One volley's launch plan, shared by fireLocked() and the player-facing
+ * force recommendation (dist/js/ai.js) so both clamp identically:
+ *   1. clamp the BASE angle to the weapon's player range;
+ *   2. add each lane's scatter offset AFTER that clamp (no re-clamp per shell);
+ *   3. clamp every shell's force (safeForce × lane scale) to 1..FORCE_MAX.
+ * Ball radius/crater come from the same BALL_DEFS row (Common, or Special for POW).
+ */
+export function planVolley({ angle, force, weapon, selectedSkill = '', skillPlayed = {}, pow = false, carry = false, ballSkill = null }) {
+  const ball = ballFor(carry ? 3 : DRAFT_SKILLS[ballSkill]?.ballId ?? (pow ? weapon.specialBallId : weapon.ballId));
+  let offsets = [0];
+  let scales = [1];
+  let firedSkill = '';
+  let waves = 1;
+  if (pow && ball.amount > 1) {
+    // SOURCE: BallList Amount=3 POW balls fire the same vector sequentially.
+    waves = ball.amount;
+  } else if (!carry && selectedSkill) {
+    // Gunny AddAttackSpell changes ShootCount; AddBallSpell changes BallCount.
+    const { extra1 = 0, extra2 = 0, scatter = 0 } = skillPlayed;
+    waves += extra1 + 2 * extra2;
+    if (scatter) {
+      offsets = SKILL_DEFS.scatter.offsets;
+      scales = SKILL_DEFS.scatter.forceScales;
+    }
+    firedSkill = scatter ? 'scatter' : selectedSkill;
+  }
+  const safeForce = clamp(force, 1, FORCE_MAX);
+  const baseAngle = clamp(angle, weapon.angleMin, weapon.angleMax);
+  // Every wave reuses these vectors. Recommendations only simulate the first one.
+  const lanes = offsets.map((offset, i) => ({
+    elevation: baseAngle + offset,
+    force: clamp(safeForce * scales[i], 1, FORCE_MAX),
+  }));
+  return { ball, firedSkill, safeForce, baseAngle, lanes, shellCount: waves * lanes.length };
+}
+
+export function fireLocked(m, index, angle, force, holdSeconds = 0) {
   if (m.phase === 'over' || index < 0 || index > 1) return false;
   const a = m.actors[index];
   const target = m.actors[1 - index];
@@ -30,64 +67,41 @@ export function fireLocked(m, index, angle, force) {
   // 弹道方向与 facing 同源：都取「面向对手」。facing 另由
   // Match.syncFacingLocked() 每帧兜底，这里只是开火瞬间的即时保障。
   let direction = 1;
-  if (target.x < a.x) direction = -1;
+  if ((index === 0 ? target : m.enemyTargetLocked()).x < a.x) direction = -1;
   a.facing = direction;
-  a.aimAngle = angle;
-
   const weapon = m.weaponForActor(index);
-  let offsets = [0];
-  let scales = [1];
-  let firedSkill = '';
-  let waves = 1;
   const carry = index === 0 && m.carryArmed && m.canCarry;
-  const pow = index === 0 && !carry && m.powSelected && m.energy >= ENERGY_MAX;
+  const ballSkill = index === 0 ? m.ballSkill : null;
+  const guided = index === 0 && m.guided && !carry && ballSkill !== 'frost';
+  const pow = index === 0 && !carry && !ballSkill && m.powSelected && m.energy >= ENERGY_MAX;
   // SOURCE: bombconfig.xml Common/Special -> BallList.xml. A normal shot uses
   // the weapon's Common ball; POW fires its Special ball. Shell count, blast
-  // radius and crater all come from that BallList row. 伤害不再取 BallList 的
-  // Power：普通命中统一固定 D 点，大招固定额外 +50%（见 damage.js）。
-  let ball = ballFor(weapon.ballId);
-  if (pow) ball = ballFor(weapon.specialBallId);
-  if (carry) {
-    offsets = [0];
-    scales = [1];
-  } else if (pow && ball.amount > 1) {
-    // SOURCE: BallList Amount=3 POW balls fire the same vector sequentially;
-    // every scale must be 1 (a zero-filled slice would clamp the force to 1
-    // and drop the shells straight down).
-    waves = ball.amount;
-  } else if (index === 0 && m.selectedSkill) {
-    // Gunny AddAttackSpell changes ShootCount; AddBallSpell changes BallCount.
-    const { extra1 = 0, extra2 = 0, scatter = 0 } = m.skillPlayed;
-    waves += extra1 + 2 * extra2;
-    if (scatter) {
-      offsets = SKILL_DEFS.scatter.offsets;
-      scales = SKILL_DEFS.scatter.forceScales;
-    }
-    firedSkill = scatter ? 'scatter' : m.selectedSkill;
-  }
+  // radius and crater all come from that BallList row (see planVolley).
+  // 伤害不再取 BallList 的 Power：普通命中统一固定 D 点，大招固定额外 +50%。
+  const plan = planVolley({
+    angle, force, weapon, pow, carry, ballSkill,
+    selectedSkill: index === 0 ? (m.selectedSkill || '') : '',
+    skillPlayed: m.skillPlayed,
+  });
+  const { ball, firedSkill, safeForce, baseAngle, lanes, shellCount } = plan;
+  a.aimAngle = baseAngle;
   // 增伤技能：同一回合多个增伤按百分比相加（不叠乘）。大招的 +50% 在
   // 命中结算时与这里的百分比同池相加。
   const boostPercent = index === 0 ? sumBoostPercent(m.selectedBuffs) : 0;
 
-  const safeForce = clamp(force, 1, FORCE_MAX);
-  const baseAngle = clamp(angle, weapon.angleMin, weapon.angleMax);
   const volleyId = `${m.round}-${m.turn}-${Math.trunc(m.time * 1000)}`;
   const shots = [];
-  const shells = waves * offsets.length;
-  for (let i = 0; i < shells; i += 1) {
-    const lane = i % offsets.length;
-    const elevation = baseAngle + offsets[lane];
-    const scale = scales[lane];
-    const f = clamp(safeForce * scale, 1, FORCE_MAX);
+  for (let i = 0; i < shellCount; i += 1) {
+    const { elevation, force: f } = lanes[i % lanes.length];
     const { x: mx, y: my } = muzzlePoint(a, elevation, direction);
     const { vx, vy } = launch(f, elevation, direction);
     const p = {
       owner: index, x: mx, y: my, prevX: mx, prevY: my, vx, vy, ax: 0, ay: 0,
       age: 0, alive: true, impact: '', direction, elevation, force: f,
-      trail: [{ x: mx, y: my }], volleyId, slot: i, shells,
+      trail: [{ x: mx, y: my }], volleyId, slot: i, shells: shellCount,
       skill: firedSkill, weapon: weapon.id, craterArt: ball.crater,
       blastRadius: ball.radii, boostPercent,
-      pow, carry: false, resolved: false,
+      pow, carry: false, resolved: false, ballSkill, guided,
     };
     if (carry) {
       // BallList ID=3: Crater="" — no crater; the impact translates the owner
@@ -98,10 +112,12 @@ export function fireLocked(m, index, angle, force) {
     shots.push(p);
   }
 
-  m.volleyWidth = offsets.length;
+  m.volleyWidth = lanes.length;
   const activeShots = shots.slice(0, m.volleyWidth);
   m.queuedShots = shots.slice(m.volleyWidth);
   m.volleyTotal = shots.length;
+  m.volleyDamage = 0;
+  m.volleyStatus = null;
   m.shots = activeShots;
   m.shot = activeShots[0];
   m.phase = 'flight';
@@ -113,17 +129,20 @@ export function fireLocked(m, index, angle, force) {
   m.chargeElapsed = 0;
   m.moveDir = 0;
   a.walkDirection = 0;
-  a.fireTimer = THROW_ANIM_SECONDS;
+  a.fireTimer = THROW_ANIM_SECONDS + holdSeconds;
   a.firePow = pow;
-  m.throwRemaining = THROW_RELEASE_SECONDS;
+  m.throwRemaining = THROW_RELEASE_SECONDS + holdSeconds;
   m.lastPower = safeForce;
 
   if (index === 0) {
     m.stats.playerShots += activeShots.length;
+    m.ballSkill = null;
+    m.guided = false;
     if (carry) {
       // One fly per turn: consume the armed shot and availability.
       m.carryArmed = false;
       m.canCarry = false;
+      m.draftInventory.carry = Math.max(0, (m.draftInventory.carry || 0) - 1);
     } else if (pow) {
       m.energy = 0;
       m.powSelected = false;
@@ -143,7 +162,7 @@ export function fireLocked(m, index, angle, force) {
   // ShootSound，避免同一轮把道具音与开火音混用或重复播放。
   const fireEvent = {
     actor: index, x: a.x, y: a.y, angle: baseAngle, force: safeForce,
-    pow, shells: shots.length, volleyId,
+    pow, shells: shots.length, volleyId, direction,
   };
   if (firedSkill) fireEvent.skill = firedSkill;
   fireEvent.weapon = weapon.id;
@@ -153,6 +172,10 @@ export function fireLocked(m, index, angle, force) {
 }
 
 export function updateFlightLocked(m, dt) {
+  if (m.pendingWinner !== null) {
+    finishFlightLocked(m);
+    return;
+  }
   // ShootBombAction.executeImp adds the physical bomb after the throw finishes.
   // Spend only the remainder of this tick on flight, including follow-up volleys.
   if (m.throwRemaining > 0) {
@@ -184,6 +207,10 @@ export function updateFlightLocked(m, dt) {
         p.alive = false;
         p.impact = 'out';
         resolveImpactLocked(m, p);
+      }
+      if (m.pendingWinner !== null) {
+        finishFlightLocked(m);
+        return;
       }
     }
   }
@@ -265,8 +292,13 @@ export function resolveImpactLocked(m, p) {
     let radius = p.blastRadius;
     if (!(radius > 0)) radius = BLAST_RADIUS;
     if (radius >= 60) kind = 'large';
-    const carved = m.terrain.carve(ix, iy, art, kind);
-    impact.removed = carved.removed;
+    const hit = blastHit(target, ix, iy, radius);
+    const hitsTarget = target.alive && (impactType === 'actor' || hit.inRange);
+    // SimpleBomb.BombImp: NoHole belongs to a living actor inside the blast.
+    const protectedGround = m.actors.some((actor) => actor.alive && actor.noHole
+      && (actor === target ? hitsTarget : blastHit(actor, ix, iy, radius).inRange));
+    if (p.ballSkill !== 'frost' && !protectedGround) impact.removed = m.terrain.carve(ix, iy, art, kind).removed;
+    if (protectedGround) impact.noHole = true;
     impact.craterKind = kind;
     impact.craterArt = art;
     for (const a of m.actors) m.refreshSupportLocked(a);
@@ -274,12 +306,24 @@ export function resolveImpactLocked(m, p) {
     // 大招额外 +50%；没有防御/护甲/暴击/幸运/距离衰减。
     // 一颗炮弹只走一次 resolveImpactLocked（p.resolved 守卫），所以同一次
     // 命中事件只结算一次伤害，直接碰撞与爆炸不会重复扣血。
-    const hit = blastHit(target, ix, iy, radius);
-    const damage = hit.inRange && target.alive
-      ? resolveHitDamage({ boostPercent: p.boostPercent || 0, pow: !!p.pow })
-      : 0;
+    let damage = 0;
+    if (hitsTarget && p.ballSkill === 'frost') {
+      target.frostTurns = 2;
+      impact.status = 'frozen';
+    } else if (hitsTarget) {
+      target.hiddenTurns = 0;
+      if (target.frostTurns != null) {
+        target.frostTurns = null;
+        impact.status = 'thawed';
+      } else {
+        damage = resolveHitDamage({ base: p.guided ? BASE_HIT_DAMAGE / 2 : BASE_HIT_DAMAGE, boostPercent: p.boostPercent || 0, pow: !!p.pow });
+      }
+    }
+    if (p.ballSkill) impact.ballSkill = p.ballSkill;
+    if (impact.status) m.volleyStatus = impact.status;
     impact.damage = damage;
     impact.distance = hit.distance;
+    m.volleyDamage += damage;
     if (damage > 0 && target.alive) {
       target.hp -= damage;
       target.flash = 1;
@@ -295,22 +339,17 @@ export function resolveImpactLocked(m, p) {
       // SOURCE: the original Flash build has no standalone "hit" SoundID —
       // the explosion sample IS the hit feedback. The old browser-only synth
       // chime was invented and is deliberately removed.
-      if (target.hp <= 0) {
-        target.hp = 0;
-        target.alive = false;
-        target.falling = false;
-        target.vy = 0;
-        m.pendingWinner = p.owner;
-        m.emit('sound', { name: 'death' });
-      }
+      if (target.hp <= 0) m.defeatLocked(target);
     }
     m.emit('sound', { name: 'explosion', weapon: p.weapon, pow: !!p.pow, carry: !!p.carry });
   } else {
     m.emit('sound', { name: 'out' });
   }
-  if (p.owner === 0) {
-    if (impact.damage > 0) {
-      m.lastPlayerSummary = `第 ${m.round} 回合 · 命中 ${impact.damage} 伤害`;
+  if (p.owner === 0 && !target.fellOut) {
+    if (m.volleyDamage > 0) {
+      m.lastPlayerSummary = `第 ${m.round} 回合 · 命中 ${m.volleyDamage} 伤害`;
+    } else if (m.volleyStatus) {
+      m.lastPlayerSummary = m.volleyStatus === 'frozen' ? '冰弹命中 · 对手冻结' : '命中 · 冰冻已解除';
     } else {
       m.lastPlayerSummary = `第 ${m.round} 回合 · 未命中`;
     }
@@ -334,7 +373,7 @@ export function launchQueuedShotLocked(m) {
   else m.stats.enemyShots += m.shots.length;
   const fireEvent = {
     actor: p.owner, x: p.x, y: p.y, angle: p.elevation, force: p.force,
-    pow: p.pow, shells: p.shells, shell: p.slot, followup: true, volleyId: p.volleyId,
+    pow: p.pow, shells: p.shells, shell: p.slot, followup: true, volleyId: p.volleyId, direction: p.direction,
   };
   if (p.skill) fireEvent.skill = p.skill;
   fireEvent.weapon = p.weapon;
@@ -345,8 +384,9 @@ export function launchQueuedShotLocked(m) {
 export function finishFlightLocked(m) {
   if (m.phase !== 'flight') return;
   const next = m.queuedShots[0];
-  if (next && m.actors[next.owner].alive && launchQueuedShotLocked(m)) return;
-  let shotCount = m.volleyTotal;
+  if (m.pendingWinner === null && next && m.actors.every((actor) => actor.alive) && launchQueuedShotLocked(m)) return;
+  if (m.pendingWinner !== null) for (const actor of m.actors) actor.fireTimer = 0;
+  let shotCount = m.volleyTotal - m.queuedShots.length;
   if (shotCount === 0) shotCount = m.shots.length;
   m.shot = null;
   m.shots = [];
@@ -357,7 +397,9 @@ export function finishFlightLocked(m) {
   m.timer = RESOLVE_DELAY;
   m.refreshSupportLocked(m.actors[0]);
   m.refreshSupportLocked(m.actors[1]);
-  m.emit('volley-resolve', { pendingWinner: m.pendingWinner, shots: shotCount });
+  const event = { pendingWinner: m.pendingWinner, shots: shotCount, damage: m.volleyDamage };
+  if (m.volleyStatus) event.status = m.volleyStatus;
+  m.emit('volley-resolve', event);
 }
 
 export function finishResolveLocked(m) {
@@ -378,7 +420,10 @@ export function finishResolveLocked(m) {
     return;
   }
   const next = 1 - m.turn;
-  if (next === 0) m.round += 1;
+  if (next === 0) {
+    if (m.round % DRAFT_INTERVAL === 0 && m.beginDraftLocked()) return;
+    m.round += 1;
+  }
   beginTurnLocked(m, next, true);
 }
 
@@ -400,6 +445,21 @@ export function beginTurnLocked(m, index, rollWind) {
   }
   // 换回合时立刻按双方当前位置重算朝向，与 Match.syncFacingLocked() 同源。
   m.syncFacingLocked?.();
+  const actor = m.actors[index];
+  actor.noHole = false;
+  actor.hiddenTurns = Math.max(0, (actor.hiddenTurns || 0) - 1);
+  if (actor.frostTurns != null) {
+    actor.frostTurns -= 1;
+    if (actor.frostTurns >= 0) {
+      m.phase = 'resolve';
+      m.timer = HEAL_DELAY;
+      m.countdown = 0;
+      m.showCountdown = false;
+      m.emit('toast', { text: index === 0 ? '冰冻中，本回合跳过' : '对手冰冻，跳过行动' });
+      return;
+    }
+    actor.frostTurns = null;
+  }
   m.previousWind = m.wind;
   if (rollWind && !m.fixedWind) {
     const next = m.nextWind();
@@ -411,14 +471,16 @@ export function beginTurnLocked(m, index, rollWind) {
     m.phase = 'player';
     m.timer = 0;
     m.healsRemaining = HEALS_PER_ROUND;
-    for (const id of SKILL_ORDER) m.skillUses[id] = SKILL_USES_PER_ROUND;
+    m.refreshSkillUsesLocked();
     m.skillPlayed = {};
     m.attackStacks = 0;
     m.selectedSkill = '';
     m.selectedBuffs = [];
     m.powSelected = false;
     m.carryArmed = false;
-    m.canCarry = true;
+    m.canCarry = (m.draftInventory.carry || 0) > 0;
+    m.ballSkill = null;
+    m.guided = false;
     // Every player turn starts with the full pool (2000). It is not a
     // carry-over resource: adding a slice per turn made the number drift up
     // over a long match, so the turn start now resets instead of accumulating.
@@ -448,22 +510,28 @@ export function canHealLocked(m) {
   return m.phase === 'player' && !m.charging && p.alive && m.healsRemaining > 0 && p.hp < p.maxHp;
 }
 
-export function healLocked(m) {
-  if (!canHealLocked(m)) return false;
+export function recoverHealthLocked(m, requested, consumesTurn) {
   const p = m.actors[0];
-  const amount = Math.min(HEAL_AMOUNT, p.maxHp - p.hp);
+  const amount = Math.min(requested, p.maxHp - p.hp);
   if (amount <= 0) return false;
   p.hp += amount;
   p.flash = 0.5;
-  m.healsRemaining -= 1;
   m.stats.playerHeals += 1;
   m.stats.playerHealed += amount;
+  const event = { amount, hp: p.hp, maxHp: p.maxHp, heals: m.healsRemaining };
+  if (!consumesTurn) event.consumesTurn = false;
+  m.emit('heal', event);
+  m.emit('sound', { name: 'heal' });
+  return true;
+}
+
+export function healLocked(m) {
+  if (!canHealLocked(m)) return false;
+  m.healsRemaining -= 1;
   m.energy = Math.min(ENERGY_MAX, m.energy + ENERGY_PER_HEAL);
   m.charging = false;
   m.moveDir = 0;
   m.phase = 'heal';
   m.timer = HEAL_DELAY;
-  m.emit('heal', { amount, hp: p.hp, maxHp: p.maxHp, heals: m.healsRemaining });
-  m.emit('sound', { name: 'heal' });
-  return true;
+  return recoverHealthLocked(m, HEAL_AMOUNT, true);
 }

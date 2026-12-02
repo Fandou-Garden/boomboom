@@ -4,8 +4,8 @@
  * Search policy is a NEW addition (the original checkout has no aiming AI), but
  * it runs against the same source ballistics, so a fixed seed reproduces it.
  */
-import { clamp } from './constants.js?v=58';
-import { muzzlePoint, simulateShot } from './physics.js?v=58';
+import { clamp } from './constants.js?v=69';
+import { muzzlePoint, simulateShot } from './physics.js?v=69';
 
 function scoreCandidate(shooter, target, terrain, wind, angle, force, direction, maxSeconds, forceMax) {
   const { x: mx, y: my } = muzzlePoint(shooter, angle, direction);
@@ -67,17 +67,24 @@ export function chooseShotInRange(shooter, target, wind, terrain, rng, startAngl
   };
 }
 
+/** 机器人搜索区间：原版角度范围，不随玩家可调范围的扩大而变（Rust 搜索拒绝 < 0°）。 */
+export function searchAngleRange(weapon) {
+  return [weapon.searchAngleMin ?? weapon.angleMin, weapon.searchAngleMax ?? weapon.angleMax];
+}
+
 export function chooseShotForWeapon(shooter, target, wind, terrain, rng, weapon, maxSeconds, forceMax) {
+  const [angleMin, angleMax] = searchAngleRange(weapon);
   return chooseShotInRange(
     shooter, target, wind, terrain, rng,
-    weapon.startAngle, weapon.angleMin, weapon.angleMax, maxSeconds, forceMax,
+    weapon.startAngle, angleMin, angleMax, maxSeconds, forceMax,
   );
 }
 
 export function solveShotForWeapon(shooter, target, wind, terrain, weapon, maxSeconds, forceMax) {
+  const [angleMin, angleMax] = searchAngleRange(weapon);
   return solveShotInRange(
     shooter, target, wind, terrain,
-    weapon.startAngle, weapon.angleMin, weapon.angleMax, maxSeconds, forceMax,
+    weapon.startAngle, angleMin, angleMax, maxSeconds, forceMax,
   );
 }
 

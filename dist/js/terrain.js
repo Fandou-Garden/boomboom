@@ -11,7 +11,7 @@
  * BaseBomb.DigMap() removes a pre-authored crater shape. The browser keeps an
  * original Gunny crater bitmap as the base and adds seeded lobes.
  */
-import { WORLD, TERRAIN } from './config.js?v=58';
+import { WORLD, TERRAIN } from './config.js?v=72';
 import { buildExplosionShape, explosionSeed } from './explosion.js?v=53';
 
 export const SOLID_ALPHA_THRESHOLD = TERRAIN.solidAlphaThreshold;
@@ -288,19 +288,18 @@ export class Terrain {
     return chunk.mask[ly * chunk.w + lx] === 1;
   }
 
-  /** Conservative 6×6-style BombObject rectangle check. */
+  /** Same pixel test as the battle mask, including corners and thin ledges. */
   isSolidRect(x, y, width, height) {
     const x0 = Math.floor(x);
     const y0 = Math.floor(y);
     const x1 = Math.floor(x + width - 1);
     const y1 = Math.floor(y + height - 1);
-    const step = Math.max(1, Math.floor(Math.min(width, height) / 2));
-    for (let py = y0; py <= y1; py += step) {
-      for (let px = x0; px <= x1; px += step) {
+    for (let py = y0; py <= y1; py += 1) {
+      for (let px = x0; px <= x1; px += 1) {
         if (this.isSolid(px, py)) return true;
       }
     }
-    return this.isSolid(x1, y1) || this.isSolid(x0, y1) || this.isSolid(x1, y0);
+    return false;
   }
 
   /** Projectile probe: center + eight perimeter samples, not a single pixel. */
@@ -561,14 +560,9 @@ export class Terrain {
       sctx.globalCompositeOperation = 'source-over';
       chunk.holeCtx.drawImage(this.scratch, 0, 0);
 
-      // Actual cut. destination-out keeps the authored bitmap's antialiased
-      // edge; the mask is refreshed from these pixels below. Clipped above the
-      // source bedrock floor so the arena bottom can never be dug through.
+      // Each chunk clips the cut to its own bounds.
       tctx.save();
       tctx.translate(-chunk.x, -chunk.y);
-      tctx.beginPath();
-      tctx.rect(x0, y0, x1 - x0 + 1, Math.min(y1, WORLD.bedrockY - 1) - y0 + 1);
-      tctx.clip();
       tctx.globalCompositeOperation = 'destination-out';
       tctx.drawImage(art.shape, drawX, drawY, drawW, drawH);
       for (const c of shape.circles) {
@@ -642,21 +636,16 @@ export class Terrain {
     const bits = art.maskBits;
     const w = mask.width;
     const h = mask.height;
-    const x0 = Math.trunc(cx - w / 2);
-    const y0 = Math.trunc(cy - h / 2);
+    const x0 = Math.trunc(cx) - Math.trunc(w / 2);
+    const y0 = Math.trunc(cy) - Math.trunc(h / 2);
     const x1 = x0 + w - 1;
     const y1 = y0 + h - 1;
     const affected = this._affectedChunks(x0, y0, x1, y1);
     if (!affected.length) return { removed: 0, bounds: null };
-    // Protect the source bedrock floor: clip the erase to rows above bedrockY.
-    const cutBottom = Math.min(y1, WORLD.bedrockY - 1);
     for (const chunk of affected) {
       const ctx = chunk.ctx;
       ctx.save();
       ctx.translate(-chunk.x, -chunk.y);
-      ctx.beginPath();
-      ctx.rect(x0, y0, x1 - x0 + 1, cutBottom - y0 + 1);
-      ctx.clip();
       ctx.globalCompositeOperation = 'destination-out';
       ctx.drawImage(mask, x0, y0);
       ctx.restore();
@@ -666,7 +655,7 @@ export class Terrain {
       const lx0 = Math.max(0, x0 - chunk.x);
       const ly0 = Math.max(0, y0 - chunk.y);
       const lx1 = Math.min(chunk.w - 1, x1 - chunk.x);
-      const ly1 = Math.min(chunk.h - 1, cutBottom - chunk.y);
+      const ly1 = Math.min(chunk.h - 1, y1 - chunk.y);
       if (lx1 < lx0 || ly1 < ly0) continue;
       // The cut draws a binary 0/255 alpha mask, so the resulting pixel is
       // solid iff the crater bit is 0 and the old pixel was solid. Applying

@@ -182,9 +182,13 @@ try {
   });
   await sleep(250);
   check('结算可翻牌', await page.evaluate(() =>
-    document.querySelectorAll('#cardsRow .result-card.is-flipped').length >= 2));
+    document.querySelectorAll('#cardsRow .result-card.is-picked').length === 2
+    && !document.querySelector('#cardsRow .result-card.is-preview')));
+  await page.evaluate(() => document.querySelector('#cardsRow .result-card:enabled')?.click());
+  check('选满后揭晓整盘，已选卡与展示卡区分', await page.evaluate(() =>
+    document.querySelectorAll('#cardsRow .result-card.is-picked:disabled').length === 3
+    && document.querySelectorAll('#cardsRow .result-card.is-preview:disabled').length === 6));
   await page.evaluate(() => {
-    document.querySelector('#cardsRow .result-card:not(.is-flipped)')?.click();
     document.getElementById('claimReward').click();
     document.getElementById('resultReplay').click();
   });

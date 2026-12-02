@@ -9,9 +9,9 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
   if (typeof Worker !== 'function' || window.__GUNNY_SEARCH__) return null;
   const response = await fetch(`data/${mapId}.fore.map?v=53`);
   if (!response.ok) throw new Error(`recommendation map: HTTP ${response.status}`);
-  const map = new Uint8Array(await response.arrayBuffer());
+  const map = await response.arrayBuffer();
   if (!isCurrent()) return null;
-  const worker = new Worker(new URL('./search-worker.js?v=58', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./search-worker.js?v=72', import.meta.url), { type: 'module' });
   const state = {
     ready: false, recSeq: 0, hashSeq: 0, applied: 0,
     pendingRec: new Map(), pendingHash: new Map(),
@@ -19,16 +19,17 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
 
   const sync = (craters = getCraters() || []) => {
     if (!state.ready) return;
-    const list = craters.map((c) => ({ x: c.x, y: c.y, art: c.art, kind: c.kind }));
-    const reset = list.length < state.applied;
-    const delta = reset ? list : list.slice(state.applied);
-    if (!reset && delta.length === 0) return;
-    state.applied = list.length;
-    worker.postMessage({ type: 'craters', reset, list: delta });
+    if (craters.length === state.applied) return;
+    const reset = craters.length < state.applied;
+    const list = craters.slice(reset ? 0 : state.applied).map(({ x, y, artId, kind }) => ({
+      x, y, art: artId, kind,
+    }));
+    state.applied = craters.length;
+    worker.postMessage({ type: 'craters', reset, list });
   };
 
   const fail = (reason) => {
-    console.warn('recommendation worker disabled, keeping in-thread search', reason);
+    console.warn('recommendation worker disabled', reason);
     state.ready = false;
     if (window.__GUNNY_SEARCH__?.worker === worker) delete window.__GUNNY_SEARCH__;
     for (const done of state.pendingRec.values()) done(null);
@@ -92,7 +93,6 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
     },
   };
 
-  const copy = map.slice();
-  worker.postMessage({ type: 'init', ai: false, mapId, map: copy.buffer }, [copy.buffer]);
+  worker.postMessage({ type: 'init', ai: false, mapId, map }, [map]);
   return window.__GUNNY_SEARCH__;
 }
