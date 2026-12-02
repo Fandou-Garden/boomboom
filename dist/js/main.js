@@ -1,10 +1,10 @@
 import { RenderQuality } from './render-quality.js?v=1';
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=58';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=59';
 import { loadImage, Terrain } from './terrain.js?v=58';
-import { RemoteMatch } from './net-client.js?v=58';
+import { RemoteMatch } from './net-client.js?v=59';
 import { Renderer } from './renderer.js?v=58';
 import { Camera, projectPoint } from './camera.js?v=58';
-import { InputController } from './input.js?v=53';
+import { InputController } from './input.js?v=59';
 import { solvePerfect } from './ai.js?v=58';
 import { muzzlePoint, simulateShot, segmentTerrainHit } from './physics.js?v=58';
 import { getMap, resolveMapId } from './maps.js?v=53';
@@ -29,7 +29,7 @@ const els = {
   recenter: $('recenter'), elevationNote: $('elevationNote'), lastShot: $('lastShot'),
   angle: $('angle'), angleNote: $('angleNote'), joystick: $('joystick'),
   forcePct: $('forcePct'), forceRaw: $('forceRaw'), chargeTrack: $('chargeTrack'),
-  chargeFill: $('chargeFill'), chargeThumb: $('chargeThumb'), powerText: $('powerText'),
+  chargeThumb: $('chargeThumb'), powerText: $('powerText'),
   aimStatus: $('aimStatus'), recommendMarker: $('recommendMarker'), lastPowerMarker: $('lastPowerMarker'),
   recommendBand: $('recommendBand'), recommendText: $('recommendText'), lastPowerText: $('lastPowerText'),
   fire: $('fire'), fireLabel: $('fireLabel'),
@@ -140,7 +140,7 @@ function newMatchId() {
 }
 
 const uiCache = {
-  phase: '', angle: null, forcePct: null, wind: null, hp: [null, null], distance: null,
+  phase: '', angle: null, forcePct: null, fillPct: null, wind: null, hp: [null, null], distance: null,
   elevation: null, note: '', disabled: null, charging: null, round: null, turn: '',
   fireLabel: '', countdown: null, countdownSecond: null, lastPower: undefined, recommendKey: '',
   selectedSkill: undefined, skillUses: '', powSelected: null, powPct: null,
@@ -745,7 +745,7 @@ function applyPlayerControls(dt) {
   // 排进事件队列，一次性回调就会「补跳」好几度；这里摊到多帧，次数不丢。
   const taps = input?.consumeAngleTaps?.(CONTROLS.angleTapMaxPerFrame) || 0;
   if (taps) game.setAngle(taps * CONTROLS.angleTapStep);
-  const aim = input?.getAimDirection() || 0;
+  const aim = input?.getAimDirection(CONTROLS.angleHoldDelayMs) || 0;
   // Taps and held input share one budget, including slow mobile frames.
   const aimBudget = Math.max(0, (CONTROLS.angleTapMaxPerFrame - Math.abs(taps)) * CONTROLS.angleTapStep);
   if (aim) game.setAngle(aim * Math.min(aimBudget, CONTROLS.angleSpeed * dt));
@@ -1138,7 +1138,8 @@ function syncUI() {
   const e = game.enemy;
   const phase = game.phase;
   const wind = game.wind.value;
-  const pct = Math.round(game.force / PHYSICS.forceMax * 100);
+  const fillPct = game.force / PHYSICS.forceMax * 100;
+  const pct = Math.round(fillPct);
 
   if (uiCache.hp[0] !== p.hp) {
     els.hpBar0.style.width = `${Math.max(0, p.hp / p.maxHp * 100)}%`;
@@ -1201,9 +1202,11 @@ function syncUI() {
     uiCache.forcePct = pct;
     setText(els.forcePct, pct);
     els.fire.style.setProperty('--charge', `${pct}%`);
-    els.chargeFill.style.width = `${pct}%`;
-    els.chargeTrack.style.setProperty('--charge', `${pct}%`);
     els.chargeTrack.setAttribute('aria-valuenow', String(pct));
+  }
+  if (uiCache.fillPct !== fillPct) {
+    uiCache.fillPct = fillPct;
+    els.chargeTrack.style.setProperty('--charge', `${fillPct}%`);
   }
   const roundedForce = Math.round(game.force);
   setText(els.forceRaw, `力度 ${roundedForce} / ${PHYSICS.forceMax}`);

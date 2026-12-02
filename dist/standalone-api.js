@@ -5,7 +5,7 @@
  * compiled to WASM. The Go HTTP server remains the source of truth for
  * local/online play; this path only runs on static hosting.
  */
-import { GunnyEngine } from './js/engine/index.js?v=58';
+import { GunnyEngine } from './js/engine/index.js?v=59';
 
 const API_COMMAND = '/api/command';
 const MAP_IDS = ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192', '1049'];

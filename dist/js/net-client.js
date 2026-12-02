@@ -5,7 +5,7 @@
  * snapshot and sends intent commands over HTTP; server events arrive through
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
-import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=58';
+import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=59';
 import { solveForceForAngle } from './ai.js?v=58';
 import { muzzlePoint } from './physics.js?v=58';
 
@@ -636,7 +636,9 @@ export class RemoteMatch {
   }
 
   forceForElapsed(elapsedSeconds) {
-    return clamp(elapsedSeconds * PHYSICS.chargeRate, 0, PHYSICS.forceMax);
+    const ramp = Math.max(0, elapsedSeconds) * PHYSICS.chargeRate;
+    if (ramp <= PHYSICS.forceMax) return ramp;
+    return Math.max(0, 2 * PHYSICS.forceMax - ramp);
   }
 
   _post(body) {

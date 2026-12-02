@@ -14,7 +14,7 @@ import {
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
-} from './constants.js?v=58';
+} from './constants.js?v=59';
 import { nextWind, muzzlePoint } from './physics.js?v=58';
 import { GoRand } from './rng.js?v=53';
 import { chooseShotForWeapon, triangularNoise } from './ai.js?v=58';

@@ -1,4 +1,4 @@
-import { STAMINA_MAX } from './engine/constants.js?v=58';
+import { CHARGE_RATE, FORCE_MAX, STAMINA_MAX } from './engine/constants.js?v=59';
 
 /**
  * Central configuration for Gunny Wind Arena.
@@ -41,7 +41,7 @@ export const PHYSICS = Object.freeze({
   dt: 1 / 25,
 
   // SOURCE: Player.FORCE_MAX / EnergyView.FORCE_MAX.
-  forceMax: 2000,
+  forceMax: FORCE_MAX,
 
   // SOURCE: LoadMapsItems.xml, Item ID=1156, Weight=10.
   mapGravity: 10,
@@ -65,11 +65,8 @@ export const PHYSICS = Object.freeze({
   // SOURCE: ShootImp() uses velocity = force * cos/sin(angle), scale 1.0.
   forceToVelocity: 1.0,
 
-  // SOURCE: EnergyView SHOOT_FORCE_STEP=20 per ENTER_FRAME (30 fps), clamps
-  // SOURCE: EnergyView.calcForce() — force rises 20/frame (30fps), reverses
-  // (dir = -1) at FORCE_MAX and drains back; draining to 0 while still held
-  // skips the turn. 20 * 30 = 600 force units per second.
-  chargeRate: 600,
+  // The HUD follows the same charge rate as the battle engine.
+  chargeRate: CHARGE_RATE,
 
   maxFlightSeconds: 14,
 });
@@ -217,16 +214,15 @@ export const CONTROLS = Object.freeze({
   // SOURCE: Player.MOVE_SPEED=2, GameLiving.stepX=3 at ~30 fps => ~90 px/s.
   moveSpeed: 90,
   // NEW continuous hold controls.
-  angleSpeed: 42,
+  angleSpeed: 16,
+  angleHoldDelayMs: 240,
   angleTapStep: 1,
   // 调角连点在帧循环里每帧最多消化几档。卡顿恢复时把「排队的点击」摊到
   // 多帧，既保留用户真实点击次数，也不会一帧跳好几度。
   angleTapMaxPerFrame: 2,
-  // SOURCE: EnergyView increments 20 force per frame and clamps at 2000.
-  // The browser reads the same linear wall-clock ramp; there is no rebound.
-  chargeSweepSeconds: 100 / 30,
+  chargeSweepSeconds: FORCE_MAX / CHARGE_RATE,
   // NEW desktop mouse scrub gestures (pixels → degrees).
-  angleDragPerPixel: 0.55,
+  angleDragPerPixel: 0.25,
   minFireForce: 20,
   // NEW: prevents a ghost shot if a pointer is cancelled immediately.
   minChargeSeconds: 0.08,

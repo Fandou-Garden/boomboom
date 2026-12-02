@@ -51,6 +51,7 @@ export class InputController {
     this.onUserGesture = onUserGesture;
     this.canAcceptInput = canAcceptInput;
     this.angleScrubSurface = angleScrubSurface;
+    this.lastAimPressAt = 0;
     this.sources = new Map();
     this.activePointers = new Map();
     this.angleDrag = null;
@@ -217,6 +218,7 @@ export class InputController {
 
   /** 记录一次调角连点（+1 上 / -1 下），由帧循环批量消费。 */
   _queueAngleTap(dir) {
+    this.lastAimPressAt = performance.now();
     // 只保留净档数并做上限保护：极端连点也不会让队列无限长、更不会在卡顿
     // 恢复后补跳几十度。±24 档 ≈ 单帧最多消化 2 档时的 12 帧，足够跟手。
     const next = this.pendingAngleTaps + dir;
@@ -245,7 +247,8 @@ export class InputController {
     return (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0);
   }
 
-  getAimDirection() {
+  getAimDirection(holdDelayMs = 0) {
+    if (holdDelayMs && performance.now() - this.lastAimPressAt < holdDelayMs) return 0;
     return (this.isHeld('up') ? 1 : 0) - (this.isHeld('down') ? 1 : 0);
   }
 

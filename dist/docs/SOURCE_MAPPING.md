@@ -18,7 +18,7 @@
 | `SelfPlayerWalkAction.as#execute`：`KeyboardManager.isDown(A/←)` 持续成立时反复 `getNextWalkPoint()` | 按住键持续移动，每步检查地形 | `input.js#getMoveDirection` 持续状态 → Go `match.go#MoveActor` |
 | `LocalPlayer.as#gunAngle` 被 `armMinAngle/armMaxAngle` 夹紧（223–233、263–275 行） | 武器角度上下限来自数据库 | `Match#setAngle` 夹紧 `CONTROLS.angleMin/angleMax` |
 | `PowerStrip.as` | **体力/能量条**，显示 `self.energy`，不是开炮力度 | 未使用；记录此项是为了纠正容易混淆的调用链 |
-| `EnergyView.as`：`FORCE_MAX=2000`、`SHOOT_FORCE_STEP=20`、`calcForce()` 每帧 `_force += dir*20` | 真正的蓄力条 | `CONTROLS.chargeRate=640/s`（约 20/帧@30fps）；HUD 显示 0–2000 与百分比 |
+| `EnergyView.as`：`FORCE_MAX=2000`、`SHOOT_FORCE_STEP=20`、`calcForce()` 每帧 `_force += dir*20` | 真正的蓄力条 | `CHARGE_RATE=400/s`（5 秒满力，随后回落）；HUD 显示 0–2000 与百分比 |
 | `EnergyView.as#__enterFrame` 检测空格按住；`sendShootAction(force)` | 按住蓄力、松开发射 | `input.js` 按住 pointer / Space，Go `match.go#StartCharge/ReleaseCharge` |
 | `GameLocalPlayer.as#__shootTimer` → `calcBombAngle()` → `GameInSocketOut.sendGameCMDShoot` | 发送 x,y,force,angle | `createProjectile()` 使用相同 force/角度概念 |
 | `GameView.as` 监听 `LIVING_CHAGEANGLE`、`ArrowView.as` 显示扇形瞄准 | 角度实时反馈 | `#angle` 数字 + `Renderer#_drawActor` 的武器仰角；预测线已关闭 |
@@ -115,7 +115,7 @@ return (float)num2 / 10f;
 | 人物直击 | 脚底相对矩形 (-15,-20,30,30)，弹体 6×6 | `Player.cs`、`BombObject.MoveTo`、`Map.FindPhysicalObjects` |
 | `CONTROLS.angleMin/angleMax` | `15/65` | **SOURCE** `WeaponInfo.as` 读取 `ItemTemplate.Property5/6`；`TemplateAlllist.xml` TemplateID=70322 为 `15/65` |
 | `CONTROLS.moveSpeed` | `90 px/s` | **PORT** `Player.MOVE_SPEED=2`、`GameLiving.stepX=3/stepY=7` 约 90 px/s |
-| `CONTROLS.chargeRate` | `600/s` | **PORT** `EnergyView` 每帧 +20，约 600/s@30fps（服务端同样 600） |
+| `CHARGE_RATE` | `400/s` | **PORT** 共享引擎与 HUD 使用 5 秒满力的节奏 |
 | `WORLD.pixelsPerMetre` | `20` | **NEW** 仅用于 HUD 的米制显示，不参与物理 |
 | `WIND.initialAbsMax` | `2.5` | **NEW** 开局风可见；`GetNextWind` 本身仍为 SOURCE |
 | `AI.*` | 见配置 | **NEW** 电脑求解与噪声参数 |

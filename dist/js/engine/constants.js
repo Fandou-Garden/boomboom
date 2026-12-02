@@ -112,7 +112,7 @@ export const MOVE_SPEED = 90.0;
 export const MOVE_STEP_X = 3;
 export const MOVE_STEP_Y = 7;
 
-export const CHARGE_RATE = 600.0;
+export const CHARGE_RATE = 400; // Five seconds from zero to full power.
 export const MIN_FIRE_FORCE = 20.0;
 export const MIN_CHARGE_SECONDS = 0.08;
 

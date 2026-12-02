@@ -342,8 +342,8 @@
         const { dataApi } = await import('./js/data-api.js?v=53');
         await dataApi.init();
         window.__GUNNY_BACKEND__ = dataApi.isServer() ? 'node' : 'js';
-        if (!dataApi.isServer()) await import('./standalone-api.js?v=58');
-        const { boot } = await import('./js/main.js?v=58');
+        if (!dataApi.isServer()) await import('./standalone-api.js?v=59');
+        const { boot } = await import('./js/main.js?v=59');
         await boot();
       } catch (error) {
         document.getElementById('loading').classList.add('is-hidden');
