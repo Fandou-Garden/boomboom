@@ -20,6 +20,7 @@ import path from 'node:path';
 
 import { WEAPON_DEFS, BALL_DEFS, WEAPON_ORDER, appliancePicForTemplate } from '../dist/js/engine/constants.js';
 import { BALL_ASSETS } from '../dist/js/ball-assets.js';
+import { EFFECT_ATLASES } from '../dist/js/effect-atlases.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -55,9 +56,9 @@ test('八把武器的每个美术引用都存在且大小写完全一致', () =>
     for (const rel of [w.icon, w.hold[0], w.hold[1], w.show, w.projectileArt, w.specialProjectileArt]) {
       if (!existsExactCase(rel)) missing.push(`${id}: ${rel}`);
     }
-    for (const rel of [w.explosionArt, w.specialExplosionArt]) {
-      const frames = files(rel, (name) => name.endsWith('.png'));
-      if (frames.length !== 51) missing.push(`${id}: ${rel} 帧数 ${frames.length}（应为 51）`);
+    for (const key of [w.bombPartical, w.specialBombPartical]) {
+      const atlas = EFFECT_ATLASES[key];
+      if (!atlas || !existsExactCase(atlas.src) || atlas.frames.length !== 51) missing.push(`${id}: 图集 ${key}`);
     }
   }
   assert.deepEqual(missing, [], `缺失资源：\n${missing.join('\n')}`);
@@ -115,8 +116,19 @@ test('四组 blastOutMovie 爆炸动画各 51 帧，且 manifest 记录原始符
     assert.ok(entry, `manifest 缺 explosion ${id}`);
     assert.equal(entry.frames, 51, `explosion ${id} 帧数`);
     assert.equal(entry.symbol, `blastOutMovie${id}`, `explosion ${id} 符号`);
-    const dir = `assets/balls/boom-${id}`;
-    assert.equal(files(dir, (name) => name.endsWith('.png')).length, 51, `${dir} 帧数`);
+    const source = path.join(ROOT, entry.sourceFrames);
+    assert.equal(readdirSync(source).filter((name) => name.endsWith('.png')).length, 51, `${source} 帧数`);
+    assert.equal(EFFECT_ATLASES[id].fps, entry.fps);
+  }
+});
+
+test('飞行弹两组图集保留原帧数、速度和透明边框的锚点', () => {
+  for (const [id, frames, anchor] of [['3', 15, [161.5, 91]], ['teleport', 14, [62, 279 * 0.82]]]) {
+    const atlas = EFFECT_ATLASES[id];
+    assert.ok(existsExactCase(atlas.src));
+    assert.equal(atlas.frames.length, frames);
+    assert.equal(atlas.fps, 24);
+    assert.deepEqual(atlas.anchor, anchor);
   }
 });
 

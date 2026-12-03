@@ -83,10 +83,13 @@ export function createProjectile(overrides = {}) {
 
 // Player.cs sets a 30×30 rectangle at (-15,-20) relative to the feet.
 // BombObject.MoveTo intersects it with the 6×6 shell at each sampled point.
+const PLAYER_HIT_RECT = { x: -15, y: -20, w: 30, h: 30 };
+
 export function intersectsPlayer(x, y, target) {
   const dx = Math.trunc(x) - Math.trunc(target.x);
   const dy = Math.trunc(y) - Math.trunc(target.y);
-  return dx > -18 && dx < 18 && dy > -23 && dy < 13;
+  const rect = target.hitRect || PLAYER_HIT_RECT;
+  return dx > rect.x - 3 && dx < rect.x + rect.w + 3 && dy > rect.y - 3 && dy < rect.y + rect.h + 3;
 }
 
 /**
@@ -166,7 +169,10 @@ export function simulateShot(originX, originY, angle, force, direction, wind, ta
     hitActor: false, hitGround: false, outOfWorld: false,
   };
   let centerY = 0;
-  if (target) centerY = target.y - 5;
+  if (target) {
+    const rect = target.hitRect || PLAYER_HIT_RECT;
+    centerY = target.y + rect.y + rect.h / 2;
+  }
   const maxSteps = Math.ceil(maxSeconds / PHYSICS_DT);
   for (let step = 0; step < maxSteps && p.alive; step += 1) {
     stepProjectile(p, target, terrain, wind);
@@ -191,10 +197,11 @@ export function simulateShot(originX, originY, angle, force, direction, wind, ta
  * 高低差与边缘爆炸下比「脚底 y−38 当中心」更贴近原版。
  */
 export function boundDistance(target, impactX, impactY) {
-  const x0 = Math.trunc(target.x) - 15;
-  const y0 = Math.trunc(target.y) - 20;
-  const x1 = x0 + 30;
-  const y1 = y0 + 30;
+  const rect = target.hitRect || PLAYER_HIT_RECT;
+  const x0 = Math.trunc(target.x) + rect.x;
+  const y0 = Math.trunc(target.y) + rect.y;
+  const x1 = x0 + rect.w;
+  const y1 = y0 + rect.h;
   let best = Infinity;
   const top = (y0 - impactY) ** 2;
   const bottom = (y1 - impactY) ** 2;
@@ -217,4 +224,8 @@ export function boundDistance(target, impactX, impactY) {
 export function blastHit(target, impactX, impactY, radius) {
   const distance = boundDistance(target, impactX, impactY);
   return { distance, inRange: distance < radius };
+}
+
+export function blocksCrater(actor, x, y, radius, direct = false) {
+  return actor.alive !== false && actor.noHole && (direct || blastHit(actor, x, y, radius).inRange);
 }

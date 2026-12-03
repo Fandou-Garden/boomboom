@@ -278,7 +278,9 @@ def main() -> None:
         if sprite is None:
             manifest["missing"].append(f"blastOutMovie{partical} in {swf.name}")
             continue
-        out_dir = balls_out / f"boom-{partical}"
+        # Blast frame exports are the lossless atlas sources, outside runtime dist.
+        source_frames = f"art-source/ball-animation-frames/boom-{partical}"
+        out_dir = REPO / source_frames
         frames = frames_of(sprite)
         for i, p in enumerate(frames, 1):
             copy(p, out_dir / f"f{i:03d}.png")
@@ -287,7 +289,7 @@ def main() -> None:
             "symbol": sprite.name.split("_", 3)[-1],
             "frames": len(frames),
             "fps": swf_frame_rate(swf),
-            "dir": f"assets/balls/boom-{partical}",
+            "sourceFrames": source_frames,
         }
 
     # ---------------------------------------------------------------- 坑洞

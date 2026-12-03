@@ -117,7 +117,7 @@ try {
     const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
     const reqs = []; page.on('request', (r) => reqs.push(new URL(r.url()).pathname));
     await page.goto(`${base}/?test=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.waitForFunction(() => document.querySelectorAll('#ddtMapGrid .ddt-map').length === 12, { timeout: 30000 });
+    await page.waitForSelector('.room-map-select', { visible: true });
     await page.waitForFunction(() => !!window.__GUNNY_TEST__?.battleState, { timeout: 30000 });
     await sleep(400);
 
@@ -126,6 +126,9 @@ try {
     check('房间：进房后尚未进入战斗（terrain/renderer/game 均未建）',
       bs0.active === false && !bs0.terrainLoaded && !bs0.rendererLoaded && !bs0.gameReady, JSON.stringify(bs0));
     check('房间：进房阶段无任何完整地图资源请求', heavyOf(reqs).length === 0, heavyOf(reqs).join(',') || 'none');
+    check('房间：打开选图前不请求地图封面', reqs.every((url) => !/map-\d+-thumb\.jpg/.test(url)));
+    await page.click('.room-map-select');
+    await page.waitForFunction(() => document.querySelectorAll('#ddtMapGrid .ddt-map').length === 12);
 
     // 连续点 A、B、C：只切高亮 + 预览，不重载、不加载完整资源。
     reqs.length = 0;
@@ -140,6 +143,7 @@ try {
     check('房间：点 A/B/C 不整页重载', page.url() === urlBefore, page.url());
 
     // 开始战斗：资源就绪后才开局计时，且只加载 C 的完整资源。
+    await page.click('#roomMapPicker .cmp-ok');
     reqs.length = 0;
     await page.click('[data-action="start-battle"]');
     await waitPhase(page);

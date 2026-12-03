@@ -41,6 +41,9 @@ app.use(express.static(config.distRoot, {
     // 曾出现「线上已是新版、手机仍是旧渲染」的争议，这里从响应头彻底关掉。
     if (/\.(html|js|css|webmanifest)$/.test(filePath)) {
       res.setHeader('Cache-Control', 'no-store');
+    } else if (path.dirname(filePath) === path.join(config.distRoot, 'assets', 'balls', 'atlases')
+      && /-[\da-f]{12}\.webp$/.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     }
   },
 }));

@@ -23,9 +23,10 @@ const MIME = {
   '.json': 'application/json', '.mp3': 'audio/mpeg', '.wasm': 'application/wasm',
 };
 
+let failFrame = true;
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, 'http://local').pathname);
-  if (pathname.endsWith('assets/room/room-frame.png')) { res.writeHead(404); res.end('not found'); return; }
+  if (failFrame && pathname.endsWith('assets/room/room-frame.png')) { res.writeHead(404); res.end('not found'); return; }
   const file = path.resolve(DIST, pathname === '/' ? 'index.html' : pathname.slice(1));
   if (!file.startsWith(`${DIST}${path.sep}`)) { res.writeHead(403); res.end('forbidden'); return; }
   fs.readFile(file, (error, data) => {
@@ -57,6 +58,14 @@ try {
   check('fatal 文案提示检查部署路径与文件名大小写', /检查部署路径与文件名大小写/.test(info.text), info.text.slice(0, 80));
   check('fatal 文案包含失败的文件名', /room-frame\.png/.test(info.text), info.text.slice(0, 120));
   check('重试按钮 #fatalRetry 存在', info.retry);
+  check('素材失败时房间层仍未显示', await page.$eval('#ddtServerLayer', (el) => el.hidden));
+  failFrame = false;
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+    page.click('#fatalRetry'),
+  ]);
+  await page.waitForSelector('#ddtServerLayer:not([hidden])', { visible: true });
+  check('素材恢复后点击重试进入完整房间', await page.$eval('#fatal', (el) => el.hidden));
 
   await browser.close();
   server.close();

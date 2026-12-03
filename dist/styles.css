@@ -1437,7 +1437,7 @@ svg { display: block; }
   overflow: hidden;
   background-color: #fff0d5;
   background-image:
-    url('assets/ui/load-retro-bg.png'),
+    url('assets/ui/load-retro-bg.webp'),
     linear-gradient(45deg, rgba(238, 194, 116, .08) 25%, transparent 25%, transparent 75%, rgba(238, 194, 116, .08) 75%),
     linear-gradient(-45deg, rgba(238, 194, 116, .08) 25%, transparent 25%, transparent 75%, rgba(238, 194, 116, .08) 75%);
   background-size: auto 100%, 160px 160px, 160px 160px;
@@ -2143,6 +2143,9 @@ svg { display: block; }
 }
 .joy-center b { color: #f2fff4; text-shadow: 0 2px 7px rgba(0, 0, 0, 0.9); }
 .joy-center em { color: #c9e6d0; }
+
+/* 房间和续领结算在战场之外，战斗 HUD 的 CSS 图片留到首次开战。 */
+.app:not(.has-battle-assets) > :is(.topbar, .minimap-panel, .controls) { display: none; }
 
 /* --- 原版力度条：EnergyView 的金属刻度底、金红填充、浅红上一发、红三角游标 --- */
 .power-track {

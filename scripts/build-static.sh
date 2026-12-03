@@ -8,5 +8,5 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OUT="${1:-$ROOT/gunny-static.zip}"
 rm -f "$OUT"
-(cd "$ROOT/dist" && zip -qr "$OUT" . -x '.*' -x '*/.*' -x 'wasm/game.wasm' -x 'wasm/wasm_exec.js' -x 'offline-api.js')
+(cd "$ROOT/dist" && zip -qr "$OUT" . -x '.*' -x '*/.*' -x 'screenshots/*' -x 'wasm/game.wasm' -x 'wasm/wasm_exec.js' -x 'offline-api.js')
 echo "STATIC ARCHIVE: $OUT"

@@ -95,10 +95,10 @@ python3 scripts/extract_weapon_assets.py            # 重新导出并写 manifes
 | 飞行弹体 321/331/381/391…（16 个） | `bomb/blastout/blastout<ID>.swf`（部分文件是 `blastOut<ID>.swf`，见 §5） | `bullet<ID>` | `assets/balls/bullet-<ID>.png` | 1 帧 |
 | 出手贴图 | 同上 | `shootMovie<ID>` | `assets/balls/shoot-<ID>.png` | 1 帧 |
 | 出手火花 | 同上 | `fla.dianqikaipao_6` / `fla.banzhuankaipao_6` | `assets/balls/shoot-<ID>/000..050.png` | 51 帧 / 25fps |
-| 命中爆炸 321 | `bomb/bullet/bullet321.swf` | `blastOutMovie321` | `assets/balls/boom-321/000..050.png` | 51 帧 / 24fps |
-| 命中爆炸 331 | `bomb/bullet/bullet331.swf` | `blastOutMovie331` | `assets/balls/boom-331/…` | 51 帧 / 24fps |
-| 命中爆炸 381 | `bomb/bullet/bullet381.swf` | `blastOutMovie381` | `assets/balls/boom-381/…` | 51 帧 / 24fps |
-| 命中爆炸 391 | `bomb/bullet/bullet391.swf` | `blastOutMovie391` | `assets/balls/boom-391/…` | 51 帧 / 24fps |
+| 命中爆炸 321 | `bomb/bullet/bullet321.swf` | `blastOutMovie321` | `art-source/ball-animation-frames/boom-321/` | 51 帧 / 24fps |
+| 命中爆炸 331 | `bomb/bullet/bullet331.swf` | `blastOutMovie331` | `art-source/ball-animation-frames/boom-331/` | 51 帧 / 24fps |
+| 命中爆炸 381 | `bomb/bullet/bullet381.swf` | `blastOutMovie381` | `art-source/ball-animation-frames/boom-381/` | 51 帧 / 24fps |
+| 命中爆炸 391 | `bomb/bullet/bullet391.swf` | `blastOutMovie391` | `art-source/ball-animation-frames/boom-391/` | 51 帧 / 24fps |
 | 挖坑 | `bomb/crater/<Crater>/crater.png` + `craterBrink.png` | —（位图） | `assets/crater-<ID>.png` + `assets/craterbrink-<ID>.png` | 1 帧 |
 | 房间图标 | `arm/<Pic>/1/icon.png` | —（位图） | `assets/weapon-<key>.png` | 78×78 |
 | 角色手持 | `arm/<Pic>/1/{0,1}/game.png` | —（13×3 图集） | `assets/arm/<key>-hold-{0,1}.png` | 1482×285 |
@@ -110,6 +110,8 @@ python3 scripts/extract_weapon_assets.py            # 重新导出并写 manifes
 `assets/balls/manifest.json` 是机器可读的对照表，包含每个 Ball 的
 `swf / fps / symbol / frames / file|dir`，以及 `sourceShape`/`sourceBrink`
 的**原始大小写路径**。
+
+`scripts/build_battle_atlases.py` 读取 `sourceFrames` 下的原帧，为运行时生成 `dist/assets/balls/atlases/` 下的无损图集和 `effect-atlases.js`。
 
 ## 5. macOS 大小写陷阱（真实差异，不是假设）
 

@@ -341,8 +341,6 @@ for (const id of Object.keys(WEAPON_DEFS)) {
   w.specialProjectileArt = `assets/balls/bullet-${w.specialBallId}.png`;
   w.bombPartical = ballFor(w.ballId).bombPartical;
   w.specialBombPartical = ballFor(w.specialBallId).bombPartical;
-  w.explosionArt = `assets/balls/boom-${w.bombPartical}`;
-  w.specialExplosionArt = `assets/balls/boom-${w.specialBombPartical}`;
 }
 
 export function weaponFor(id) {

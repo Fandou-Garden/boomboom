@@ -6,7 +6,7 @@
  * SSE. Local physics remains only for the non-firing aim recommendation.
  */
 import { WORLD, PHYSICS, CONTROLS, BATTLE } from './config.js?v=72';
-import { solveForceForAngle } from './ai.js?v=72';
+import { solveForceForAngle } from './ai.js?v=76';
 import { muzzlePoint } from './physics.js?v=72';
 
 import { THROW_ANIM_SECONDS, chargeForce } from './engine/constants.js?v=69';
@@ -25,10 +25,11 @@ function signTo(fromX, toX) {
 }
 
 export class RemoteMatch {
-  constructor({ terrain, onEvent = () => {}, lowPower = false } = {}) {
+  constructor({ terrain, onEvent = () => {}, lowPower = false, expectedScene = null } = {}) {
     this.terrain = terrain;
     this.onEvent = onEvent;
     this.lowPower = lowPower;
+    this.expectedScene = expectedScene;
 
     this.phase = 'loading';
     this.turn = 0;
@@ -155,7 +156,14 @@ export class RemoteMatch {
     this._disposed = true;
     this._commandAbort?.abort();
     window.clearTimeout(this._readyTimer);
+    this._readyReject?.(new DOMException('战斗已离开', 'AbortError'));
+    this._readyResolve = this._readyReject = null;
     this._source?.close();
+    this._source = null;
+    this._pendingState = null;
+    this._eventQueue.length = 0;
+    this.terrain = null;
+    this.onEvent = () => {};
     this.connected = false;
   }
 
@@ -167,10 +175,12 @@ export class RemoteMatch {
     }
     this._source = new EventSource('/api/events');
     this._source.addEventListener('open', () => {
+      if (this._disposed) return;
       this.connected = true;
       this.connectionError = '';
     });
     this._source.addEventListener('state', (event) => {
+      if (this._disposed) return;
       // 只覆盖、不排队：解析放在这里（轻），状态应用到帧循环里做（重）。
       try {
         // 覆盖前先记一笔：这条被合并掉的历史快照不会再去驱动任何动作。
@@ -185,6 +195,7 @@ export class RemoteMatch {
       }
     });
     this._source.addEventListener('game', (event) => {
+      if (this._disposed) return;
       try {
         this._enqueueGameEvent(JSON.parse(event.data));
       } catch (error) {
@@ -192,6 +203,7 @@ export class RemoteMatch {
       }
     });
     this._source.addEventListener('error', () => {
+      if (this._disposed) return;
       this.connected = false;
       this.connectionError = '战斗引擎连接中断，正在重连…';
       if (this.phase === 'loading') {
@@ -240,7 +252,11 @@ export class RemoteMatch {
 
   _applyState(ev) {
     const s = ev?.data;
-    if (!s || !Array.isArray(s.actors) || s.actors.length < 2) return;
+    if (!s || s.phase === 'idle' || !Array.isArray(s.actors) || s.actors.length < 2) return;
+    const scene = this.expectedScene;
+    if (scene && (s.battleId !== scene.battleId || s.mapId !== scene.mapId
+      || (s.pve?.dungeonId ?? null) !== scene.dungeonId
+      || (s.pve?.stageId ?? null) !== scene.stageId)) return;
     const now = performance.now();
     this.phase = s.phase;
     this.turn = s.turn;
@@ -262,7 +278,7 @@ export class RemoteMatch {
     this.enemy = s.actors[1];
     for (let i = 0; i < this.actors.length; i += 1) {
       const actor = this.actors[i];
-      const prev = prevActors[i];
+      const prev = prevActors[i]?.id === actor.id ? prevActors[i] : null;
       // Date the throw from the same snapshot that supplies the projectile.
       // A delayed SSE fire event must not replay an already released throw.
       this.actorAnim[i].fireAt = actor.fireTimer > 0
@@ -398,6 +414,7 @@ export class RemoteMatch {
       window.clearTimeout(this._readyTimer);
       this._readyResolve?.();
       this._readyResolve = null;
+      this._readyReject = null;
     }
   }
 
@@ -499,7 +516,7 @@ export class RemoteMatch {
     // 前两者驱动提示，pve_stage 让前端只换场景，不另开一条 battle。
     if (type === 'toast' || type === 'sound' || type === 'skill-select' || type === 'weapon-select' || type === 'pow-select'
       || type === 'volley-resolve' || type === 'fallout' || type === 'wind' || type === 'carry' || type === 'translate'
-      || type === 'pve_attack' || type === 'pve_phase' || type === 'pve_stage') {
+      || type === 'pve_attack' || type === 'pve_phase' || type === 'pve_stage' || type === 'pve_stage_error') {
       this.onEvent(type, data);
     }
   }
@@ -693,6 +710,9 @@ export class RemoteMatch {
   _post(body) {
     const send = () => {
       if (this._disposed) return null;
+      // A direction is continuous input. An older queued direction should
+      // never move the actor after the player has let go or reversed it.
+      if (body.type === 'move' && body.dir !== this._lastMoveDir) return null;
       const controller = this._commandAbort = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? window.setTimeout(() => controller.abort(), 4000) : 0;
       return fetch('/api/command', {
@@ -1032,18 +1052,20 @@ export class RemoteMatch {
   recommendationKey() {
     const powActive = this.powSelected && this.energy >= BATTLE.energyMax;
     return [this.round, this.angle, this.wind.value, this.angleMin, this.angleMax,
-      this.player?.x, this.player?.y, this.player?.slope, this.enemy?.x, this.enemy?.y,
+      this.player?.x, this.player?.y, this.player?.slope, this.enemy?.id, this.enemy?.x, this.enemy?.y,
       this._appliedCraters, this.weapon, this.trajectorySkill || '-', this.selectedBuffs.join(','),
       this.skillPlayed?.extra1 || 0, this.skillPlayed?.extra2 || 0,
-      this.ballSkill, this.guided, this.enemy?.frostTurns,
+      this.ballSkill, this.guided, this.enemy?.frostTurns, this.player?.noHole, this.enemy?.noHole,
       this.carryArmed ? 'carry' : powActive ? 'pow' : '-'].join('|');
   }
 
   recommendationRequest() {
     const powActive = this.powSelected && this.energy >= BATTLE.energyMax;
     return {
-      shooter: { x: this.player.x, y: this.player.y, slope: this.player.slope || 0 },
-      target: { x: this.enemy.x, y: this.enemy.y, alive: this.enemy.alive, frostTurns: this.enemy.frostTurns },
+      shooter: { x: this.player.x, y: this.player.y, slope: this.player.slope || 0,
+        alive: this.player.alive, noHole: this.player.noHole },
+      target: { x: this.enemy.x, y: this.enemy.y, alive: this.enemy.alive,
+        frostTurns: this.enemy.frostTurns, hitRect: this.enemy.hitRect, noHole: this.enemy.noHole },
       wind: this.wind.value,
       angle: this.angle,
       skill: this.trajectorySkill || null,

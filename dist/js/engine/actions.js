@@ -10,12 +10,12 @@
  */
 import {
   BASE_HIT_DAMAGE, BLAST_RADIUS, COUNTDOWN_SECONDS, DRAFT_INTERVAL, DRAFT_SKILLS, ENERGY_MAX, ENERGY_PER_HIT,
-  ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, GROUND_BOTTOM, HEAL_AMOUNT,
+  ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, HEAL_AMOUNT,
   HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, STAMINA_MAX,
-  THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, WORLD_WIDTH, ballFor, clamp,
+  THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, ballFor, clamp,
 } from './constants.js?v=69';
-import { blastHit, launch, muzzlePoint, stepProjectile } from './physics.js?v=69';
+import { blastHit, blocksCrater, launch, muzzlePoint, stepProjectile } from './physics.js?v=76';
 import { resolveHitDamage, sumBoostPercent } from './damage.js?v=69';
 import { makeImpact } from './json.js?v=65';
 
@@ -71,7 +71,7 @@ export function fireLocked(m, index, angle, force, holdSeconds = 0) {
   a.facing = direction;
   const weapon = m.weaponForActor(index);
   const carry = index === 0 && m.carryArmed && m.canCarry;
-  const ballSkill = index === 0 ? m.ballSkill : null;
+  const ballSkill = index === 0 ? m.ballSkill : m.aiPlan?.pveAction?.ballSkill ?? null;
   const guided = index === 0 && m.guided && !carry && ballSkill !== 'frost';
   const pow = index === 0 && !carry && !ballSkill && m.powSelected && m.energy >= ENERGY_MAX;
   // SOURCE: bombconfig.xml Common/Special -> BallList.xml. A normal shot uses
@@ -142,7 +142,7 @@ export function fireLocked(m, index, angle, force, holdSeconds = 0) {
       // One fly per turn: consume the armed shot and availability.
       m.carryArmed = false;
       m.canCarry = false;
-      m.draftInventory.carry = Math.max(0, (m.draftInventory.carry || 0) - 1);
+      if (!m.pve) m.draftInventory.carry = Math.max(0, (m.draftInventory.carry || 0) - 1);
     } else if (pow) {
       m.energy = 0;
       m.powSelected = false;
@@ -226,23 +226,19 @@ export function updateFlightLocked(m, dt) {
   if (!alive) finishFlightLocked(m);
 }
 
-function resolveCarryImpactLocked(m, p, ix, iy, impactType) {
+function resolveCarryImpactLocked(m, p, ix, iy) {
   const owner = m.actors[p.owner];
   let tx = ix;
   let ty = iy;
-  if (impactType === 'ground' || impactType === 'actor') {
-    const length = Math.hypot(p.vx, p.vy);
-    if (length > 0.0001) {
-      tx -= (p.vx / length) * 5;
-      ty -= (p.vy / length) * 5;
-    }
+  const length = Math.hypot(p.vx, p.vy);
+  if (length > 0.0001) {
+    tx -= (p.vx / length) * 5;
+    ty -= (p.vy / length) * 5;
   }
-  const lx = Math.trunc(Math.round(clamp(tx, 70, WORLD_WIDTH - 70)));
-  let landY;
+  const lx = Math.round(clamp(tx, 0, m.terrain.width - 1));
   const fromY = Math.trunc(Math.max(0, Math.min(m.terrain.height - 1, ty - 8)));
-  let g = m.terrain.findGroundY(lx, fromY, m.terrain.height - 1);
-  if (!g.ok) g = m.terrain.findGroundY(lx, 0, m.terrain.height - 1);
-  landY = g.ok ? g.y : GROUND_BOTTOM;
+  const g = m.terrain.findGroundY(lx, fromY, m.terrain.height - 1);
+  const landY = g.ok ? g.y : ty;
   if (owner && owner.alive) {
     owner.x = lx;
     owner.y = landY;
@@ -276,8 +272,12 @@ export function resolveImpactLocked(m, p) {
   p.x = ix;
   p.y = iy;
   if (p.carry) {
-    resolveCarryImpactLocked(m, p, ix, iy, impactType);
-    return;
+    // SimpleBomb.FlyoutMap only emits FLY_OUT. Translation is a landed bomb action.
+    if (impactType !== 'out' && iy > 10 && p.age > PHYSICS_DT) {
+      resolveCarryImpactLocked(m, p, ix, iy);
+      return;
+    }
+    impactType = 'out';
   }
   const target = m.actors[1 - p.owner];
   const impact = makeImpact({
@@ -295,8 +295,8 @@ export function resolveImpactLocked(m, p) {
     const hit = blastHit(target, ix, iy, radius);
     const hitsTarget = target.alive && (impactType === 'actor' || hit.inRange);
     // SimpleBomb.BombImp: NoHole belongs to a living actor inside the blast.
-    const protectedGround = m.actors.some((actor) => actor.alive && actor.noHole
-      && (actor === target ? hitsTarget : blastHit(actor, ix, iy, radius).inRange));
+    const protectedGround = m.actors.some((actor) =>
+      blocksCrater(actor, ix, iy, radius, actor === target && impactType === 'actor'));
     if (p.ballSkill !== 'frost' && !protectedGround) impact.removed = m.terrain.carve(ix, iy, art, kind).removed;
     if (protectedGround) impact.noHole = true;
     impact.craterKind = kind;
@@ -411,6 +411,7 @@ export function finishResolveLocked(m) {
     m.showCountdown = false;
     return;
   }
+  if (m.pve && m.pendingWinner === 0 && m.actors[0].alive && m.advancePveLocked()) return;
   if (m.pendingWinner !== null) {
     m.winner = m.pendingWinner;
     m.phase = 'over';
@@ -486,7 +487,7 @@ export function beginTurnLocked(m, index, rollWind) {
     m.selectedBuffs = [];
     m.powSelected = false;
     m.carryArmed = false;
-    m.canCarry = (m.draftInventory.carry || 0) > 0;
+    m.canCarry = !!m.pve || (m.draftInventory.carry || 0) > 0;
     m.ballSkill = null;
     m.guided = false;
     // Every player turn starts with the full pool (2000). It is not a

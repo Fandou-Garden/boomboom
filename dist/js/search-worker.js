@@ -16,8 +16,8 @@
  * itself, so the deterministic wind/AI random stream is unchanged.
  */
 import { loadTerrainFromBytes } from './engine/terrain.js?v=61';
-import { solveShotForWeapon } from './engine/ai.js?v=69';
-import { solveForceForAngle } from './ai.js?v=72';
+import { solveShotForWeapon } from './engine/ai.js?v=73';
+import { solveForceForAngle } from './ai.js?v=76';
 import { encodeTerrainRuns, loadWasmSearch, solveWasmShot } from './search-wasm.js?v=69';
 
 let terrain = null;

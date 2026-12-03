@@ -18,14 +18,26 @@
  *    1/2 号强化石槽、3 神恩符槽、4 幸运符槽在单机规则下置灰禁用。
  */
 import { dataApi } from './data-api.js?v=53';
-import { BUILD_VERSION } from './config.js?v=72';
+import { BUILD_VERSION } from './config.js?v=76';
 import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
 import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS, PLAYER_NAME } from './engine/constants.js?v=69';
 import { loadSave } from './save.js?v=53';
 import { enableBonusDraw, openCardBag } from './bonus-cards.js?v=65';
 import {
-  PVE_DUNGEON_ID, firstPveStage, getPveStage,
-} from './engine/pve.js?v=72';
+  PVE_DUNGEONS, PVE_DUNGEON_ID, firstPveStage, nextPveStage,
+} from './engine/pve.js?v=76';
+import { skinAssets, normalizeSkinId } from './skins.js?v=4';
+
+const SKIN_KEY = 'boomboom.skin.v1';
+function readSkinId() {
+  try { return normalizeSkinId(JSON.parse(localStorage.getItem(SKIN_KEY) || '""')); }
+  catch { return 'default'; }
+}
+function writeSkinId(id) {
+  const next = normalizeSkinId(id);
+  localStorage.setItem(SKIN_KEY, JSON.stringify(next));
+  return next;
+}
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -165,6 +177,7 @@ function buildLayer() {
   const layer = document.createElement('div');
   layer.id = 'ddtServerLayer';
   layer.className = 'ddt-layer';
+  layer.hidden = true;
   layer.innerHTML = `
     <!-- 经典对战房间：布局按 Gunny room.xml 组件坐标。
          素材为 room.swf 经 FFDec 导出（dist/assets/room/），越南语文案已擦除并改为中文 DOM。
@@ -181,7 +194,12 @@ function buildLayer() {
       <div class="room-seats">
         <div class="room-seat is-host">
           <img class="room-seat-bg" src="assets/room/seat-red.png?v=37" alt="">
-          <div class="room-seat-avatar"><img src="assets/ui/room-character.png?v=37" alt=""></div>
+          <div class="room-seat-avatar"><img id="ddtSkinFigure" alt=""></div>
+          <div class="room-skin-picker" id="ddtSkinPicker" role="group" aria-label="选择角色">
+            <button type="button" class="room-skin-btn is-active" data-action="skin" data-skin="default">默认</button>
+            <button type="button" class="room-skin-btn" data-action="skin" data-skin="22">22</button>
+            <button type="button" class="room-skin-btn" data-action="skin" data-skin="33">33</button>
+          </div>
           <div class="room-seat-name" id="ddtPlayerName">${PLAYER_NAME}</div>
           <div class="room-seat-equip" id="ddtEquipped"></div>
           <span class="room-seat-host" title="房主">房主</span>
@@ -231,18 +249,20 @@ function buildLayer() {
         <img class="v-l" src="assets/room/viewer-l.png?v=37" alt="">
         <span class="v-m"></span>
         <img class="v-r" src="assets/room/viewer-r.png?v=37" alt="">
-        <img class="v-close" src="assets/room/viewer-close.png?v=37" alt="观战位空缺">
+        <img class="v-close" src="assets/room/viewer-close.png" alt="观战位空缺">
       </div>
 
       <div class="room-actions">
         <button class="room-start" type="button" data-action="start-battle">
           <span class="room-start-label">开始战斗</span>
         </button>
-        <!-- 房间只列入当前真正可玩的副本；魔蚁之巢等未实现项不出现。 -->
-        <button class="room-pve" type="button" data-action="start-pve"
-                title="普通难度：巴罗夫 → 国王 → 胜利翻牌；杂兵关/联机/多难度首期省略">
-          啵咕王城 · 双首领
-        </button>
+        <div class="room-pve-controls">
+          <select id="roomDungeon" aria-label="选择单人副本">
+            ${Object.values(PVE_DUNGEONS).map((dungeon) =>
+              `<option value="${dungeon.id}">${dungeon.label} · ${dungeon.subtitle.split(' · ')[0]}</option>`).join('')}
+          </select>
+          <button class="room-pve" type="button" data-action="start-pve">进入副本</button>
+        </div>
         <button class="room-cards ddt-btn ddt-btn-continue" type="button"
                 data-action="continue-cards" hidden>继续翻牌</button>
       </div>
@@ -317,22 +337,22 @@ function buildLayer() {
         <div class="ddt-forge-rule-top" id="ddtForgeRuleTop"></div>
         <div class="ddt-forge-body">
           <div class="ddt-strength-stage" id="ddtStrengthStage">
-            <img class="ddt-strength-bg" src="assets/forge/store-strength-bg.jpg?v=53" alt="原版强化台背景" draggable="false">
+            <img class="ddt-strength-bg" data-src="assets/forge/store-strength-bg.jpg?v=53" alt="原版强化台背景" draggable="false">
             <div class="ddt-strength-cells" id="ddtStrengthCells"></div>
             <div class="ddt-success-rate" id="ddtSuccessRate"></div>
             <button class="ddt-strength-btn" type="button" data-action="strengthen" id="ddtStrengthBtn"
                     aria-label="确认强化" title="确认强化（原版 store.StrengthBtn）">
-              <img src="assets/forge/btn-strength.png?v=53" alt="">
+              <img data-src="assets/forge/btn-strength.png?v=53" alt="">
             </button>
             <div class="ddt-forge-result-art" id="ddtForgeResultArt" hidden></div>
           </div>
           <aside class="ddt-forge-side">
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-equip.png?v=53" alt="">装备栏（点击放入 5 号槽）</h3>
+              <h3><img data-src="assets/forge/tab-equip.png?v=53" alt="">装备栏（点击放入 5 号槽）</h3>
               <div class="ddt-forge-weapons" id="ddtForgeWeapons"></div>
             </div>
             <div class="ddt-forge-col">
-              <h3><img src="assets/forge/tab-prop.png?v=53" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
+              <h3><img data-src="assets/forge/tab-prop.png?v=53" alt="">道具栏（点击放入选中槽 / 拖到槽位）</h3>
               <div class="ddt-forge-bag" id="ddtForgeBag"></div>
             </div>
             <div class="ddt-forge-col ddt-forge-detail">
@@ -422,6 +442,14 @@ function renderRoom(room) {
     record(`装备 · ${room.equipped.label}`);
   }
   paintWalletChips(room.wallet);
+  const skin = skinAssets(readSkinId());
+  const figure = $('ddtSkinFigure');
+  if (figure && figure.getAttribute('src') !== skin.room) figure.src = skin.room;
+  for (const btn of document.querySelectorAll('#ddtSkinPicker [data-skin]')) {
+    const active = btn.dataset.skin === skin.id;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
   $('ddtPlayerName').textContent = room.playerName || PLAYER_NAME;
   $('ddtWallet').innerHTML = `
     <span class="ddt-chip"><img src="assets/ui/icon-gold.png?v=53" alt=""><b>${fmt(room.wallet.coins)}</b><small>金币</small></span>
@@ -432,13 +460,47 @@ function renderRoom(room) {
     <div class="ddt-equipped-name">${esc(room.equipped.label)} <span>+${room.equipped.level}</span></div>
     <div class="ddt-attr">基础伤害 ${fmt(room.equipped.attackPrecise ?? room.equipped.attack)} · 强化等级 +${room.equipped.level}</div>`;
 
-  // 贴身道具 3 格（RoomPropCell Z/X/C）：本轮不实现道具系统，
-  // 保持原版空格外观（不把背包材料塞进贴身道具位）。
-  // 地图选择：一次渲染全部地图卡片，封面同步加载（无 loading="lazy"）。
-  // 卡片严格对齐原版 BaseMapItem：130×49 底图 mapItemBgAsset + 铺满的缩略图
-  // samll_map_s.jpg + 143×62 选中框 mapItemSelectedAsset（外扩 8px），卡片本身无文字。
-  // 点卡片只高亮当前项并更新 roomMapThumb / 右侧预览，完整战斗资源等到开始战斗。
+  // 战斗道具箱格子 = 武器格（本轮唯一可用的第二个功能）：
+  // 图标优先原版房间持武图，点击直接切换装备（WeaponInfo / RoomPlayerItem 语义）。
+  let previousFamily = '';
+  $('ddtWeaponList').innerHTML = `
+    <div class="ddt-weapon-row">${room.weapons.map((w) => {
+      const icon = weaponIconOf(w);
+      const family = w.label.split('（')[0];
+      const heading = family === previousFamily ? '' : `<b class="room-weapon-family">${esc(family)}</b>`;
+      previousFamily = family;
+      return `${heading}
+      <button class="ddt-weapon ${w.equipped ? 'is-active' : ''}" type="button"
+              data-action="weapon" data-weapon="${esc(w.id)}"
+              title="${esc(w.label)} +${w.level}" aria-pressed="${w.equipped}" aria-label="装备 ${esc(w.label)}">
+        ${icon ? `<img src="${icon}?v=${icon === WEAPON_DEFS['stelevision-3'].icon ? 38 : 37}" alt="">` : ''}
+        <span>${esc(FORM_LABEL[w.weaponId] || w.label)}</span></button>`;
+    }).join('')}</div>`;
+
+  const continueBtn = state.layer.querySelector('[data-action="continue-cards"]');
+  if (continueBtn) {
+    const pending = room.pendingReward;
+    continueBtn.hidden = !pending || pending.picksUsed >= pending.maxPicks;
+    if (pending) continueBtn.textContent = `继续翻牌（${pending.picksUsed}/${pending.maxPicks}）`;
+  }
+  // 房间常驻文案不再写状态条（正式界面不显示开发提示），只保留错误提示能力。
+
+  // 房间信息面板（对应原版 smallMapInfoPanel 的地图预览 / 名称）。
+  const currentMap = room.maps.find((m) => m.id === room.mapId);
+  const previewUrl = `assets/map-${currentMap?.id || DEFAULT_MAP_ID}-preview.webp`;
+  const preview = $('roomMapThumb');
+  if (preview.getAttribute('src') !== previewUrl) preview.src = previewUrl;
+  const mapName = $('roomMapName');
+  if (mapName) mapName.textContent = currentMap?.name || room.mapName || '随机地图';
+  const mapTrait = $('roomMapTrait');
+  if (mapTrait) mapTrait.textContent = currentMap?.trait || room.mapName || '';
+
+  if (!$('roomMapPicker').hidden) renderMapPicker(room);
+}
+
+function renderMapPicker(room) {
   const grid = $('ddtMapGrid');
+  // 打开时一次加载全部 12 张封面，重开沿用同一批 DOM。
   if (!grid.childElementCount) {
     grid.innerHTML = room.maps.map((m) => {
       const src = mapThumbOf(m.id) || m.thumb || '';
@@ -456,48 +518,12 @@ function renderRoom(room) {
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-pressed', String(active));
   }
-
-  // 战斗道具箱格子 = 武器格（本轮唯一可用的第二个功能）：
-  // 图标优先原版房间持武图，点击直接切换装备（WeaponInfo / RoomPlayerItem 语义）。
-  let previousFamily = '';
-  $('ddtWeaponList').innerHTML = `
-    <div class="ddt-weapon-row">${room.weapons.map((w) => {
-      const icon = weaponIconOf(w);
-      const family = w.label.split('（')[0];
-      const heading = family === previousFamily ? '' : `<b class="room-weapon-family">${esc(family)}</b>`;
-      previousFamily = family;
-      return `${heading}
-      <button class="ddt-weapon ${w.equipped ? 'is-active' : ''}" type="button"
-              data-action="weapon" data-weapon="${esc(w.id)}"
-              title="${esc(w.label)} +${w.level}" aria-pressed="${w.equipped}" aria-label="装备 ${esc(w.label)}">
-        ${icon ? `<img src="${icon}?v=37" alt="">` : ''}
-        <span>${esc(FORM_LABEL[w.weaponId] || w.label)}</span></button>`;
-    }).join('')}</div>`;
-
-  const continueBtn = state.layer.querySelector('[data-action="continue-cards"]');
-  if (continueBtn) {
-    const pending = room.pendingReward;
-    continueBtn.hidden = !pending || pending.picksUsed >= pending.maxPicks;
-    if (pending) continueBtn.textContent = `继续翻牌（${pending.picksUsed}/${pending.maxPicks}）`;
-  }
-  // 房间常驻文案不再写状态条（正式界面不显示开发提示），只保留错误提示能力。
-
-  // 房间信息面板（对应原版 smallMapInfoPanel 的地图预览 / 名称）。
   const currentMap = room.maps.find((m) => m.id === room.mapId);
-  const previewUrl = `assets/map-${currentMap?.id || DEFAULT_MAP_ID}-preview.webp`;
-  for (const preview of [$('roomMapThumb'), $('cmpPreviewImg')]) {
-    if (preview.getAttribute('src') !== previewUrl) preview.src = previewUrl;
-  }
-  const mapName = $('roomMapName');
-  if (mapName) mapName.textContent = currentMap?.name || room.mapName || '随机地图';
-  const mapTrait = $('roomMapTrait');
-  if (mapTrait) mapTrait.textContent = currentMap?.trait || room.mapName || '';
-
-  // 选图弹窗右侧预览：原版 ChallengeChooseMapView 的地图名图 / 大预览 / 描述区。
-  const pvName = $('cmpPreviewName');
-  const pvDesc = $('cmpPreviewDesc');
-  if (pvName) pvName.textContent = currentMap?.name || room.mapName || '随机地图';
-  if (pvDesc) pvDesc.textContent = currentMap?.trait || '';
+  const preview = $('cmpPreviewImg');
+  const url = $('roomMapThumb').getAttribute('src');
+  if (preview.getAttribute('src') !== url) preview.src = url;
+  $('cmpPreviewName').textContent = currentMap?.name || room.mapName || '随机地图';
+  $('cmpPreviewDesc').textContent = currentMap?.trait || '';
 }
 
 /**
@@ -661,18 +687,25 @@ function saveSelection(save) {
 }
 
 async function onLayerClick(event) {
+  if (starting || leaving) return;
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
-  if (starting && ['map', 'weapon'].includes(action)) return;
   try {
+    if (action === 'skin') {
+      writeSkinId(target.dataset.skin);
+      renderRoom(state.room);
+      await decodeRoomFigure($('ddtSkinFigure'));
+      return;
+    }
     if (action === 'room-tip') {
       setStatus(target.dataset.tip || '服务端单机版暂未接入该功能');
       return;
     }
     if (action === 'toggle-map-picker') {
       const picker = $('roomMapPicker');
-      if (picker) picker.hidden = !picker.hidden;
+      if (picker.hidden) renderMapPicker(state.room);
+      picker.hidden = !picker.hidden;
       return;
     }
     if (action === 'close-map-picker') {
@@ -703,11 +736,22 @@ async function onLayerClick(event) {
     }
     if (action === 'open-forge') {
       if (isLocalRoom()) { setStatus('个人房间的铁匠铺暂未接入'); return; }
+      const forge = $('ddtForge');
+      target.disabled = true;
+      try {
+        const data = await dataApi.getForge();
+        if (starting || state.layer.hidden) return;
+        for (const img of forge.querySelectorAll('img[data-src]')) {
+          if (!img.hasAttribute('src')) img.src = img.dataset.src;
+        }
+        renderForge(data);
+      } finally {
+        target.disabled = false;
+      }
       state.forgeOpen = true;
       $('ddtRoom').hidden = true;
-      $('ddtForge').hidden = false;
+      forge.hidden = false;
       window.__GUNNY_HOOKS__?.audioPause?.();
-      renderForge(await dataApi.getForge());
       return;
     }
     if (action === 'close-forge') {
@@ -767,8 +811,7 @@ async function onLayerClick(event) {
       return;
     }
     if (action === 'start-pve') {
-      state.activeDungeonId = PVE_DUNGEON_ID;
-      await startBattleRun(PVE_DUNGEON_ID);
+      await startBattleRun($('roomDungeon').value || PVE_DUNGEON_ID);
       return;
     }
     if (action === 'continue-cards') {
@@ -852,12 +895,15 @@ async function startBattleRun(dungeonId = null) {
   starting = true;
   const button = state.layer.querySelector('[data-action="start-battle"]');
   const pveButton = state.layer.querySelector('[data-action="start-pve"]');
+  const dungeonPicker = $('roomDungeon');
   const label = button.querySelector('.room-start-label');
   button.disabled = true;
   if (pveButton) pveButton.disabled = true;
+  dungeonPicker.disabled = true;
   label.textContent = '加载中';
   const local = isLocalRoom();
   const stage = dungeonId ? firstPveStage(dungeonId) : null;
+  let serverStarted = false;
   try {
     await pendingSelection;
     const loadout = local ? readLocalRoom() : state.room;
@@ -868,28 +914,37 @@ async function startBattleRun(dungeonId = null) {
     setStatus(`正在加载${stage ? `「${stage.mapName}」` : '地图'}资源…`, false);
     const options = { weaponId };
     if (stage) { options.dungeonId = dungeonId; options.stageId = stage.id; }
-    const ready = await window.__GUNNY_HOOKS__.enterBattle(mapId, options);
-    if (!ready) {
-      setStatus('地图加载失败，请点击重试', true);
-      return;
-    }
+    options.skinId = readSkinId();  // 开战瞬间读取，快速切换以最后选择为准
     if (!local) {
-      const result = await dataApi.startBattle(stage ? { dungeonId } : {});
-      state.currentBattleId = result.battleId;
+      options.startServerBattle = async () => {
+        const result = await dataApi.startBattle(stage ? { dungeonId } : {});
+        serverStarted = true;
+        state.currentBattleId = result.battleId;
+        if (!result.battleId || (result.dungeonId ?? null) !== dungeonId
+          || (result.stageId ?? null) !== (stage?.id ?? null)) {
+          throw new Error('服务端返回了另一场战斗，请重新进入');
+        }
+        return result.battleId;
+      };
     }
+    hideLayer();
+    const ready = await window.__GUNNY_HOOKS__.enterBattle(mapId, options);
+    if (!ready) throw new Error('地图或战斗状态未就绪，请点击重试');
+    state.activeDungeonId = dungeonId;
     // 原版 GameViewBase 按 LoadMapsItems.xml 的 BackMusic 播放战斗音乐。
     window.__GUNNY_HOOKS__?.audioScene?.('battle', mapId);
-    hideLayer();
     setStatus('', false);
     window.__GUNNY_HOOKS__?.playSound?.('008');
   } catch (error) {
-    window.__GUNNY_HOOKS__.releaseBattle();
+    if (serverStarted) await returnToRoom();
+    else window.__GUNNY_HOOKS__.releaseBattle();
     showLayer();
     setStatus(`开局失败：${error.message}`, true);
   } finally {
     starting = false;
     button.disabled = false;
     if (pveButton) pveButton.disabled = false;
+    dungeonPicker.disabled = false;
     label.textContent = '开始战斗';
   }
 }
@@ -898,28 +953,30 @@ function startBattle() {
   return startBattleRun(null);
 }
 
-/** 巴罗夫过关：服务端已推进到国王关，前端只换场景，不重复开新战斗。 */
+/** 服务端已推进关卡，前端只换场景。 */
 let pveTransitioning = false;
-async function onPveStage(data) {
-  if (pveTransitioning || !data?.to) return;
-  const stage = getPveStage(data.to);
-  if (!stage) return;
+async function onPveStage(data, failed = false) {
+  if (pveTransitioning) return;
+  const stage = nextPveStage(data?.from);
+  if (!failed && (!stage || stage.id !== data.to || stage.dungeonId !== state.activeDungeonId)) return;
   pveTransitioning = true;
   try {
+    if (failed) throw new Error('关卡资源未就绪');
     const local = isLocalRoom();
-    const loadout = local ? readLocalRoom() : state.room;
+    const weaponId = window.__GUNNY_HOOKS__.battleState().weaponId || 'sbrick-1';
     state.currentBattleId = data.battleId || state.currentBattleId;
-    window.__GUNNY_HOOKS__.releaseBattle();
+    window.__GUNNY_HOOKS__.releaseBattle('stage-change');
     setStatus(`正在加载「${stage.mapName}」…`, false);
     const ready = await window.__GUNNY_HOOKS__.enterBattle(stage.mapId, {
-      weaponId: loadout?.equipped?.weaponId || 'sbrick-1',
-      dungeonId: data.dungeonId || PVE_DUNGEON_ID,
+      weaponId,
+      dungeonId: stage.dungeonId,
       stageId: stage.id,
+      battleId: local ? null : state.currentBattleId,
     });
-    if (!ready) setStatus('国王关加载失败，请点击重试', true);
+    if (!ready) throw new Error('下一关场景未就绪');
     window.__GUNNY_HOOKS__?.audioScene?.('battle', stage.mapId);
   } catch (error) {
-    setStatus(`转场失败：${error.message}`, true);
+    await returnToRoom({ transitionError: error.message });
   } finally {
     pveTransitioning = false;
   }
@@ -944,8 +1001,7 @@ function hideLayer() {
 
 /**
  * 等房间首屏可见素材加载并解码成功：座位/人物/主插画/道具栏/观战位/武器图标/
- * 所选地图缩略图，以及 CSS border-image 的木框（.room-frame/.room-shell 用同一张
- * room-frame.png，单等 <img> 会漏掉它）。只等首屏可见区：选图弹窗(#roomMapPicker)
+ * 所选地图缩略图，以及 CSS 的木框和地图面板边框。只等首屏可见区：选图弹窗(#roomMapPicker)
  * 与铁匠铺(#ddtForge)默认 hidden，其内图片按需加载，不进首屏等待。
  * 关键图片 404/大小写错误 → reject，冒泡到 boot() 的 fatal 重试面板。
  */
@@ -959,26 +1015,45 @@ async function waitRoomFirstScreen() {
     if (img.closest('#ddtForge')) return false;
     return true;
   });
-  // CSS border-image 的木框图片，<img> 等不到，单独建一个 Image 等。
-  const frame = new Image();
-  frame.src = 'assets/room/room-frame.png';
-  imgs.push(frame);
-  await Promise.all(imgs.map(decodeRoomImage));
+  roomBackdrops ??= ['assets/room/room-frame.png', 'assets/room/map-info.png'].map((src) => {
+    const image = new Image();
+    image.src = src;
+    return image;
+  });
+  imgs.push(...roomBackdrops);
+  await Promise.all(imgs.map((img) => img.id === 'ddtSkinFigure' ? decodeRoomFigure(img) : decodeRoomImage(img)));
+}
+
+let roomBackdrops = null;
+
+async function decodeRoomFigure(img) {
+  const requested = img.getAttribute('src');
+  try {
+    await decodeRoomImage(img);
+  } catch (error) {
+    const fallback = skinAssets('default').room;
+    if (img.getAttribute('src') !== requested) return;
+    if (requested === fallback) throw error;
+    img.src = fallback;
+    await decodeRoomImage(img);
+  }
 }
 
 function decodeRoomImage(img) {
-  const src = img.currentSrc || img.src;
+  const src = img.src;
   if (!src) return Promise.resolve();
-  if (img.complete && img.naturalWidth > 0) return Promise.resolve(img.decode().catch(() => {}));
+  const failure = () => new Error(`房间首屏素材加载失败：${src}。请检查部署路径与文件名大小写。`);
+  const decode = () => img.decode?.().catch(() => { throw failure(); }) ?? Promise.resolve();
+  if (img.complete) return img.naturalWidth > 0 ? decode() : Promise.reject(failure());
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       img.removeEventListener('load', onLoad);
       img.removeEventListener('error', onError);
     };
-    const onLoad = () => { cleanup(); img.decode().then(resolve, () => resolve()); };
+    const onLoad = () => { cleanup(); decode().then(resolve, reject); };
     const onError = () => {
       cleanup();
-      reject(new Error(`房间首屏素材加载失败：${src}。请检查部署路径与文件名大小写。`));
+      reject(failure());
     };
     img.addEventListener('load', onLoad, { once: true });
     img.addEventListener('error', onError, { once: true });
@@ -987,25 +1062,39 @@ function decodeRoomImage(img) {
 
 /** 结算弹窗「再战一局」在服务端模式下改为返回房间。 */
 let leaving = false;
-export async function returnToRoom({ replay = false } = {}) {
+export async function returnToRoom({ replay = false, transitionError = '' } = {}) {
   if (leaving) return;
   leaving = true;
+  const replayDungeon = replay ? state.activeDungeonId : null;
   window.clearInterval(state.cardTimer);
   state.cardTimer = 0;
   try {
-    const replayDungeon = replay ? state.activeDungeonId : null;
     const room = isLocalRoom() ? readLocalRoom() : await dataApi.leaveBattle();
     window.__GUNNY_HOOKS__.releaseBattle();
     state.currentBattleId = null;
     if (!replay) state.activeDungeonId = null;
     renderRoom(room);
+    try {
+      await waitRoomFirstScreen();
+    } catch (error) {
+      window.__GUNNY_HOOKS__.showRoomLoadError(error);
+      return;
+    }
     showLayer();
-    if (replay) await startBattleRun(replayDungeon);
+    if (transitionError) setStatus(`转场失败，已返回房间。${transitionError}，请重新进入副本`, true);
   } catch (error) {
-    window.__GUNNY_HOOKS__.showToast(`回房失败：${error.message}，请重试`, { alert: true });
+    if (transitionError) {
+      window.__GUNNY_HOOKS__.releaseBattle();
+      showLayer();
+      setStatus(`转场失败，清理战斗会话也失败。${error.message}，请刷新后重试`, true);
+    } else {
+      window.__GUNNY_HOOKS__.showToast(`回房失败：${error.message}，请重试`, { alert: true });
+    }
+    return;
   } finally {
     leaving = false;
   }
+  if (replay) await startBattleRun(replayDungeon);
 }
 
 /** 刷新页面后，从房间入口恢复未翻完的奖励盘。 */
@@ -1073,28 +1162,31 @@ export async function renderServerCards({ win, resultData, sound, showToast }) {
       battleId = room?.pendingReward?.battleId || room?.lastResult?.battleId;
     } catch { /* handled below */ }
   }
+  if (!row.isConnected) return;
   if (!battleId) {
     row.innerHTML = '<p class="ddt-cards-error">奖励盘尚未就绪，请返回房间后重试</p>';
     return;
   }
   state.currentBattleId = battleId;
+  const currentBoard = () => row.isConnected && !$('modal')?.hidden && state.currentBattleId === battleId;
 
   let board;
   try { board = await dataApi.getRewards(battleId); } catch (error) {
-    row.innerHTML = `<p class="ddt-cards-error">读取奖励盘失败：${esc(error.message)}</p>`;
+    if (currentBoard()) row.innerHTML = `<p class="ddt-cards-error">读取奖励盘失败：${esc(error.message)}</p>`;
     return;
   }
 
-  if (!row.isConnected) return;
+  if (!currentBoard()) return;
   let busy = false;
   let timedOut = false;
+  const deadline = performance.now() + 5000;
 
   row.style.setProperty('--card-columns', '3');
   row.innerHTML = board.cards.map(cardHtml).join('');
   const cards = [...row.querySelectorAll('.result-card')];
   const replay = $('resultReplay');
   const refresh = () => {
-    if (!row.isConnected) return;
+    if (!currentBoard()) return;
     const closed = board.status === 'closed';
     let coins = 0;
     let stones = 0;
@@ -1136,7 +1228,12 @@ export async function renderServerCards({ win, resultData, sound, showToast }) {
     // 原版 CardCountDown.as：067 起始提示 + 014 每秒滴答。
     sound?.play?.('067');
     state.cardTimer = window.setInterval(() => {
-      remaining -= 1;
+      if (!currentBoard()) {
+        window.clearInterval(state.cardTimer);
+        state.cardTimer = 0;
+        return;
+      }
+      remaining = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
       if (timer) timer.textContent = `翻牌倒计时 ${Math.max(0, remaining)}s`;
       if (remaining > 0) sound?.play?.('014');
       if (remaining <= 0) {
@@ -1152,7 +1249,7 @@ export async function renderServerCards({ win, resultData, sound, showToast }) {
 
   row.onclick = async (event) => {
     const card = event.target.closest('.result-card');
-    if (!card || card.disabled || busy) return;
+    if (!card || card.disabled || busy || !currentBoard() || performance.now() >= deadline) return;
     const cardIndex = Number(card.dataset.card);
     busy = true;
     card.disabled = true;
@@ -1160,17 +1257,19 @@ export async function renderServerCards({ win, resultData, sound, showToast }) {
     try {
       sound?.play?.('008');
       const result = await dataApi.claimCard(battleId, cardIndex, requestId);
-      sound?.play?.('048');
+      if (!currentBoard()) return;
       paintWalletChips(result.wallet);
+      sound?.play?.('048');
       board.cards[cardIndex] = { index: cardIndex, picked: true, revealed: true, reward: result.reward };
       board = { ...board, ...result, cards: result.cards ?? board.cards };
       refresh();
     } catch (error) {
+      if (!currentBoard()) return;
       showToast?.(`翻牌失败：${error.message}`, { alert: true });
       // 重试或并发导致的已领卡：重新同步服务端盘面，避免界面与存档不一致。
       try {
         board = await dataApi.getRewards(battleId);
-        paintWalletChips(board.wallet);
+        if (currentBoard()) paintWalletChips(board.wallet);
       } catch { /* keep current view */ }
       refresh();
     } finally {
@@ -1205,9 +1304,6 @@ export async function initServerMode() {
   const local = isLocalRoom();
 
   buildLayer();
-  // 房间层先隐藏，等首屏素材就绪后再一次性 showLayer，避免加载页淡出时
-  // 露出只有文字、没有木框/座位/武器图标/地图预览的半成品房间。
-  if (state.layer) state.layer.hidden = true;
 
   // 静态站没有服务端，房间层由本地状态驱动。暴露给 main.js：暂停结束 / 结算
   // 翻牌后回房都走同一个入口，等价于原版 TakeOutCardController.setState()
@@ -1231,36 +1327,16 @@ export async function initServerMode() {
   dataApi.on('room', (room) => {
     if (!state.layer?.hidden && !state.forgeOpen && $('ddtRoom') && !$('ddtRoom').hidden) renderRoom(room);
   });
-  dataApi.on('battle_start', (data) => {
-    state.currentBattleId = data.battleId;
-    hideLayer();
-  });
-  dataApi.on('battle_end', (data) => {
-    state.currentBattleId = data.battleId;
-  });
   dataApi.on('forge', (forge) => {
     if (state.forgeOpen) renderForge(forge);
   });
 
-  let room;
-  try {
-    room = await dataApi.getRoom();
-    // 刷新后从可选图的房间重新开始，释放页面离开时的战斗会话。
-    if (room.status === 'battle' || room.status === 'result') room = await dataApi.leaveBattle();
-    // 服务端房间状态是权威。URL 的 ?map= 只做展示同步（replaceState，不重载），
-    // 绝不在进房时 location.replace —— 那会提前拉取地图完整资源并重载页面。
-    // 真正的地图资源由「开始战斗」经 enterBattle(room.mapId) 加载。
-    const urlMap = params.get('map');
-    if (urlMap !== room.mapId) {
-      const next = new URL(location.href);
-      next.searchParams.set('map', room.mapId);
-      history.replaceState(null, '', next.href);
-    }
-  } catch (error) {
-    console.error('[ddt] 房间初始化失败', error);
-    setStatus(`房间加载失败：${error.message}`, true);
-    showLayer();
-    return;
+  let room = await dataApi.getRoom();
+  if (room.status === 'battle' || room.status === 'result') room = await dataApi.leaveBattle();
+  if (params.get('map') !== room.mapId) {
+    const next = new URL(location.href);
+    next.searchParams.set('map', room.mapId);
+    history.replaceState(null, '', next.href);
   }
   renderRoom(room);
   // 首屏素材失败不让服务端 catch 吞掉：冒泡到 boot() 的 fatal 重试面板。

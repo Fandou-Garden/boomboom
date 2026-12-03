@@ -1,28 +1,20 @@
 import { RenderQuality } from './render-quality.js?v=1';
-import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=72';
-import { loadImage, Terrain } from './terrain.js?v=72';
-import { RemoteMatch } from './net-client.js?v=72';
-import { Renderer } from './renderer.js?v=72';
+import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=76';
+import { RemoteMatch } from './net-client.js?v=77';
 import { Camera, projectPoint } from './camera.js?v=72';
-import { InputController } from './input.js?v=59';
-import { solvePerfect } from './ai.js?v=72';
+import { InputController } from './input.js?v=76';
+import { solvePerfect } from './ai.js?v=76';
 import { aimDialRotation, aimFacing, muzzlePoint, segmentTerrainHit } from './physics.js?v=72';
-import { simulateShot as engineSimulateShot, muzzlePoint as engineMuzzlePoint } from './engine/physics.js?v=69';
+import { simulateShot as engineSimulateShot, muzzlePoint as engineMuzzlePoint } from './engine/physics.js?v=76';
 import { getMap, resolveMapId } from './maps.js?v=53';
 import { loadSave, claimReward, resetSave, formatAmount } from './save.js?v=53';
 import { dataApi } from './data-api.js?v=53';
-import { bgmFileFor, MAP_BACK_MUSIC, audioSceneDebug } from './audio-scenes.js?v=53';
+import { bgmFileFor, audioSceneDebug } from './audio-scenes.js?v=53';
 import { DRAFT_SKILLS, ENEMY_NAME, PLAYER_NAME, SKILL_ORDER, SKILL_USES_PER_ROUND, STARTING_SKILLS, WEAPON_ORDER, WEAPON_DEFS } from './engine/constants.js?v=69';
-import { BALL_ASSETS } from './ball-assets.js?v=58';
 import { setupDeveloperMode } from './developer-mode.js?v=63';
 import { enableBonusDraw } from './bonus-cards.js?v=65';
-import {
-  loadBattleImages, loadExplosionSheetsFor, craterArtUrlsFor,
-  nextSceneGeneration, currentSceneGeneration,
-} from './battle-assets.js?v=72';
-import {
-  PVE_DUNGEON_ID, firstPveStage, getPveStage, pveMapLabel,
-} from './engine/pve.js?v=72';
+import { firstPveStage, pveMapLabel } from './engine/pve.js?v=76';
+import { skinAssets, normalizeSkinId } from './skins.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -32,6 +24,8 @@ const els = {
   controls: $('controls'),
   hp0: $('hp0'), hp1: $('hp1'), hpBar0: $('hpBar0'), hpBar1: $('hpBar1'),
   playerCard: document.querySelector('.player-card'), enemyCard: document.querySelector('.enemy-card'),
+  playerPortrait: $('playerPortrait'), enemyPortrait: $('enemyPortrait'),
+  enemyName: $('enemyName'), enemyRole: $('enemyRole'),
   round: $('round'), turn: $('turn'), countdown: $('countdown'),
   buildVersion: $('buildVersion'),
   windArrow: $('windArrow'), windValue: $('windValue'), windDir: $('windDir'), previousWind: $('previousWind'), windBars: $('windBars'),
@@ -88,7 +82,8 @@ const BATTLE_CUE_ART = {
   win: 'assets/ui/battle-win.webp',
   lose: 'assets/ui/battle-lose.webp',
 };
-const battleCueBlobs = new Map();
+let turnCueBlob = null;
+let turnCueRequest = null;
 const TURN_FLASH_MS = Math.round(43 * 1000 / 24);
 const WIND_BARS = [...(els.windBars?.children || [])];
 
@@ -98,12 +93,8 @@ let camera = null;
 let game = null;
 let input = null;
 let minimapBase = null;
-// 房间首屏只等可见木框/座位/图标/当前地图缩略图。战斗图、炮弹、完整地图、
-// NPC 与碰撞全部延后到 enterBattle；这里的引用每次回房都会清空。
-let sharedImages = null;
-let sharedCraterArtUrls = null;
-/** 场景代次：回房/转场/失败重试时 +1，旧请求结果不得写回新场景。 */
-let sceneGeneration = 0;
+let battleMedia = null;    // 冻结配装，跨关沿用，回房即释放。
+let battleLoad = null;     // 当前关卡的请求与安装权限。
 /** 当前副本上下文：普通对战为 null。 */
 let pveContext = null;
 // Small-map backing store. The world is projected with ONE uniform scale
@@ -157,7 +148,7 @@ let battleActive = false;
 let battleMapId = null;
 let minimapDrag = null;
 let selectedWeaponId = 'sbrick-1';
-let weaponPickerBuilt = false;
+let activeSkinId = 'default';  // 本局冻结的玩家皮肤，房间切换不影响已开战角色
 // One id per battle. The profile stores claimed ids, so a refresh or a
 // re-opened result screen can never pay the same fight twice.
 let matchId = newMatchId();
@@ -175,14 +166,16 @@ const uiCache = {
 };
 
 const SOUND_MASTER_GAIN = 0.8;
+const UI_SAMPLES = ['008', '039'];
+const BATTLE_SAMPLES = [...UI_SAMPLES, '019', '020', '016', '038', '042', '040', '067', '014', '023', '096'];
 
 class SoundEngine {
   constructor() {
     this.enabled = false;
     this.userMuted = true;
     this.ctx = null;
-    // 蓄力持续音（原创短音：020 素材缺失）：一个振荡器，频率跟随力度进度。
     this.chargeLoop = null;
+    this.chargeSamplePending = null;
     this.draftCountdownVoice = null;
     this.master = null;
     this.analyser = null;
@@ -190,29 +183,27 @@ class SoundEngine {
     this.peak = 0;
     this.buffers = new Map();
     this.sampleJobs = new Map();
+    this.sampleIds = UI_SAMPLES;
+    this.sampleScene = 'room';
+    this.sampleEpoch = 0;
+    this.noiseBuffers = new Map();
     // 一次性音效的并发上限：每次 play 都会建一个 BufferSource + Gain，连点
     // 或连续命中时节点会无限增长（声音叠成一片、主线程也要多建节点）。超过
     // 上限就不再新建，另外同名音效在 55ms 内重复触发只保留第一次。
     this.maxVoices = 6;
-    this.activeVoices = 0;
-    this._voiceClosedAt = 0;
+    this.voices = new Set();
     this._lastVoiceAt = new Map();
     this.voiceDedupMs = 55;
-    this._duckedSounds = 0;
     this.sampleLoading = null;
     this.sampleError = '';
     // BGM: 原版按场景切换。房间 065 / 大厅 062 / 战斗按 LoadMapsItems.xml
     // 的 BackMusic（不是地图编号本身）。证据与映射见 audio-scenes.js 与
-    // docs/AUDIO_EVIDENCE.md。decode 后的 buffer 带 LRU 上限，切场景会释放旧的。
+    // docs/AUDIO_EVIDENCE.md。长曲使用媒体流，声音经过同一个音量节点。
     this.scene = 'room';
     this.sceneMapId = currentMapId;
     this.bgmUrl = bgmFileFor('room');
-    this.bgmBuffers = new Map();
-    this.bgmLoadingByUrl = new Map();
-    this.bgmCacheLimit = 2;
-    this.bgmBuffer = null;
-    this.bgmGain = null;
-    this.bgmSource = null;
+    this.bgmTrack = null;
+    this.closeFadingTrack = null;
     this.bgmVolume = 0.22;
     this.bgmWanted = false;
     this.bgmPaused = false;
@@ -287,8 +278,6 @@ class SoundEngine {
       // 10016 只是道具模板 ID，其 114/102 属备用弹配置，不用于飞机。
       '023': 'assets/audio/sound-023-fire-cannon.mp3',
       '096': 'assets/audio/sound-096-boom-fly.mp3',
-      '102': 'assets/audio/sound-102-boom-fruit.mp3',
-      '114': 'assets/audio/sound-114-fire-fruit.mp3',
       '107': 'assets/audio/sound-107-boom-brick.mp3',
       '110': 'assets/audio/sound-110-fire-appliance.mp3',
       '116': 'assets/audio/sound-116-fire-brick.mp3',
@@ -338,119 +327,133 @@ class SoundEngine {
   }
 
   _loadSample(id) {
-    if (this.buffers.has(id) || !this.sampleFiles[id] || !this.ctx) return Promise.resolve();
-    if (this.sampleJobs.has(id)) return this.sampleJobs.get(id);
-    const job = (async () => {
+    if (!this.enabled || this.userMuted || this.buffers.has(id) || !this.sampleFiles[id]) return Promise.resolve();
+    const current = this.sampleJobs.get(id);
+    if (current) return current.promise;
+    const controller = new AbortController();
+    const job = { controller };
+    this.sampleJobs.set(id, job);
+    job.promise = (async () => {
       try {
-        const response = await fetch(this.sampleFiles[id], { cache: 'force-cache' });
+        const response = await fetch(this.sampleFiles[id], { cache: 'force-cache', signal: controller.signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.arrayBuffer();
+        if (controller.signal.aborted) return;
         const buffer = await this.ctx.decodeAudioData(data);
-        this.buffers.set(id, buffer);
+        if (!controller.signal.aborted) this.buffers.set(id, buffer);
       } catch (error) {
-        this.sampleError = `${id}: ${error?.message || error}`;
+        if (!controller.signal.aborted) this.sampleError = `${id}: ${error?.message || error}`;
       } finally {
-        this.sampleJobs.delete(id);
+        if (this.sampleJobs.get(id) === job) this.sampleJobs.delete(id);
       }
     })();
-    this.sampleJobs.set(id, job);
-    return job;
+    return job.promise;
   }
 
-  loadUiSamples() {
-    this.uiSampleLoading ??= Promise.all(['008', '039'].map((id) => this._loadSample(id)));
-    return this.uiSampleLoading;
+  _keepSamples(ids) {
+    this.sampleEpoch += 1;
+    this.sampleLoading = null;
+    for (const [id, job] of this.sampleJobs) {
+      if (ids.includes(id)) continue;
+      job.controller.abort();
+      this.sampleJobs.delete(id);
+    }
+    for (const id of this.buffers.keys()) if (!ids.includes(id)) this.buffers.delete(id);
+  }
+
+  _sampleScope(scene, ids) {
+    if (scene === this.sampleScene) return;
+    this.sampleScene = scene;
+    this.sampleIds = ids;
+    this._keepSamples(ids);
+    void this.loadSamples();
+  }
+
+  beginBattle(weapon) {
+    const normalEnemy = 'sbrick-1';
+    this._sampleScope(`battle:${weapon}`, [...new Set([
+      ...BATTLE_SAMPLES, this.fireSamples[weapon], this.boomSamples[weapon],
+      this.specialFireSamples[weapon], this.specialBoomSamples[weapon],
+      this.fireSamples[normalEnemy], this.boomSamples[normalEnemy],
+    ])]);
+  }
+
+  beginSettlement(win) {
+    this._sampleScope(win ? 'win' : 'lose', [...UI_SAMPLES, '040', win ? '063' : '064', '067', '014', '048']);
+  }
+
+  leaveBattle() {
+    this._sampleScope('room', UI_SAMPLES);
+    this._stopVoices();
+    this.noiseBuffers.clear();
   }
 
   loadSamples() {
-    if (this.sampleLoading || !this.ctx || this.userMuted) return this.sampleLoading;
+    if (this.sampleLoading || !this.enabled || this.userMuted) return this.sampleLoading;
+    const epoch = this.sampleEpoch;
+    const ids = this.sampleIds;
     this.sampleLoading = (async () => {
-      await this.loadUiSamples();
-      for (const id of Object.keys(this.sampleFiles)) await this._loadSample(id);
+      await Promise.all(ids.slice(0, 4).map((id) => this._loadSample(id)));
+      for (const id of ids.slice(4)) {
+        if (epoch !== this.sampleEpoch) break;
+        await this._loadSample(id);
+      }
       return this.buffers.size;
     })();
     return this.sampleLoading;
   }
 
-  /**
-   * Decode a looping BGM by URL. Buffers are cached with an LRU cap so that
-   * switching scenes does not keep every map theme resident (资源释放).
-   */
-  async loadBgm(url = this.bgmUrl) {
-    if (!this.ctx) return null;
-    const cached = this.bgmBuffers.get(url);
-    if (cached) {
-      this.bgmBuffers.delete(url);
-      this.bgmBuffers.set(url, cached);
-      return cached;
-    }
-    if (this.bgmLoadingByUrl.has(url)) return this.bgmLoadingByUrl.get(url);
-    const pending = (async () => {
-      try {
-        const response = await fetch(url, { cache: 'force-cache' });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.arrayBuffer();
-        const buffer = await new Promise((resolve, reject) => {
-          this.ctx.decodeAudioData(data, resolve, reject);
-        });
-        if (this.bgmLoadingByUrl.get(url) !== pending) return null;
-        this.bgmBuffers.set(url, buffer);
-        while (this.bgmBuffers.size > this.bgmCacheLimit) {
-          const oldest = this.bgmBuffers.keys().next().value;
-          this.bgmBuffers.delete(oldest);
-        }
-        return buffer;
-      } catch {
-        return null;
-      } finally {
-        if (this.bgmLoadingByUrl.get(url) === pending) this.bgmLoadingByUrl.delete(url);
-      }
-    })();
-    this.bgmLoadingByUrl.set(url, pending);
-    return pending;
-  }
-
-  /** Start (or resume) the BGM loop for the current scene. Safe before gesture. */
+  /** Start the current loop on demand. Streaming leaves long PCM out of the SFX cache. */
   async startBgm() {
     this.bgmWanted = true;
     if (!this.enabled || this.userMuted || this.ctx?.state !== 'running') return false;
-    const url = this.bgmUrl;
-    const buffer = await this.loadBgm(url);
-    if (!buffer || !this.bgmWanted || !this.enabled || this.userMuted || url !== this.bgmUrl) return false;
-    this.bgmBuffer = buffer;
-    if (this.bgmSource) {
-      // Already playing (or scheduled); just make sure gain is up.
+    let track = this.bgmTrack;
+    try {
+      if (!track) {
+        const media = new Audio();
+        media.preload = 'none';
+        media.loop = true;
+        const source = this.ctx.createMediaElementSource(media);
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.0001;
+        source.connect(gain).connect(this.master);
+        track = this.bgmTrack = { media, source, gain, starting: null };
+        media.src = this.bgmUrl;
+      }
+      if (track.media.paused) {
+        track.starting ??= Promise.resolve(track.media.play()).finally(() => { track.starting = null; });
+        await track.starting;
+      }
+      if (this.bgmTrack !== track) return false;
       this._fadeBgm(this.bgmPaused ? 0.0001 : (this.bgmDuck ?? this.bgmVolume));
       return true;
+    } catch {
+      if (this.bgmTrack === track && track?.media.error) this._stopBgmSource(0);
+      return false;
     }
-    if (!this._ensureGraph()) return false;
-    this.bgmGain = this.ctx.createGain();
-    this.bgmGain.gain.value = 0.0001;
-    this.bgmGain.connect(this.master);
-    const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-    source.connect(this.bgmGain);
-    source.start();
-    this.bgmSource = source;
-    this._fadeBgm(this.bgmPaused ? 0.0001 : (this.bgmDuck ?? this.bgmVolume));
-    return true;
   }
 
-  /** Stop just the current source node; keep the decoded buffer cache. */
   _stopBgmSource(seconds = 0.25) {
-    if (!this.bgmSource) return;
+    this.closeFadingTrack?.();
+    const track = this.bgmTrack;
+    if (!track) return;
     this._fadeBgm(0.0001, seconds);
-    const source = this.bgmSource;
-    const gain = this.bgmGain;
-    this.bgmSource = null;
-    this.bgmGain = null;
-    const stopAt = this.ctx ? this.ctx.currentTime + seconds + 0.05 : 0;
-    try { source.stop(stopAt); } catch { /* already stopped */ }
-    window.setTimeout(() => {
-      try { source.disconnect(); } catch { /* no-op */ }
-      try { gain?.disconnect(); } catch { /* no-op */ }
-    }, (seconds + 0.1) * 1000);
+    this.bgmTrack = null;
+    let timer = 0;
+    const close = () => {
+      window.clearTimeout(timer);
+      this.closeFadingTrack = null;
+      track.media.pause();
+      track.media.removeAttribute('src');
+      track.media.load();
+      track.source.disconnect();
+      track.gain.disconnect();
+    };
+    if (seconds === 0) close();
+    else {
+      this.closeFadingTrack = close;
+      timer = window.setTimeout(close, seconds * 1000);
+    }
   }
 
   /**
@@ -488,13 +491,9 @@ class SoundEngine {
     return v;
   }
 
-  /** 释放全部 BGM 资源（测试 / 页面卸载用）。 */
+  /** Release the active and fading streams. */
   releaseBgm() {
-    this._stopBgmSource(0.1);
-    this.bgmBuffers.clear();
-    this.bgmLoadingByUrl.clear();
-    this.bgmBuffer = null;
-    this.bgmWanted = false;
+    this.stopBgm();
   }
 
   /**
@@ -513,14 +512,14 @@ class SoundEngine {
 
   exitBattleLoading() {
     this.bgmDuck = null;
-    if (this.bgmSource) this._fadeBgm(this.bgmVolume, 0.5);
+    if (!this.bgmPaused) this._fadeBgm(this.bgmVolume, 0.5);
   }
 
   /** Smoothly ramp the BGM gain (avoids clicks on start/stop/mute). */
   _fadeBgm(target, seconds = 0.6) {
-    if (!this.bgmGain || !this.ctx) return;
+    if (!this.bgmTrack || !this.ctx) return;
     const now = this.ctx.currentTime;
-    const g = this.bgmGain.gain;
+    const g = this.bgmTrack.gain.gain;
     g.cancelScheduledValues(now);
     g.setValueAtTime(Math.max(0.0001, g.value), now);
     g.linearRampToValueAtTime(Math.max(0.0001, target), now + seconds);
@@ -529,7 +528,7 @@ class SoundEngine {
   /** Stop the BGM loop (used on mute). */
   stopBgm() {
     this.bgmWanted = false;
-    this._stopBgmSource(0.25);
+    this._stopBgmSource(0);
   }
 
   async ready() {
@@ -545,6 +544,9 @@ class SoundEngine {
       this.stopBgm();
       this.stopChargeLoop();
       this.stopDraftCountdown();
+      this._stopVoices();
+      this._keepSamples([]);
+      this.noiseBuffers.clear();
       return false;
     }
     return this.unlock();
@@ -561,16 +563,21 @@ class SoundEngine {
     gain.gain.setValueAtTime(Math.max(0.0001, volume), now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain).connect(this.master);
+    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
 
   noise(duration = 0.25, volume = 0.06, cutoff = 900, delay = 0) {
     if (!this.enabled || !this.ctx || !this.master) return;
-    const sampleCount = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
-    const buffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+    let buffer = this.noiseBuffers.get(duration);
+    if (!buffer) {
+      const count = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
+      buffer = this.ctx.createBuffer(1, count, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < count; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / count);
+      this.noiseBuffers.set(duration, buffer);
+    }
     const source = this.ctx.createBufferSource();
     const filter = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
@@ -581,7 +588,15 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     source.buffer = buffer;
     source.connect(filter).connect(gain).connect(this.master);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
     source.start(now);
+  }
+
+  _stopVoices() {
+    for (const source of this.voices) {
+      try { source.stop(); } catch { /* already stopped */ }
+    }
+    this._lastVoiceAt.clear();
   }
 
   _playBuffer(buffer, name) {
@@ -590,7 +605,7 @@ class SoundEngine {
     const now = this.ctx.currentTime * 1000;
     const last = this._lastVoiceAt.get(name) || -Infinity;
     if (now - last < this.voiceDedupMs) return null;
-    if (this.activeVoices >= this.maxVoices) return null;
+    if (this.voices.size >= this.maxVoices) return null;
     this._lastVoiceAt.set(name, now);
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
@@ -604,10 +619,10 @@ class SoundEngine {
     gain.gain.value = volumes[name] ?? 0.8;
     source.connect(gain).connect(this.master);
     // onended 释放计数并断开节点，避免短音效累积成几百个悬挂节点。
-    this.activeVoices += 1;
+    this.voices.add(source);
     source.onended = () => {
       if (this.draftCountdownVoice === source) this.draftCountdownVoice = null;
-      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      this.voices.delete(source);
       try { source.disconnect(); } catch { /* no-op */ }
       try { gain.disconnect(); } catch { /* no-op */ }
     };
@@ -690,9 +705,12 @@ class SoundEngine {
     // (tiny) UI decode instead, then stay silent if it truly failed.
     if (id && !buffer && !retried) {
       const match = game;
+      const epoch = this.sampleEpoch;
       const started = performance.now();
       void this._loadSample(id).then(() => {
-        if (game === match && performance.now() - started < 350) this.play(name, weapon, true, pow, carry);
+        if (game === match && epoch === this.sampleEpoch && performance.now() - started < 350) {
+          this.play(name, weapon, true, pow, carry);
+        }
       });
       return;
     }
@@ -713,7 +731,7 @@ class SoundEngine {
     const voice = this.draftCountdownVoice;
     if (!voice) return;
     this.draftCountdownVoice = null;
-    voice.stop();
+    try { voice.stop(); } catch { /* already stopped */ }
   }
 
   /**
@@ -732,9 +750,12 @@ class SoundEngine {
     const buffer = this.buffers.get('020');
     if (!buffer) {
       // 晚到的采样解码完成后，先确认这轮蓄力还在，再起播。
-      Promise.resolve(this.sampleLoading).then(() => {
-        if (this.chargeLoopWanted && !this.chargeLoop) this._startChargeSource();
-      });
+      if (!this.chargeSamplePending) {
+        this.chargeSamplePending = this._loadSample('020').then(() => {
+          this.chargeSamplePending = null;
+          if (this.chargeLoopWanted && !this.chargeLoop) this._startChargeSource();
+        });
+      }
       return;
     }
     this._startChargeSource();
@@ -780,13 +801,18 @@ class SoundEngine {
       userMuted: this.userMuted,
       state: this.ctx?.state ?? 'none',
       bgm: {
-        wanted: this.bgmWanted, playing: !!this.bgmSource, loaded: !!this.bgmBuffer,
+        wanted: this.bgmWanted, playing: this.bgmTrack?.media.paused === false,
+        loaded: (this.bgmTrack?.media.readyState ?? 0) >= 2,
         volume: this.bgmVolume, url: this.bgmUrl, scene: this.scene,
         mapId: this.sceneMapId, paused: this.bgmPaused,
-        cached: [...this.bgmBuffers.keys()],
+        cached: [],
       },
       sceneMap: audioSceneDebug(),
       samples: [...this.buffers.keys()],
+      samplePcmBytes: [...this.buffers.values()].reduce((n, buffer) => n + buffer.length * buffer.numberOfChannels * 4, 0),
+      synthBuffers: this.noiseBuffers.size,
+      pendingSamples: this.sampleJobs.size,
+      activeVoices: this.voices.size,
       sampleError: this.sampleError,
       events: this.events.map((event) => ({ ...event })),
       peak: this.peak,
@@ -963,19 +989,17 @@ function clearBattleOutcome() {
   hideTurnFlash();
 }
 
-function preloadBattleCueArt() {
-  for (const url of Object.values(BATTLE_CUE_ART)) {
-    if (battleCueBlobs.has(url)) continue;
-    void fetch(url, { cache: 'force-cache' }).then(async (response) => {
-      if (response.ok) battleCueBlobs.set(url, await response.blob());
-    }).catch(() => {});
-  }
+function preloadTurnCue() {
+  if (turnCueBlob || turnCueRequest) return;
+  turnCueRequest = fetch(BATTLE_CUE_ART.turn, { cache: 'force-cache' }).then(async (response) => {
+    if (response.ok) turnCueBlob = await response.blob();
+  }).catch(() => {}).finally(() => { turnCueRequest = null; });
 }
 
 function showBattleCue(el, name) {
   const url = BATTLE_CUE_ART[name];
-  const blob = battleCueBlobs.get(url);
-  // A fresh object URL restarts the one-shot animation on every turn.
+  const blob = name === 'turn' ? turnCueBlob : null;
+  // A fresh object URL restarts the cached turn animation. Result art loads on demand.
   el.querySelector('img').src = blob ? URL.createObjectURL(blob) : url;
   el.hidden = false;
 }
@@ -1001,6 +1025,7 @@ function advanceBattleOutcome(dt) {
     els.battleOutcome.classList.toggle('is-loss', !win);
     hideTurnFlash();
     showBattleCue(els.battleOutcome, win ? 'win' : 'lose');
+    sound.beginSettlement(win);
     // GameOverAction.execute plays 040 with either battle result.
     sound.play('battle-over');
     return;
@@ -1204,13 +1229,13 @@ function phaseLabel() {
   if (game.phase === 'enemy_think') return '电脑测算中';
   if (game.phase === 'enemy_aim') return '电脑瞄准中';
   if (game.phase === 'flight') {
-    if (!game.shot) return game.turn === 0 ? '准备出手' : `${ENEMY_NAME}准备出手`;
+    if (!game.shot) return game.turn === 0 ? '准备出手' : `${game.enemy?.name || ENEMY_NAME}准备出手`;
     const total = game.shots?.length || 1;
     const alive = game.shots?.filter((shot) => shot.alive).length || 1;
     return total > 1 ? `弹道飞行 ${alive}/${total}` : (game.shot?.owner === 0 ? '弹道飞行中' : '炮弹来袭');
   }
   if (game.phase === 'resolve') return '落点结算';
-  if (game.phase === 'over') return `${game.winner === 0 ? PLAYER_NAME : ENEMY_NAME}胜利`;
+  if (game.phase === 'over') return `${game.winner === 0 ? PLAYER_NAME : game.enemy?.name || ENEMY_NAME}胜利`;
   return '准备中';
 }
 
@@ -1228,7 +1253,7 @@ function updateSkillButtons(phase) {
   for (const button of SKILL_BUTTONS) {
     const id = button.dataset.skill;
     if (!id) continue;
-    const unlocked = STARTING_SKILLS.includes(id) || game.draftInventory[id] > 0;
+    const unlocked = !!game.pve || STARTING_SKILLS.includes(id) || game.draftInventory[id] > 0;
     const uses = Math.max(0, game.skillUses?.[id] ?? 0);
     const staged = game.selectedSkill === id || buffs.includes(id);
     // Highlight every card that has already been played at least once this
@@ -1397,6 +1422,16 @@ function syncUI() {
   const pct = Math.round(fillPct);
   updateDraftUI();
 
+  setText(els.enemyName, e.name);
+  setText(els.enemyRole, game.pve ? e.subtitle || '副本' : '电脑');
+  const icon = game.pve?.visual || (game.pve ? 'missing-pve' : 'duel');
+  if (els.enemyPortrait.dataset.icon !== icon) {
+    els.enemyPortrait.dataset.icon = icon;
+    els.enemyPortrait.parentElement.style.display = icon === 'missing-pve' ? 'none' : '';
+    if (icon !== 'missing-pve') {
+      els.enemyPortrait.src = game.pve ? renderer.pveSprite(icon).toDataURL() : 'assets/ui/doubao-avatar.png';
+    }
+  }
   if (uiCache.hp[0] !== p.hp) {
     els.hpBar0.style.width = `${Math.max(0, p.hp / p.maxHp * 100)}%`;
     setHpNumber(els.hp0, p.hp, p.maxHp, p.name);
@@ -1613,16 +1648,18 @@ function syncUI() {
     // plane is armed — the F slot locks, it is not a cancel toggle. Mirror
     // that by disabling the cell once armed, so a second tap cannot unselect.
     const canCarry = game.canCarry && phase === 'player' && p.alive && !game.ballSkill && !game.guided && !armed;
-    const carryKey = `${game.canCarry}|${armed}|${canCarry}`;
+    const carryKey = `${!!game.pve}|${game.canCarry}|${armed}|${canCarry}`;
     if (uiCache.carry !== carryKey) {
       uiCache.carry = carryKey;
-      els.carryButton.hidden = !game.canCarry && !armed;
+      els.carryButton.hidden = !game.pve && !game.canCarry && !armed;
       els.carryButton.classList.toggle('is-armed', armed);
       els.carryButton.setAttribute('aria-pressed', String(armed));
       els.carryButton.disabled = !canCarry;
       els.carryButton.title = armed
         ? '飞行已选中：下一发为传送弹，落在哪里你就飞到哪里'
-        : canCarry ? '飞行（F）· 消耗一张飞机卡传送到落点' : '当前无法准备传送弹';
+        : canCarry
+          ? (game.pve ? '飞行（F）· 本回合可传送到落点' : '飞行（F）· 消耗一张飞机卡传送到落点')
+          : '当前无法准备传送弹';
       els.carryButton.setAttribute('aria-label', els.carryButton.title);
     }
   }
@@ -1772,19 +1809,21 @@ function handleEvent(type, data = {}) {
     // 权威端已结束这次蓄力（例如力度回落到 0 跳回合）：清掉按键与动画状态。
     input?.cancelAll('charge-lost');
   } else if (type === 'pve_attack') {
-    // 原版 NormalCaptainAi / NormalKing* 都是「先 Say/PlayMovie 预警，后延迟伤害」。
-    showToast(`${data.telegraph || '首领准备出手'} · 攻击预警`, {
-      alert: data.kind === 'kill' || data.kind === 'critical',
-      duration: Math.max(1200, Math.min(2600, (data.windupMs || 1000) / 4)),
+    showToast(data.telegraph || '首领准备出手', {
+      alert: ['kill', 'critical', 'pulse'].includes(data.kind),
+      duration: Math.max(1200, (data.windupMs || 1000) + 250),
     });
     if (navigator.vibrate && data.kind === 'kill') navigator.vibrate(30);
   } else if (type === 'pve_phase') {
-    showToast(`${data.name || '国王'} 进入第二阶段 · ${data.hp} HP`, { alert: true, duration: 3200 });
-  } else if (type === 'pve_stage') {
-    showToast('巴罗夫已击败 · 正在进入国王关卡', { duration: 2200 });
+    showToast(`${data.subtitle || '下一阶段'} · ${data.name} 登场`, { alert: true, duration: 2800 });
+  } else if (type === 'pve_stage' || type === 'pve_stage_error') {
+    if (type === 'pve_stage') showToast('关卡通过，正在前往下一关', { duration: 2200 });
     // 转场会释放当前 renderer/game；必须等本帧绘制结束后再执行，否则
     // frame() 下半段会读到刚被清空的 game/view。
-    window.setTimeout(() => window.__GUNNY_SERVER_UI__?.onPveStage?.(data), 0);
+    const currentGame = game;
+    window.setTimeout(() => {
+      if (game === currentGame) window.__GUNNY_SERVER_UI__?.onPveStage?.(data, type === 'pve_stage_error');
+    }, 0);
   } else if (type === 'reset') {
     clearBattleOutcome();
     lastTurnKey = '';
@@ -1839,7 +1878,7 @@ function handleEvent(type, data = {}) {
         : '';
       showToast(`${weaponLabel ? `${weaponLabel} · ` : ''}准备出手${followup}${extra}`, { duration: 1900 });
     } else {
-      showToast(`${ENEMY_NAME}准备出手`, { duration: 1800 });
+      showToast(`${game?.enemy?.name || ENEMY_NAME}准备出手`, { duration: 1800 });
     }
   } else if (type === 'skill-select') {
     const active = [data.skill, ...(data.buffs || [])].filter(Boolean);
@@ -1855,7 +1894,8 @@ function handleEvent(type, data = {}) {
     // Sound plays in usePowShortcut() at click time (original UI-click timing).
   } else if (type === 'impact') {
     if (data.status) {
-      showToast(data.status === 'frozen' ? '冰弹命中 · 对手冻结两回合' : '命中 · 冰冻已解除', { duration: 2200 });
+      showToast(data.status === 'frozen' ? (data.owner === 0 ? '冰弹命中 · 对手冻结两回合' : '你被冰弹冻结两回合')
+        : '命中 · 冰冻已解除', { duration: 2200 });
     } else if (data.damage > 0) {
       const kind = data.type === 'actor' ? '直击' : '溅射';
       const text = data.owner === 0 ? `${kind}对手` : `你受到${kind}`;
@@ -2055,6 +2095,7 @@ function setupResultCards(win, resultData = {}) {
   const cards = [...row.querySelectorAll('.result-card')];
   const picked = new Set();
   const tally = { coins: 0, stones: 0 };
+  const deadline = performance.now() + COUNTDOWN * 1000;
   let remaining = COUNTDOWN;
   let finished = false;
   let claimed = false;
@@ -2110,7 +2151,7 @@ function setupResultCards(win, resultData = {}) {
   // SOURCE CardCountDown.as: 067 起始提示 + 014 每秒滴答。
   sound.play('067');
   resultCardTimer = window.setInterval(() => {
-    remaining -= 1;
+    remaining = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
     if (timer) timer.textContent = `翻牌倒计时 ${Math.max(0, remaining)}s`;
     if (remaining > 0) sound.play('014');
     if (remaining <= 0) finish(true);
@@ -2138,6 +2179,10 @@ function setupResultCards(win, resultData = {}) {
   row.addEventListener('click', (event) => {
     const card = event.target.closest('.result-card');
     if (!card || card.disabled || finished || claimed || picked.size >= MAX_PICKS) return;
+    if (performance.now() >= deadline) {
+      finish(true);
+      return;
+    }
     // SOURCE LuckyCard.__onClick(): the click plays 008 before the flip.
     sound.play('008');
     if (!reveal(card, true)) return;
@@ -2155,12 +2200,13 @@ function showResult(data) {
     data = { ...data, battleId: window.__GUNNY_SERVER_UI__?.currentBattleId };
   }
   const win = data.winner === 0;
+  sound.beginSettlement(win);
   const save = paintWallet();
   // ExpView uses 063/064 on settlement, after the battle scene cue.
   sound.play(win ? 'win' : 'lose');
   const accuracy = data.stats.playerShots ? Math.round(data.stats.playerHits / data.stats.playerShots * 100) : 0;
   els.modal.classList.add('is-result');
-  els.modalTitle.textContent = win ? '漂亮的一击，你赢了！' : `${ENEMY_NAME}笑到了最后`;
+  els.modalTitle.textContent = win ? '漂亮的一击，你赢了！' : `${game?.enemy?.name || ENEMY_NAME}笑到了最后`;
   els.modalBody.innerHTML = `
     <div class="settle-frame">
       <header class="settle-head">
@@ -2175,7 +2221,7 @@ function showResult(data) {
         <section class="settle-left" aria-label="战绩">
           <div class="settle-hero">
             <img class="hero-light" src="assets/ui/character-light.png?v=53" alt="" draggable="false">
-            <img class="hero-figure" src="assets/ui/room-character.png?v=37" alt="" draggable="false">
+            <img class="hero-figure" src="${skinAssets(activeSkinId).room}" alt="" draggable="false">
           </div>
           <div class="settle-team">
             <div class="team-title">对战记录</div>
@@ -2289,11 +2335,15 @@ function togglePauseMenu() {
 
 /** 释放本局：站点版把引擎、地图、渲染器全部丢掉，回到选图入口（离线没有房间）。 */
 function releaseBattle(reason = 'leave') {
-  // 先使所有在途资源请求失效，再释放场景引用；旧回调即使完成也不会覆盖新场景。
-  sceneGeneration = nextSceneGeneration();
+  battleLoad?.abort();
+  battleLoad = null;
+  booted = false;
   cancelAnimationFrame(battleFrame);
   input?.cancelAll(reason);
   clearBattleOutcome();
+  clearTimeout(countdownIntroTimer);
+  lastTurnKey = '';
+  syncPowPulse(false);
   window.clearInterval(resultCardTimer);
   resultCardTimer = 0;
   if (game) {
@@ -2308,10 +2358,31 @@ function releaseBattle(reason = 'leave') {
     game.dispose();
   }
   if (dataApi.isServer()) window.__GUNNY_SEARCH__?.dispose?.();
+  renderer?.dispose();
+  terrain?.dispose();
+  if (minimapBase) minimapBase.width = minimapBase.height = 1;
+  if (reason !== 'stage-change') {
+    sound.leaveBattle();
+    sound.exitBattleLoading();
+    battleMedia?.dispose();
+    battleMedia = null;
+    setBattleHud(false);
+    els.playerPortrait.onerror = null;
+    els.playerPortrait.removeAttribute('src');
+    hideLoadingScreen();
+  }
+  els.enemyPortrait.removeAttribute('src');
+  delete els.enemyPortrait.dataset.icon;
+  if (reason !== 'load-error') battleRetry = null;
   els.modal.classList.remove('is-result');
   els.modal.hidden = true;
+  els.modalBody.replaceChildren();
   els.pauseMenu.hidden = true;
+  els.weaponPicker.hidden = true;
+  els.weaponGrid.replaceChildren();
   els.skillDraft.hidden = true;
+  els.skillDraftChoices.replaceChildren();
+  for (const digit of els.skillDraftTimer.children) digit.removeAttribute('src');
   els.draftInventory.hidden = true;
   sound.stopDraftCountdown();
   uiCache.draft = '';
@@ -2321,8 +2392,6 @@ function releaseBattle(reason = 'leave') {
   syncPauseButton();
   game = null;
   pveContext = null;
-  sharedImages = null;
-  sharedCraterArtUrls = null;
   terrain = null;
   renderer = null;
   camera = null;
@@ -2333,7 +2402,6 @@ function releaseBattle(reason = 'leave') {
   minimapBase = null;
   battleActive = false;
   battleEntering = false;
-  booted = false;
   paused = true;
 }
 
@@ -2469,62 +2537,6 @@ function canUsePlayerUi() {
   return canStageAttack() && !game.charging;
 }
 
-/**
- * 装载原版命中爆炸序列。
- *
- * SOURCE: SimpleBomb.as → BallManager.createBlastOutMovie(blastOutID)
- * → bomb/bullet/bullet<BombPartical>.swf 的 blastOutMovie<BombPartical>。
- * 每组 51 帧、原始 24fps，按 BallList 的 BombPartical 321/331/381/391 分组。
- */
-// SOURCE: SimpleBomb.createBallAsset() → BallManager.createBlastOutMovie(3)
-// → bullet3.swf 的 blastOutMovie3（DefineSprite_28），15 帧 323×182 青白传送光柱。
-// 这是飞行弹 ID=3 的 BombPartical="3" 落点爆炸，与 10016 模板无关。
-const FLY_BLAST = { id: '3', frames: 15, fps: 24, dir: 'assets/balls/boom-3' };
-
-async function loadExplosionSheets(target) {
-  target.images.explosions = target.images.explosions || {};
-  // 飞行弹落点特效单独加载：BALL_ASSETS 由 extract_weapon_assets.py 生成，
-  // 只覆盖八形态武器弹，不把 Ball 3 混进自动生成文件。
-  const entries = [...Object.entries(BALL_ASSETS.explosions || {}), [FLY_BLAST.id, FLY_BLAST]];
-  for (const [id, meta] of entries) {
-    if (target !== renderer) return;
-    const frames = await Promise.all(Array.from({ length: meta.frames }, (_, i) => {
-      const name = `f${String(i + 1).padStart(3, '0')}.png`;
-      return loadImage(`${meta.dir}/${name}`).catch(() => null);
-    }));
-    const ready = frames.filter(Boolean);
-    if (!ready.length) continue;
-    const first = ready[0];
-    target.images.explosions[id] = {
-      frames: ready,
-      fps: meta.fps || 24,
-      width: first.naturalWidth || first.width,
-      height: first.naturalHeight || first.height,
-      scale: 0.85,
-    };
-  }
-  if (target !== renderer) return;
-  // SOURCE: PrepareShootAction.as:84 → BallManager.createShootMovieMovie(currentBomb)
-  // → blastout3.swf 的 shootMovie3（DefineSprite_10），飞行弹专属出手挥动轨迹。
-  const shoot = await loadImage('assets/balls/shoot-3.png').catch(() => null);
-  if (shoot) {
-    target.images.shoot = target.images.shoot || {};
-    target.images.shoot.carry = shoot;
-  }
-  // SOURCE: GameLocalPlayer.as:271 → asset.game.transmittedEffoct
-  // → game.swf DefineSprite_745，14 帧 124×279 人物传送光柱。
-  const teleportFrames = await Promise.all(Array.from({ length: 14 }, (_, i) =>
-    loadImage(`assets/balls/teleport/f${String(i + 1).padStart(3, '0')}.png`).catch(() => null)));
-  const readyTeleport = teleportFrames.filter(Boolean);
-  if (readyTeleport.length) {
-    target.images.teleport = {
-      frames: readyTeleport, fps: 24,
-      width: readyTeleport[0].naturalWidth || readyTeleport[0].width,
-      height: readyTeleport[0].naturalHeight || readyTeleport[0].height,
-    };
-  }
-}
-
 function buildWeaponPicker() {
   if (!game?.weapons?.length) return;
   // 武器全名是「极·黑白家电（普通形态）」这种 12 个字的组合，113px 的卡片一行
@@ -2539,7 +2551,7 @@ function buildWeaponPicker() {
     const { name, form } = splitLabel(weapon.label);
     return `
     <button class="weapon-option" type="button" role="radio" data-weapon="${weapon.id}" aria-checked="false" aria-label="${weapon.label}">
-      <img src="assets/${weapon.weaponSprite}.png" alt="">
+      <img src="assets/${weapon.weaponSprite}.png?v=${weapon.id === 'stelevision-3' ? 38 : 37}" alt="">
       <strong class="weapon-name">${name}</strong>
       ${form ? `<small class="weapon-form">${form}</small>` : ''}
       <em>${weapon.angleMin}°–${weapon.angleMax}°</em>
@@ -2547,7 +2559,6 @@ function buildWeaponPicker() {
     </button>
   `;
   }).join('');
-  weaponPickerBuilt = true;
 }
 
 function paintWeaponPicker() {
@@ -2662,7 +2673,7 @@ function useCarryShortcut() {
   unlockSound();
   if (!canStageAttack()) return false;
   if (!game.canCarry) {
-    showToast('在技能选择中获得飞机后可使用', { alert: true, duration: 2000 });
+    showToast(game.pve ? '本回合的飞机已用完' : '在技能选择中获得飞机后可使用', { alert: true, duration: 2000 });
     return false;
   }
   if (game.toggleCarry()) {
@@ -3307,6 +3318,15 @@ function developerSnapshot() {
 function exposeTestApi() {
   if (!isTest) return;
   window.__GUNNY_TEST__ = {
+    resourceUsage: () => ({
+      ...(battleMedia?.stats() || { images: 0, rgbaBytes: 0 }),
+      terrainChunks: terrain?.chunks.length || 0,
+      scenePixels: els.canvas.width * els.canvas.height,
+      minimapPixels: minimapBase ? minimapBase.width * minimapBase.height : 0,
+      searchWorker: !!window.__GUNNY_SEARCH__,
+      localMatch: !!window.__GUNNY_ENGINE__?.match,
+      resultCards: document.querySelectorAll('#cardsRow .result-card').length,
+    }),
     // 飞行弹三份原版特效帧是否加载完成（落点光柱 / 人物传送 / 出手轨迹）。
     flyArt: () => ({
       blast: renderer?.images?.explosions?.['3']?.frames?.length || 0,
@@ -3681,6 +3701,14 @@ let battleEntering = false;
 /** 进入战斗失败后的重试回调（由失败的那次 enterBattle 注入）。 */
 let battleRetry = null;
 
+function setBattleHud(visible) {
+  els.app.classList.toggle('has-battle-assets', visible);
+  for (const image of document.querySelectorAll('[data-battle-src]')) {
+    if (!visible) image.removeAttribute('src');
+    else if (!image.hasAttribute('src')) image.src = image.dataset.battleSrc;
+  }
+}
+
 /**
  * 玩家明确进入战斗时才加载选中地图的完整资源：前景 fore.webp、背景 back.jpg、
  * 碰撞 map.gz（本地引擎）、以及战斗所需地图配置。资源全部就绪、game.ready() 后
@@ -3691,29 +3719,35 @@ let battleRetry = null;
  * 地图（replaceState，不重载），让 standalone-api 的碰撞加载读到正确 id。
  */
 async function enterBattle(mapId, {
-  wantWeaponPicker = false, weaponId = null, dungeonId = null, stageId = null,
+  wantWeaponPicker = false, weaponId = null, dungeonId = null, stageId = null, skinId = null,
+  startServerBattle = null, battleId = null,
 } = {}) {
   if (battleEntering) return false;
   if (battleActive) return true;
   battleEntering = true;
-  battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId, dungeonId, stageId });
+  battleRetry = () => enterBattle(mapId, { wantWeaponPicker, weaponId, dungeonId, stageId, skinId, startServerBattle, battleId });
   const id = String(mapId);
   const loadoutWeapon = String(weaponId || selectedWeaponId);
-  const generation = nextSceneGeneration();
-  sceneGeneration = generation;
+  // 本局冻结：房间后续切换不影响已开战角色；PvE 转场不传时沿用本局选择。
+  if (skinId != null) activeSkinId = normalizeSkinId(skinId);
+
+  const controller = new AbortController();
+  battleLoad = controller;
+  const { signal } = controller;
+  let pendingTerrain = null;
   pveContext = dungeonId ? { dungeonId, stageId: stageId || firstPveStage(dungeonId)?.id || null } : null;
   battleMapId = id;
   const t0 = performance.now();
   try {
     window.__GUNNY_BATTLE_ERROR__ = '';
     prepareLoadingScreen();
+    setBattleHud(true);
     // 房间进战斗的加载页：压低当前（房间）音轨，资源就绪后交给战斗音轨。
     sound.enterBattleLoading();
-    void sound.loadSamples();
-    preloadBattleCueArt();
-    for (const src of DRAFT_DIGITS) {
-      const image = new Image();
-      image.src = src;
+    sound.beginBattle(loadoutWeapon);
+    preloadTurnCue();
+    if (!dungeonId) {
+      for (const src of DRAFT_DIGITS) new Image().src = src;
     }
     setLoadProgress(6);
     matchId = newMatchId();
@@ -3729,32 +3763,57 @@ async function enterBattle(mapId, {
     }
     history.replaceState(null, '', url.toString());
 
-    // 只取当前配装需要的坑洞图；其余七种武器的逐帧图在房间首屏零请求。
-    sharedCraterArtUrls = craterArtUrlsFor(loadoutWeapon);
-    const [battleImages, back, loadedTerrain] = await Promise.all([
-      loadBattleImages(loadoutWeapon, generation),
-      loadImage(`assets/map-${id}-back.jpg`),
-      Terrain.load({ foregroundUrl: `assets/map-${id}-fore.webp`, craterArtUrls: sharedCraterArtUrls }),
+    const [{ createBattleMedia }, { Renderer }, { loadImage, Terrain }] = await Promise.all([
+      import('./battle-assets.js?v=78'), import('./renderer.js?v=78'), import('./terrain.js?v=77'),
     ]);
-    if (!battleImages || generation !== currentSceneGeneration() || game) return false;
-    sharedImages = battleImages;
+    signal.throwIfAborted();
+    battleMedia ??= createBattleMedia(loadoutWeapon, activeSkinId);
+    const media = battleMedia.ready;
+    const loadTerrain = Terrain.load({
+      foregroundUrl: `assets/map-${id}-fore.webp`, craterArt: media.then((value) => value.craterArt), signal,
+    }).then((value) => {
+      if (signal.aborted) {
+        value.dispose();
+        signal.throwIfAborted();
+      }
+      pendingTerrain = value;
+    });
+    const [{ images: battleImages }, back] = await Promise.all([
+      media, loadImage(`assets/map-${id}-back.jpg`, signal), loadTerrain,
+    ]);
+    signal.throwIfAborted();
+    activeSkinId = battleImages.skinId;
+    const portrait = els.playerPortrait;
+    portrait.onerror = () => {
+      portrait.onerror = null;
+      portrait.src = skinAssets('default').portrait;
+    };
+    const portraitUrl = skinAssets(activeSkinId).portrait;
+    if (portrait.getAttribute('src') !== portraitUrl) portrait.src = portraitUrl;
     setLoadProgress(72);
-    terrain = loadedTerrain;
+    terrain = pendingTerrain;
+    pendingTerrain = null;
     renderer = new Renderer({
       canvas: els.canvas,
       terrain,
-      images: { back, ...sharedImages },
+      images: { back, ...battleImages },
     });
     minimapBase = buildMinimapBase(back, terrain.sourceImage);
-    void loadExplosionSheetsFor(renderer, loadoutWeapon, generation);
     camera = new Camera();
     const lowPower = window.matchMedia?.('(pointer: coarse)').matches
       || Math.min(window.innerWidth, window.innerHeight) < 520;
     setLoadProgress(86);
-    game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower });
+    // Earlier room snapshots can be valid for a different map. Start the
+    // authoritative battle after preloading, then wait for this exact scene.
+    const activeBattleId = startServerBattle ? await startServerBattle() : battleId;
+    signal.throwIfAborted();
+    const expectedScene = activeBattleId ? {
+      battleId: activeBattleId, mapId: id, dungeonId, stageId: pveContext?.stageId ?? null,
+    } : null;
+    game = new RemoteMatch({ terrain, onEvent: handleEvent, lowPower, expectedScene });
     // 碰撞数据解压 + 引擎初始化 + 首帧快照，全部就绪后才开局。
     await game.ready();
-    if (generation !== currentSceneGeneration()) return false;
+    signal.throwIfAborted();
     // 个人房间选中的武器在开局前落到权威引擎（等价于原版 slot 6 主武器
     // 随 GAME_START 下发后再 RoomLoadingState → GameView）。必须在玩家
     // 出手前完成，否则这一局用的是默认武器。
@@ -3764,12 +3823,12 @@ async function enterBattle(mapId, {
     // 服务端战斗复用弹道推荐 Worker（后台启动，权威弹道仍在服务端）。
     const currentGame = game;
     if (dataApi.isServer() && !window.__GUNNY_SEARCH__) {
-      void import('./recommendation-client.js?v=72')
+      void import('./recommendation-client.js?v=77')
         .then(({ startRecommendationWorker }) => startRecommendationWorker({
-          mapId: id, isCurrent: () => game === currentGame,
+          mapId: id, signal, isCurrent: () => game === currentGame,
           getCraters: () => terrain?.craters || [],
         }))
-        .catch((error) => console.warn('recommendation worker unavailable', error));
+        .catch((error) => { if (!signal.aborted) console.warn('recommendation worker unavailable', error); });
     }
 
     const minimapTitle = document.querySelector('.minimap-title');
@@ -3788,9 +3847,11 @@ async function enterBattle(mapId, {
     lastFrame = performance.now();
     battleFrame = requestAnimationFrame(frame);
     if (wantWeaponPicker) openWeaponPicker({ force: true });
+    battleRetry = null;
     if (window.__GUNNY_BATTLE_LOAD_MS__) window.__GUNNY_BATTLE_LOAD_MS__(Math.round(performance.now() - t0));
     return true;
   } catch (error) {
+    if (signal.aborted) return false;
     window.__GUNNY_BATTLE_ERROR__ = error?.stack || String(error);
     console.error('进入战斗失败', error);
     sound.exitBattleLoading();
@@ -3799,7 +3860,8 @@ async function enterBattle(mapId, {
     releaseBattle('load-error');
     return false;
   } finally {
-    battleEntering = false;
+    pendingTerrain?.dispose();
+    if (battleLoad === controller) battleEntering = false;
   }
 }
 
@@ -3807,7 +3869,7 @@ async function enterBattle(mapId, {
  * 只呈现真实资源进度；提示原文固定，不加额外等待。
  * 服务端版仍直接进房，站点版资源就绪后沿用既有过场隐藏。 */
 const loadUi = {
-  bar: null, pct: null, track: null,
+  bar: null, pct: null, track: null, cycle: 0,
 };
 
 function setLoadProgress(percent) {
@@ -3820,10 +3882,11 @@ function setLoadProgress(percent) {
 function hideLoadingScreen() {
   const el = document.getElementById('loading');
   if (!el || el.classList.contains('is-leaving')) return;
+  const cycle = loadUi.cycle;
   const finish = () => {
-    if (el.classList.contains('is-leaving')) return;
+    if (cycle !== loadUi.cycle || el.classList.contains('is-leaving')) return;
     el.classList.add('is-leaving');
-    window.setTimeout(() => { if (el.classList.contains('is-leaving')) el.classList.add('is-hidden'); }, 420);
+    window.setTimeout(() => { if (cycle === loadUi.cycle) el.classList.add('is-hidden'); }, 420);
   };
   // 真实资源还没解码完就先别淡出，否则用户只会看到一张空白加载页。
   // 这里只等图片本身，不设任何人为最短展示时长。
@@ -3837,6 +3900,7 @@ function hideLoadingScreen() {
 function prepareLoadingScreen() {
   const el = document.getElementById('loading');
   if (!el) return false;
+  loadUi.cycle += 1;
   // 加载页不分模式：同一套 JS，所有入口都先显示这张横屏页，再按真实
   // 资源进度淡出。HTML 里默认可见，这里只做兜底与进度控件绑定。
   el.classList.remove('is-hidden');
@@ -3850,6 +3914,8 @@ function prepareLoadingScreen() {
 
 export async function boot() {
   try {
+    if (params.has('skin')) activeSkinId = normalizeSkinId(params.get('skin'));
+    if (params.has('weapon') && WEAPON_DEFS[params.get('weapon')]) selectedWeaponId = params.get('weapon');
     setViewportVariables();
     setupDeveloperMode({
       readLive: developerLiveText,
@@ -3867,8 +3933,6 @@ export async function boot() {
     // 共约 253 个文件 / 1.37 MB 全部移到 enterBattle，按当前配装取子集。
     const minimapTitle = document.querySelector('.minimap-title');
     if (minimapTitle) minimapTitle.textContent = currentMap.name;
-    sharedImages = null;
-    sharedCraterArtUrls = null;
     setLoadProgress(24);
     setupInput();
     setupEvents();
@@ -3882,28 +3946,31 @@ export async function boot() {
     // 解码完时露出只有文字的绿底房间。initServerMode 现在会等房间首屏素材
     // 全部解码成功后才 showLayer 并 resolve，所以 100% 与隐藏加载页都推到
     // 它之后，加载页淡出时房间已一次性完整可见。
-    const { initServerMode } = await import('./server-mode.js?v=72');
+    const { initServerMode } = await import('./server-mode.js?v=78');
     await initServerMode();
     sound.exitBattleLoading();
     setLoadProgress(100);
     hideLoadingScreen();
   } catch (error) {
-    window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);
-    console.error(error);
-    sound.exitBattleLoading();
-    hideLoadingScreen();
-    els.fatal.hidden = false;
-    els.fatalText.textContent = `${error.message || error}。请确认通过 HTTP 服务打开，且 assets 目录完整。`;
-    const retry = document.getElementById('fatalRetry');
-    if (retry) retry.addEventListener('click', () => location.reload());
+    showRoomLoadError(error);
   }
 }
 
+function showRoomLoadError(error) {
+  window.__GUNNY_BOOT_ERROR__ = error?.stack || String(error);
+  console.error(error);
+  sound.exitBattleLoading();
+  hideLoadingScreen();
+  els.fatal.hidden = false;
+  els.fatalText.textContent = `${error.message || error}。请确认通过 HTTP 服务打开，且 assets 目录完整。`;
+  $('fatalRetry').onclick = () => location.reload();
+}
 
 // 服务端版 UI 层通过钩子复用现有结算界面、钱包绘制与音效实现，
 // 不复制第二套前端；站点版（offline）不会加载 UI 层，行为完全不变。
 window.__GUNNY_HOOKS__ = {
   showResult,
+  showRoomLoadError,
   releaseBattle,
   paintWallet,
   restartMatch,

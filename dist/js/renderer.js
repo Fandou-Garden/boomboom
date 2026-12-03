@@ -3,6 +3,7 @@ import { PHYSICS, COMBAT, WORLD, COLORS } from './config.js?v=72';
 import { aimFacing, clamp, muzzlePoint } from './physics.js?v=72';
 import { projectPoint } from './camera.js?v=72';
 import { FALL_GRAVITY, PHYSICS_DT, WEAPON_DEFS, THROW_ANIM_SECONDS, THROW_FRAME_SECONDS, THROW_RELEASE_SECONDS } from './engine/constants.js?v=69';
+import { drawPveProjectile, drawPveSprite } from './pve-art.js?v=1';
 
 // SOURCE: GameCharacter.as action frame arrays. The 3×13 sheet is a frame atlas,
 // not three independent suit rows: STAND/WALK/SHOWGUN/SHOT/HIT all index into it.
@@ -78,6 +79,22 @@ function makeSurface(width, height) {
   return canvas;
 }
 
+function drawEffectFrame(ctx, sheet, effect) {
+  const index = Math.min(sheet.frames.length - 1, Math.max(0, Math.floor(effect.age * sheet.fps)));
+  const frame = sheet.frames[index];
+  if (!frame) return;
+  const [sx, sy, width, height, dx, dy] = frame;
+  const [anchorX, anchorY] = sheet.anchor;
+  const scale = sheet.scale;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (sheet.frames.length - index) / 3);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(sheet.image, sx, sy, width, height,
+    effect.x + (dx - anchorX) * scale, effect.y + (dy - anchorY) * scale,
+    width * scale, height * scale);
+  ctx.restore();
+}
+
 export class Renderer {
   constructor({ canvas, terrain, images }) {
     this.canvas = canvas;
@@ -91,6 +108,7 @@ export class Renderer {
     this.hintBoxes = [];
     this._overlayCanvas = null;
     this._glowSprite = null;
+    this._pveSprites = new Map();
   }
 
   resize(width, height, dpr) {
@@ -110,6 +128,17 @@ export class Renderer {
     // per-frame hot path. Redrawing here keeps them correct after a rotate.
     this._bakeOverlay();
     if (!this._glowSprite) this._bakeGlow();
+  }
+
+  dispose() {
+    for (const surface of [this.canvas, this._overlayCanvas, this._glowSprite, ...this._pveSprites.values()]) {
+      if (surface) surface.width = surface.height = 1;
+    }
+    this._pveSprites.clear();
+    this._overlayCanvas = null;
+    this._glowSprite = null;
+    this.images = null;
+    this.terrain = null;
   }
 
   _bakeOverlay() {
@@ -171,7 +200,8 @@ export class Renderer {
     this.terrain.drawDead(ctx, view);
     this._drawAimGuide(ctx, game, view);
 
-    game.actors.forEach((actor) => this._drawActor(ctx, game, actor));
+    this._drawPveWarning(ctx, game, view);
+    game.actors.forEach((actor) => this._drawActor(ctx, game, actor, reducedMotion));
     this._drawShots(ctx, game);
     this._drawMuzzle(ctx, game);
     this._drawHeal(ctx, game);
@@ -271,6 +301,7 @@ export class Renderer {
     const movie = this.images.weaponMovies?.[this._weaponMovieKey(game, actor)];
     const pose = { style, visible: false, phase: 'carry', movieFrame: null, x: 0, y: 0, local: true };
     if (!movie?.frames.length || !actor.alive) return pose;
+    const brick = WEAPON_DEFS[actor.weapon]?.family === 'sbrick';
     // GameCharacter registers its body and weapon at the same source origin.
     // Our body is anchored at its feet; restore the movie PNG's SWF crop offset there.
     pose.x = -COMBAT.characterFrameWidth / 2 + movie.cropX;
@@ -280,12 +311,24 @@ export class Renderer {
       const tick = Math.floor((elapsed + 1e-8) / THROW_FRAME_SECONDS);
       const recovery = elapsed + 1e-8 >= THROW_RELEASE_SECONDS;
       pose.phase = recovery ? 'hidethrows' : 'throws';
-      pose.movieFrame = recovery
-        ? Math.min(movie.frames.length - 1, movie.end + tick - ACTOR_FRAMES.throws.length)
-        : Math.min(movie.end - 1, movie.shot + tick);
+      if (brick) {
+        // The old movies insert blank frames before release. Keep the fourth
+        // hand pose through the launch tick and finish the swing at the muzzle.
+        const reach = clamp((elapsed - THROW_FRAME_SECONDS) / (THROW_RELEASE_SECONDS - THROW_FRAME_SECONDS), 0, 1);
+        pose.dx = 27 * reach ** 2;
+        pose.dy = 10 * reach ** 2;
+        if (!recovery) pose.movieFrame = movie.shot + Math.min(tick, 3);
+        pose.sweep = recovery
+          ? Math.max(0, 1 - (elapsed - THROW_RELEASE_SECONDS) / 0.12)
+          : clamp((reach - 0.5) * 2, 0, 1);
+      } else {
+        pose.movieFrame = recovery
+          ? Math.min(movie.frames.length - 1, movie.end + tick - ACTOR_FRAMES.throws.length)
+          : Math.min(movie.end - 1, movie.shot + tick);
+      }
     } else if (this._preparingThrow(game, actor)) {
       pose.phase = 'showthrows';
-      pose.movieFrame = Math.min(movie.shot - 1, movie.start + this._prepareTick(game, actor));
+      pose.movieFrame = Math.min(brick ? movie.shot : movie.shot - 1, movie.start + this._prepareTick(game, actor));
     }
     pose.visible = pose.movieFrame !== null;
     return pose;
@@ -432,9 +475,13 @@ export class Renderer {
     ctx.restore();
   }
 
-  _drawActor(ctx, game, actor) {
+  _drawActor(ctx, game, actor, reducedMotion = false) {
     const x = actor.renderX ?? actor.x;
     const y = actor.renderY ?? actor.y;
+    if (actor.index === 1 && game.pve?.visual) {
+      this._drawPveActor(ctx, game.pve.visual, actor, x, y);
+      return;
+    }
     if (!actor.alive) {
       this._drawTomb(ctx, actor);
       this._drawSoul(ctx, actor, x, y);
@@ -461,6 +508,7 @@ export class Renderer {
     const sx = (frame % 13) * COMBAT.characterFrameWidth;
     const sy = Math.floor(frame / 13) * COMBAT.characterFrameHeight;
     const shadowW = 82 + Math.abs(walkWave) * 8;
+    const customBody = actor.index === 0 && this.images.skinId && this.images.skinId !== 'default';
 
     if (actor.grounded !== false && !actor.falling) {
       ctx.save();
@@ -481,10 +529,11 @@ export class Renderer {
 
     ctx.save();
     ctx.translate(visualX, visualY);
-    ctx.rotate(slope + walkWave * 0.012);
+    const lean = walkWave * (customBody ? 0.035 : 0.012);
+    ctx.rotate(slope + lean);
     ctx.scale(ACTOR_VISUAL_FLIP * direction, 1);
     ctx.scale(scale, scale);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = !!customBody;
     const sheet = actor.index === 0 ? this.images.playerSheet : this.images.enemySheet;
     ctx.drawImage(
       sheet,
@@ -496,7 +545,7 @@ export class Renderer {
 
     // GamePlayer attaches the labelled weaponMovie after the body.
     if (holdStyle === 'throw') {
-      this._drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope);
+      this._drawThrownWeapon(ctx, game, actor, visualX, visualY, direction, slope, reducedMotion);
     } else if (weaponVisible) {
       this._drawHeldSheet(ctx, actor, frame, visualX, visualY, slope, direction, walkWave);
     }
@@ -524,21 +573,80 @@ export class Renderer {
     ctx.restore();
   }
 
+  pveSprite(visual) {
+    if (!this._pveSprites.has(visual)) {
+      const canvas = makeSurface(COMBAT.characterFrameWidth, COMBAT.characterFrameHeight);
+      drawPveSprite(canvas.getContext('2d'), visual);
+      this._pveSprites.set(visual, canvas);
+    }
+    return this._pveSprites.get(visual);
+  }
+
+  _drawPveActor(ctx, visual, actor, x, y) {
+    if (!actor.alive) this._drawTomb(ctx, actor);
+    else if (actor.grounded && !actor.falling) ellipseShadow(ctx, x, y, 80);
+    const sprite = this.pveSprite(visual);
+    const rise = actor.alive ? 0 : 46 * clamp((actor.tombAge || 0) / SOUL_RISE_SECONDS, 0, 1);
+    ctx.save();
+    ctx.translate(x, Math.min(y, WORLD.height) - rise);
+    ctx.rotate((actor.slope || 0) * Math.PI / 180);
+    ctx.scale(Math.sign(actor.facing) || 1, 1);
+    ctx.globalAlpha = !actor.alive ? 0.45 : actor.hiddenTurns > 0 ? 0.42 : 1;
+    ctx.drawImage(sprite, -sprite.width / 2, -sprite.height);
+    if (actor.alive && actor.flash > 0 && this._glowSprite) {
+      ctx.globalAlpha *= Math.min(0.42, actor.flash * 0.6);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(this._glowSprite, -52, -84, 104, 104);
+    }
+    ctx.restore();
+  }
+
+  _drawPveWarning(ctx, game, view) {
+    const range = game.pve?.warningRange;
+    if (!range) return;
+    const left = Math.max(0, range.x - range.radius);
+    const right = Math.min(WORLD.width, range.x + range.radius);
+    const top = view.worldTop;
+    const height = view.viewH;
+    ctx.fillStyle = 'rgba(255,194,76,0.13)';
+    ctx.fillRect(left, top, right - left, height);
+    ctx.fillStyle = 'rgba(255,207,110,0.68)';
+    ctx.fillRect(left, top, 2, height);
+    ctx.fillRect(right - 2, top, 2, height);
+  }
+
   _weaponMovieKey(game, actor) {
     const pow = actor.fireTimer > 0 ? actor.firePow : actor.index === 0 && game.powSelected;
     return pow ? `${actor.weapon}::pow` : actor.weapon;
   }
 
-  _drawThrownWeapon(ctx, game, actor, x, y, facing, slope) {
+  _drawThrownWeapon(ctx, game, actor, x, y, facing, slope, reducedMotion) {
     const pose = this._weaponPose(game, actor);
-    if (!pose.visible) return;
-    const movie = this.images.weaponMovies[this._weaponMovieKey(game, actor)];
+    const sweep = !reducedMotion && pose.sweep;
+    if (!pose.visible && !sweep) return;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(slope);
     ctx.scale(facing * COMBAT.characterScale, COMBAT.characterScale);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(movie.frames[pose.movieFrame], pose.x, pose.y);
+    if (sweep) {
+      // A short earthen slash follows the hand, rather than a second projectile.
+      const gradient = ctx.createLinearGradient(-25, 0, 39, 0);
+      gradient.addColorStop(0, 'rgba(153,68,25,0)');
+      gradient.addColorStop(0.54, `rgba(218,109,37,${sweep * 0.53})`);
+      gradient.addColorStop(1, `rgba(255,214,129,${sweep * 0.86})`);
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.moveTo(-25, -42);
+      ctx.quadraticCurveTo(12, actor.firePow ? -62 : -58, 39, -21);
+      ctx.quadraticCurveTo(7, -47, -25, -42);
+      ctx.fill();
+    }
+    if (pose.visible) {
+      const movie = this.images.weaponMovies[this._weaponMovieKey(game, actor)];
+      ctx.imageSmoothingEnabled = actor.weapon === 'stelevision-3' || WEAPON_DEFS[actor.weapon]?.family === 'sbrick';
+      ctx.translate(pose.dx || 0, pose.dy || 0);
+      ctx.drawImage(movie.frames[pose.movieFrame], pose.x, pose.y);
+    }
     ctx.restore();
   }
 
@@ -558,7 +666,7 @@ export class Renderer {
     // Raw arm and shootMovie art faces right; only the shipped body is pre-mirrored.
     ctx.scale(direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = actor.weapon === 'stelevision-3';
     ctx.globalAlpha = 0.98;
     ctx.drawImage(
       sheet,
@@ -699,7 +807,8 @@ export class Renderer {
     // 八武器：司马砸缸家族（sbrick-*）弹体自旋（BallList SpinV=90），
     // 黑白家电家族（stelevision-*）不自旋；拖尾色调按家族区分。
     const isSbrick = String(shot.weapon || '').startsWith('sbrick');
-    const tint = shot.ballSkill === 'frost' ? '123,232,255'
+    const pveVisual = shot.owner === 1 && game.pve?.visual;
+    const tint = pveVisual ? '255,206,120' : shot.ballSkill === 'frost' ? '123,232,255'
       : shot.ballSkill === 'nuke' ? '255,100,56' : isSbrick ? '255,143,86' : '143,218,255';
 
     ctx.save();
@@ -723,6 +832,11 @@ export class Renderer {
       ctx.stroke();
     }
 
+    if (pveVisual) {
+      drawPveProjectile(ctx, pveVisual, x, y);
+      ctx.restore();
+      return;
+    }
     if (shot.ballSkill === 'frost') {
       ctx.fillStyle = '#b9f1ff';
       ctx.strokeStyle = '#56bce8';
@@ -776,21 +890,7 @@ export class Renderer {
     if (!booms || !booms.length) return;
     for (const b of booms) {
       const sheet = this.images.explosions?.[b.art];
-      if (!sheet || !sheet.frames?.length) continue;
-      const fps = sheet.fps || 24;
-      const idx = Math.min(sheet.frames.length - 1, Math.floor(b.age * fps));
-      const img = sheet.frames[Math.max(0, idx)];
-      if (!img) continue;
-      const scale = sheet.scale ?? 0.9;
-      const w = (sheet.width || img.width) * scale;
-      const h = (sheet.height || img.height) * scale;
-      ctx.save();
-      // 最后一帧淡出，避免 51 帧播放完突然消失。
-      const left = sheet.frames.length - idx;
-      ctx.globalAlpha = left <= 3 ? Math.max(0, left / 3) : 1;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(img, b.x - w / 2, b.y - h / 2, w, h);
-      ctx.restore();
+      if (sheet) drawEffectFrame(ctx, sheet, b);
     }
   }
 
@@ -800,23 +900,8 @@ export class Renderer {
   _drawTeleports(ctx, game) {
     const list = game.effects?.teleports;
     const sheet = this.images.teleport;
-    if (!list?.length || !sheet?.frames?.length) return;
-    const fps = sheet.fps || 24;
-    for (const t of list) {
-      const idx = Math.min(sheet.frames.length - 1, Math.floor(t.age * fps));
-      const img = sheet.frames[Math.max(0, idx)];
-      if (!img) continue;
-      const w = sheet.width || img.width;
-      const h = sheet.height || img.height;
-      ctx.save();
-      // 末 3 帧淡出，避免 14 帧播完突然消失。
-      const left = sheet.frames.length - idx;
-      ctx.globalAlpha = left <= 3 ? Math.max(0, left / 3) : 1;
-      ctx.imageSmoothingEnabled = true;
-      // 帧内光柱居中、下沿贴近脚底，锚点即原版 _player.x/_player.y。
-      ctx.drawImage(img, t.x - w / 2, t.y - h * 0.82, w, h);
-      ctx.restore();
-    }
+    if (!list?.length || !sheet) return;
+    for (const t of list) drawEffectFrame(ctx, sheet, t);
   }
 
   _drawMuzzle(ctx, game) {

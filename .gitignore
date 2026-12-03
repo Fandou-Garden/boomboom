@@ -21,6 +21,10 @@ tmp_*.cjs
 
 # 服务端存档与本地配置：数据库、备份、用户存档不得随代码更新被覆盖或提交
 data/
+!dist/data/
+dist/data/*
+!dist/data/19[01][12].fore.map
+!dist/data/19[01][12].fore.map.gz
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

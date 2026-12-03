@@ -3,8 +3,8 @@ import { AI, CONTROLS, PHYSICS } from './config.js?v=72';
 
 import { clamp, muzzlePoint, simulateShot } from './physics.js?v=72';
 import { BASE_HIT_DAMAGE, weaponFor } from './engine/constants.js?v=69';
-import { muzzlePoint as engineMuzzle, simulateShot as engineSimulate, blastHit } from './engine/physics.js?v=69';
-import { planVolley } from './engine/actions.js?v=69';
+import { muzzlePoint as engineMuzzle, simulateShot as engineSimulate, blastHit, blocksCrater } from './engine/physics.js?v=76';
+import { planVolley } from './engine/actions.js?v=76';
 import { resolveHitDamage, sumBoostPercent } from './engine/damage.js?v=69';
 
 function triangularNoise(random) {
@@ -194,6 +194,7 @@ export function evaluateVolleyForForce({
       }
       closest = Math.min(closest, result.closest);
       if (kind || !predictDig || carry || !result.hitGround || !target.alive || shot === MAX_DIG_SHOTS) break;
+      if (blocksCrater(shooter, x, y, plan.ball.radii) || blocksCrater(target, x, y, plan.ball.radii)) break;
 
       dug ??= craterPreview(terrain, plan.ball.crater);
       if (!dug) break;

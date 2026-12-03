@@ -75,7 +75,7 @@
 
 ## 6. 2026-12-03 已确认：啵咕王城普通难度（只读原版核对后新增）
 
-- 源码根目录实际为 `/Users/123jiaru/Desktop/project/game/origin_boomboom`（同级 `Gunny` 源码）；`boom_img` 仅作只读素材/碰撞出处。
+- 源码根目录实际为 `/Users/123jiaru/Desktop/project/game/Gunny`。`/Users/123jiaru/Desktop/project/game/boom_img` 为只读素材与碰撞出处。
 - `GuluKingdomNormalGame.OnCreated()` 确认普通任务序：`1172 → 1173 → 1176`；首期按用户要求跳过 1172 杂兵关，保留 1173 巴罗夫 → 1176 国王。
 - `CNM1173`：`SetMap(1073)`，NPC 1103（Baroff，Living003，血 17000，出生 (770,-1500) 落到 (770,301)，朝左），死亡即胜。
 - `CNM1176`：`SetMap(1076)`，NPC 1105（Living004，血 30000）死亡后切 1106（Living005，血 20000）；只有第二阶段死亡才是最终胜利。
@@ -91,5 +91,19 @@
   - Node 点 PvE→巴罗夫就绪：191 请求 / 6,074,979 bytes；断言无 1076、无另一武器家族逐帧图。
   - Node 巴罗夫→国王转场：12 请求 / 1,382,550 bytes；只加载 1076 前景/背景/碰撞，不重复 1073 前景。
   - 静态站三段：121 / 4,317,037；189 / 5,837,817；12 / 1,179,154 bytes，断言同上。
+- 2026-12-03 复跑（补齐 `dist/data/1073|1076.fore.map(.gz)` 后）：Node 三段 113/4,201,872、191/6,074,979、12/1,382,550；静态站三段 121/4,317,214、114/3,232,069、91/3,796,144。请求数随浏览器磁盘缓存命中波动；本文与上方数字均为真实 `requestfinished` 汇总，只用于对照，不是固定基线。
 - 静态文件大小（单独口径，不能当实测流量）：旧 `boot()` 八武器去重清单 253 文件 / 1,369,521 bytes（1.306 MiB）；当前默认司马砸缸单武器战斗图清单 38 文件 / 324,697 bytes。
 - 素材缺口不改判：`Living003/004/005` 的 SWF 存在但本环境无 FFDec/JPEXS，不能导出真实动作帧/锚点；具体路径与影响登记在 `dist/js/engine/pve.js# PVE_MISSING_ASSETS`，未生成替身图。
+
+### 简单 PvE
+
+| 副本 | 房间至结算 | Gunny 对照入口 |
+| --- | --- | --- |
+| 琥珀蚁巢 | `1901` 两批卫蚁 → `1902` 晶壳蚁后 → 翻牌 | `Game.Server/GameServerScript/AI/Game/AntCaveSimpleGame.cs:13` 载入 2001、2002。`AI/Messions/DCSM2001.cs:125` 判定小兵阶段。`AI/Messions/DCSM2002.cs:68` 创建蚁后，`:99` 判定关卡结束 |
+| 齿轮王城 | `1911` 两批守卫 → `1912` 铜钟城主 → 翻牌 | `Game.Server/GameServerScript/AI/Game/GuluKingdomSimpleGame.cs:13` 载入 1072、1073。`AI/Messions/CSM1072.cs:62` 创建杂兵，`:194` 判定小兵阶段。`AI/Messions/CSM1073.cs:70` 创建首领，`:110` 判定关卡结束 |
+
+源版的同屏分组在单人引擎里改为逐批登场，战场、敌人造型和简单难度数值采用本项目设计。`Game.Logic/PVEGame.cs:1724` 提供跨关重新初始化的顺序，回房、判胜和奖励使用现有 BoomBoom 入口。
+
+`scripts/build_simple_pve_maps.py` 从同一张前景遮罩导出 WebP 透明区和引擎碰撞位图。场景切换沿用本局配装，只有进入具体关卡才加载它的地图。两关共用一场服务器战斗，战败和中间关没有奖励盘。验证入口是 `tests/engine/pve-simple.test.mjs` 与 `tests/server/pve-e2e.mjs`。
+
+本轮本地 HTTP 加载数据、图集源帧、冷热缓存与回房释放证据见 [资源加载验收](RESOURCE_LOADING.md)。

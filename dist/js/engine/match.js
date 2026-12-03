@@ -17,14 +17,15 @@ import {
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, STARTING_SKILLS, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
   chargeForce,
 } from './constants.js?v=69';
-import { nextWind, muzzlePoint } from './physics.js?v=69';
+import { nextWind, muzzlePoint } from './physics.js?v=76';
 import { GoRand } from './rng.js?v=53';
-import { chooseShotForWeapon, searchAngleRange, triangularNoise } from './ai.js?v=69';
+import { chooseShotForWeapon, searchAngleRange, triangularNoise } from './ai.js?v=73';
 import {
   beginTurnLocked, finishResolveLocked, fireLocked, healLocked, recoverHealthLocked, updateFlightLocked,
-} from './actions.js?v=69';
-import { buildSnapshot } from './snapshot.js?v=69';
+} from './actions.js?v=76';
+import { buildSnapshot } from './snapshot.js?v=76';
 import { aiPlanJson } from './json.js?v=65';
+import { nextPveStage, placePveEnemy } from './pve.js?v=76';
 
 // 朝向的唯一权威：每个角色永远「面向对手」。
 // 原版 GameLiving 的 direction 由左右键显式转身（__turnLeft/__turnRight），
@@ -481,7 +482,7 @@ export class Match {
 
   refreshSkillUsesLocked() {
     for (const id of SKILL_ORDER) {
-      const unlocked = STARTING_SKILLS.includes(id) || this.draftInventory[id] > 0;
+      const unlocked = this.pve || STARTING_SKILLS.includes(id) || this.draftInventory[id] > 0;
       this.skillUses[id] = unlocked ? SKILL_USES_PER_ROUND : 0;
     }
   }
@@ -492,7 +493,7 @@ export class Match {
   }
 
   beginDraftLocked() {
-    if (this.draftCount >= DRAFT_ROUNDS) return false;
+    if (this.pve || this.draftCount >= DRAFT_ROUNDS) return false;
     const index = ++this.draftCount;
     const choices = index === 1 ? ['carry'] : [];
     const pool = this.draftPool(choices);
@@ -623,7 +624,7 @@ export class Match {
         this.timer -= step;
         if (this.timer <= 0) {
           this.phase = 'enemy_aim';
-          this.timer = ENEMY_AIM_SECONDS;
+          this.timer = this.enemyWindupSeconds();
           this.enemyAimElapsed = 0;
           this.enemyAimFrom = this.enemyAimAngle;
           this.enemyAimTo = this.aiPlan ? this.aiPlan.angle : this.enemyWeapon().startAngle;
@@ -634,13 +635,13 @@ export class Match {
       case 'enemy_aim': {
         this.timer -= step;
         this.enemyAimElapsed += step;
-        const t = clamp(1 - this.timer / ENEMY_AIM_SECONDS, 0, 1);
+        const t = clamp(1 - this.timer / this.enemyWindupSeconds(), 0, 1);
         const eased = 1 - Math.pow(1 - t, 3);
         this.enemyAimAngle = this.enemyAimFrom + (this.enemyAimTo - this.enemyAimFrom) * eased;
         this.actors[1].aimAngle = this.enemyAimAngle;
         if (this.timer <= 0) {
           const plan = this.aiPlan || { angle: this.enemyWeapon().startAngle, force: 1200 };
-          fireLocked(this, 1, plan.angle, plan.force);
+          this.runEnemyActionLocked(plan);
         }
         break;
       }
@@ -821,47 +822,6 @@ export class Match {
 
   defeatLocked(a) {
     if (!a.alive) return;
-    // 副本阶段切换：1173 巴罗夫死亡只是“过关”，不是最终胜负，交给宿主转场；
-    // 1176 的 1105→1106 则在同一地图内即时换阶段，只有第二阶段死亡才判胜。
-    if (a.index === 1 && this.pve && !this.pve.transitioned) {
-      if (this.pve.stageId === 'barlow') {
-        this.pve.stageCleared = true;
-        this.pve.transitioned = true;
-        this.phase = 'over';
-        this.timer = 0;
-        this.countdown = 0;
-        this.showCountdown = false;
-        this.emit('pve_stage', {
-          dungeonId: this.pve.dungeonId, from: this.pve.stageId,
-          to: this.pve.next || 'king', mapId: '1076',
-        });
-        return;
-      }
-      if (this.pve.phases && this.pve.phaseIndex + 1 < this.pve.phases.length) {
-        const phase = this.pve.phases[this.pve.phaseIndex + 1];
-        this.pve.phaseIndex += 1;
-        a.alive = true;
-        a.hp = phase.hp;
-        a.maxHp = phase.hp;
-        a.name = phase.bossName;
-        a.id = phase.npcId;
-        a.subtitle = '第二阶段';
-        a.falling = false;
-        a.grounded = true;
-        a.tombY = undefined;
-        a.tombStartY = undefined;
-        a.tombSlope = undefined;
-        a.slope = this.terrain.slopeAt(a.x, a.y, 22);
-        this.pendingWinner = null;
-        this.emit('sound', { name: 'death' });
-        this.emit('pve_phase', {
-          dungeonId: this.pve.dungeonId, stageId: this.pve.stageId,
-          npcId: phase.npcId, name: phase.bossName, hp: phase.hp,
-          telegraph: '马迪亚斯不要再控制我！', windupMs: 3000,
-        });
-        return;
-      }
-    }
     const ground = this.terrain.findGroundY(Math.trunc(a.x), Math.trunc(a.y) - 1, this.terrain.height - 1);
     a.tombY = ground.ok ? ground.y : this.terrain.height - 1;
     a.tombStartY = Math.min(a.y, a.tombY);
@@ -878,6 +838,40 @@ export class Match {
       this.chargeElapsed = 0;
     }
     this.emit('sound', { name: 'death' });
+  }
+
+  advancePveLocked() {
+    const pve = this.pve;
+    const wave = pve.phases?.[pve.phaseIndex + 1];
+    if (wave) {
+      pve.phaseIndex += 1;
+      pve.attackIndex = 0;
+      pve.visual = wave.visual || null;
+      const enemy = this.actors[1];
+      Object.assign(enemy, {
+        alive: true, hp: wave.hp, maxHp: wave.hp, name: wave.bossName, id: wave.npcId,
+        subtitle: pve.simple ? `第 ${pve.phaseIndex + 1} 批` : '第二阶段',
+        flash: 0, hurtTimer: 0, fireTimer: 0, fellOut: false, frostTurns: null, hiddenTurns: 0,
+        tombY: undefined, tombStartY: undefined, tombSlope: undefined,
+      });
+      placePveEnemy(this, wave.spawn);
+      this.pendingWinner = null;
+      this.emit('pve_phase', {
+        dungeonId: pve.dungeonId, stageId: pve.stageId, npcId: wave.npcId,
+        name: wave.bossName, hp: wave.hp, subtitle: enemy.subtitle,
+      });
+      return false;
+    }
+    const next = nextPveStage(pve.stageId);
+    if (!next) return false;
+    pve.stageCleared = true;
+    this.pendingWinner = null;
+    this.phase = 'over';
+    this.timer = 0;
+    this.countdown = 0;
+    this.showCountdown = false;
+    this.emit('pve_stage', { dungeonId: pve.dungeonId, from: pve.stageId, to: next.id, mapId: next.mapId });
+    return true;
   }
 
   fallOutLocked(a) {
@@ -951,7 +945,7 @@ export class Match {
     this.enemyAimTo = this.aiPlan ? this.aiPlan.angle : this.enemyWeapon().startAngle;
     this.phase = 'enemy_think';
     this.timer = ENEMY_THINK_SECONDS;
-    this.emit('toast', { text: '电脑正在测算风向与弹道…' });
+    if (!this.pve) this.emit('toast', { text: '电脑正在测算风向与弹道…' });
   }
 
   /**
@@ -977,8 +971,49 @@ export class Match {
       solvedAngle: best.solvedAngle,
       solvedForce: best.solvedForce,
     };
+    if (this.pve) this.aiPlan.pveAction = best.pveAction;
     this.enemyAimTo = angle;
     this.aiPending = false;
+  }
+
+  enemyWindupSeconds() {
+    return this.aiPlan?.pveAction?.windupMs / 1000 || ENEMY_AIM_SECONDS;
+  }
+
+  runEnemyActionLocked(plan) {
+    const action = plan.pveAction;
+    if (!action || action.kind === 'shot') {
+      fireLocked(this, 1, plan.angle, plan.force);
+      return;
+    }
+    const [player, enemy] = this.actors;
+    if (action.kind === 'heal') {
+      const amount = Math.min(enemy.maxHp - enemy.hp, action.heal);
+      enemy.hp += amount;
+      enemy.flash = 0.5;
+      if (this.pve.simple) this.pve.repaired = true;
+      this.emit('toast', { text: `${enemy.name} 恢复 ${amount} 生命` });
+      this.emit('sound', { name: 'heal' });
+    } else if (action.kind === 'pulse' && player.alive
+      && Math.abs(player.x - (action.centerX ?? enemy.x)) <= action.range) {
+      player.hiddenTurns = 0;
+      if (player.frostTurns != null) {
+        player.frostTurns = null;
+        this.emit('toast', { text: '受到震击，冰冻解除' });
+      } else {
+        const damage = Math.min(player.hp, action.damage);
+        player.hp -= damage;
+        player.flash = 1;
+        player.hurtTimer = 0.35;
+        this.stats.enemyHits += 1;
+        this.stats.playerDamageTaken += damage;
+        this.emit('toast', { text: `首领震击 · 受到 ${damage} 伤害`, alert: true });
+        this.emit('sound', { name: 'explosion', weapon: enemy.weapon });
+        if (player.hp <= 0) this.defeatLocked(player);
+      }
+    }
+    this.phase = 'resolve';
+    this.timer = RESOLVE_DELAY;
   }
 
   aiFallbackLocked() {

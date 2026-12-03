@@ -123,14 +123,14 @@ test('parity: carry teleport lands on the same point', () => {
       m.canCarry = true;
       m.command({ type: 'carry' });
     },
-    angle: 45, force: 1200,
+    angle: 45, force: 800,
   });
   assert.equal(r.seq, 11);
-  assert.equal(r.a0.x, 1773);
-  assert.equal(r.a0.y, 586);
+  assert.equal(r.a0.x, 1250);
+  assert.equal(r.a0.y, 874);
   assert.equal(r.lastImpact.type, 'carry');
-  assert.equal(r.lastImpact.x, 1773);
-  assert.equal(r.lastImpact.y, 594);
+  assert.equal(r.lastImpact.x, 1250);
+  assert.equal(r.lastImpact.y, 874);
   assert.equal(r.summary, '第 1 回合 · 传送到落点');
   assert.deepEqual(r.events, [
     '5:carry', '6:fire', '7:sound', '8:translate', '9:sound', '10:impact', '11:volley-resolve',

@@ -11,7 +11,7 @@ import { all, one, run, transaction } from './db.js';
 import { config, publicRules } from './config.js';
 import {
   BASE_ATTACK, DEFAULT_MAP_ID, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMap, weaponLabel,
-  validatePveStart, firstPveStage, getPveStage, pveEngineSetup,
+  validatePveStart, firstPveStage, getPveStage, nextPveStage, pveEngineSetup,
 } from './engine-loader.js';
 import { clampInt, newId, nowMs, randInt, seededRng } from './util.js';
 import {
@@ -484,7 +484,7 @@ export class GameStore {
     });
   }
 
-  /** 巴罗夫过关：服务端推进权威关卡，房间普通地图保持不变。 */
+  /** 服务端仅推进当前副本的下一关。 */
   advanceBattleStage(battleId: string, stageId: string): any {
     const stage = getPveStage(stageId);
     if (!stage) throw new ApiError(400, 'bad-stage', '没有可推进的副本关卡');
@@ -494,9 +494,11 @@ export class GameStore {
       if (!battle.dungeon_id || battle.status !== 'active') {
         throw new ApiError(409, 'battle-not-active', '当前战斗不能推进关卡');
       }
-      if (battle.stage_id === stage.id) return { alreadyAdvanced: true, stageId: stage.id, mapId: stage.mapId };
-      if (battle.stage_id !== 'barlow' || stage.id !== 'king') {
-        throw new ApiError(409, 'bad-stage-order', '只能从巴罗夫推进到国王');
+      if (battle.dungeon_id === stage.dungeonId && battle.stage_id === stage.id) {
+        return { alreadyAdvanced: true, stageId: stage.id, mapId: stage.mapId };
+      }
+      if (battle.dungeon_id !== stage.dungeonId || nextPveStage(battle.stage_id)?.id !== stage.id) {
+        throw new ApiError(409, 'bad-stage-order', '只能推进到当前副本的下一关');
       }
       run(this.db,
         `UPDATE battles SET stage_id = ?, map_id = ? WHERE id = ?`,
@@ -659,7 +661,7 @@ export class GameStore {
     });
 
     const board = this.rewardBoard(battleId);
-    this.emit('wallet', result.wallet);
+    this.emit('wallet', board.wallet);
     this.emit('reward_board', board);
     if (result.status === 'closed') {
       this.emit('room', this.room());

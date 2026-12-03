@@ -36,13 +36,26 @@ export function makeCanvas(width, height) {
 
 const ASSET_VERSION = '15';
 
-export function loadImage(src) {
+export function loadImage(src, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
     const image = new Image();
     image.decoding = 'async';
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error(`图片加载失败：${src}`));
-    const url = /^(data:|blob:|https?:)/.test(src) ? src : `${src}${src.includes('?') ? '&' : '?'}v=${ASSET_VERSION}`;
+    const cleanup = () => {
+      image.onload = null;
+      image.onerror = null;
+      signal?.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      cleanup();
+      image.removeAttribute('src');
+      reject(signal.reason);
+    };
+    image.onload = () => { cleanup(); resolve(image); };
+    image.onerror = () => { cleanup(); reject(new Error(`图片加载失败：${src}`)); };
+    signal?.addEventListener('abort', abort, { once: true });
+    const versioned = /^(data:|blob:|https?:)/.test(src) || /[?&]v=/.test(src);
+    const url = versioned ? src : `${src}${src.includes('?') ? '&' : '?'}v=${ASSET_VERSION}`;
     image.src = url;
   });
 }
@@ -112,17 +125,24 @@ export class Terrain {
     width = WORLD.width,
     height = WORLD.height,
     sourceWidth = WORLD.sourceWidth,
-    craterArtUrls = {},
+    craterArt = {},
+    signal,
   }) {
-    const [sourceImage, deadImage] = await Promise.all([
-      loadImage(foregroundUrl),
-      deadUrl ? loadImage(deadUrl) : Promise.resolve(null),
+    const [sourceImage, deadImage, masks] = await Promise.all([
+      loadImage(foregroundUrl, signal),
+      deadUrl ? loadImage(deadUrl, signal) : null,
+      craterArt,
     ]);
+    signal?.throwIfAborted();
+    return new Terrain({ width, height, sourceWidth, sourceImage, deadImage, chunkSize, craterArt: masks });
+  }
+
+  static async loadCraterArt(craterArtUrls, imageFor) {
     const craterArt = {};
     await Promise.all(Object.entries(craterArtUrls).map(async ([id, pair]) => {
       const [shape, brink] = await Promise.all([
-        loadImage(pair.shape),
-        loadImage(pair.brink),
+        imageFor(pair.shape),
+        imageFor(pair.brink),
       ]);
       // The Go server carves with a binary alpha>100 mask (Tile.cs rule).
       // Build the same mask once so replayed craters match the server mask.
@@ -153,15 +173,7 @@ export class Terrain {
         brinkBbox: imageAlphaBounds(brink),
       };
     }));
-    return new Terrain({
-      width,
-      height,
-      sourceWidth,
-      sourceImage,
-      deadImage,
-      chunkSize,
-      craterArt,
-    });
+    return craterArt;
   }
 
   _buildChunks() {
@@ -730,6 +742,7 @@ export class Terrain {
     this.chunks.length = 0;
     this.dirtyChunks.clear();
     this.craters.length = 0;
+    this.surfaceY = new Int16Array(0);
     this.scratch.width = 1;
     this.scratch.height = 1;
     this.sourceImage = null;

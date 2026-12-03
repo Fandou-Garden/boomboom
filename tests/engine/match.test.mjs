@@ -22,6 +22,7 @@ import { nextWind, simulateShot, blastHit, muzzlePoint, stepProjectile, createPr
 import { resolveHitDamage, sumBoostPercent } from '../../dist/js/engine/damage.js';
 import { chooseShotInRange, solveShotForWeapon } from '../../dist/js/engine/ai.js';
 import { GoRand } from '../../dist/js/engine/rng.js';
+import { evaluateVolleyForForce } from '../../dist/js/ai.js';
 import {
   ANGLE_MAX, ANGLE_MIN, BALL_DEFS, BASE_HIT_DAMAGE, CHARGE_RELEASE_HOLD_SECONDS, CHARGE_SWEEP_SECONDS,
   DRAFT_SKILLS, ENERGY_MAX, FIXED_WIND, FORCE_MAX, MAX_FLIGHT_SECONDS, MOVE_STEP_Y, PHYSICS_DT,
@@ -558,19 +559,50 @@ test('carry ball teleports the owner without damage or crater', () => {
   const before = m.terrain.solidCount();
   const startX = m.actors[0].x;
   const hpBefore = m.actors[1].hp;
-  assert.ok(fireLocked(m, 0, 45, 1200), 'carry fire rejected');
+  assert.ok(fireLocked(m, 0, 45, 800), 'carry fire rejected');
   assert.equal(m.shots.length, 1);
   assert.ok(m.shots[0].carry, 'expected a carry shell');
   assert.equal(m.shots[0].craterArt, '');
   assert.ok(!m.carryArmed && !m.canCarry, 'carry must be consumed after firing');
 
   runFlight(m);
+  assert.equal(m.lastImpact.type, 'carry');
   assert.equal(m.actors[1].hp, hpBefore, 'carry ball dealt damage');
   assert.equal(m.terrain.solidCount(), before, 'carry ball carved terrain');
   assert.ok(Math.abs(m.actors[0].x - startX) >= 1, 'owner was not translated');
 
   assert.equal(m.command({ type: 'carry' }), '');
   assert.ok(!m.carryArmed, 'carry must not re-arm in the same turn');
+});
+
+test('an airplane leaving the map consumes the shot without teleporting to the edge', () => {
+  const m = newMatch();
+  m.beginDraftLocked();
+  m.command({ type: 'choose_skill', draft: 1, index: 0 });
+  assert.equal(m.command({ type: 'carry' }), '');
+  const { x, y } = m.actors[0];
+  assert.ok(fireLocked(m, 0, 45, 1200));
+  runFlight(m);
+  assert.equal(m.lastImpact.type, 'out');
+  assert.ok(m.lastImpact.x > m.terrain.width);
+  assert.deepEqual([m.actors[0].x, m.actors[0].y], [x, y]);
+  assert.ok(!m.canCarry && !m.carryArmed);
+  assert.equal(m.terrain.craters.length, 0);
+  assert.ok(m.eventsSince(0).every(event => event.type !== 'translate'));
+});
+
+test('force preview stops predicting shots through terrain protected by NoHole', () => {
+  const shooter = { x: 240, y: 500, alive: true };
+  const target = { x: 402, y: 500, alive: true };
+  const terrain = {
+    art: testTerrain().art,
+    isSolid(x, y) { return y >= 500 || (x >= 282 && x < 287 && y > 420); },
+    isSolidRect(x, y, w, h) { return y + h > 500 || (x < 287 && x + w > 282 && y + h > 421); },
+  };
+  const setup = { shooter, target, terrain, angle: 0, force: 300, wind: 0, weapon: 'sbrick-1', predictDig: true };
+  assert.equal(evaluateVolleyForForce(setup).shotsToHit, 3);
+  assert.equal(evaluateVolleyForForce({ ...setup, shooter: { ...shooter, noHole: true } }).hit, false);
+  assert.ok(terrain.isSolid(283, 480), 'preview must leave the live terrain alone');
 });
 
 test('a drafted airplane can be armed during charge and is consumed once', () => {

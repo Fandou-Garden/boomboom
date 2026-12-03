@@ -14,20 +14,20 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=53">
   <link rel="manifest" href="manifest.webmanifest?v=54">
   <!-- 加载页主体资源与 JS 并行下载，避免首屏先出现一块没画完的黑色面板。 -->
-  <link rel="preload" as="image" href="assets/ui/load-manga.png">
-  <link rel="preload" as="image" href="assets/ui/load-retro-bg.png">
-  <link rel="stylesheet" href="styles.css?v=71">
+  <link rel="preload" as="image" href="assets/ui/load-manga.webp">
+  <link rel="preload" as="image" href="assets/ui/load-retro-bg.webp">
+  <link rel="stylesheet" href="styles.css?v=77">
   <!-- 经典对战房间布局：仅作用于 .ddt-room.room-classic（服务端版房间覆盖层） -->
-  <link rel="stylesheet" href="styles-room.css?v=56">
+  <link rel="stylesheet" href="styles-room.css?v=77">
 </head>
 <body>
   <div id="app" class="app">
-    <canvas id="scene" width="1280" height="720" aria-label="弹道对战战场"></canvas>
+    <canvas id="scene" width="1" height="1" aria-label="弹道对战战场"></canvas>
 
     <header id="topbar" class="topbar">
       <section class="battle-hud" aria-label="双方状态与风力">
         <article class="combatant player-card" aria-label="玩家状态">
-          <span class="portrait"><img src="assets/portrait-player.png?v=53" alt=""></span>
+          <span class="portrait"><img id="playerPortrait" alt=""></span>
           <div class="combatant-copy">
             <div class="name-row"><span class="team-dot"></span><strong>BOOM</strong><span class="role">你</span></div>
             <div class="hp-track"><i id="hpBar0"></i></div>
@@ -50,11 +50,11 @@
 
         <article class="combatant enemy-card" aria-label="电脑状态">
           <div class="combatant-copy">
-            <div class="name-row"><strong>豆包</strong><span class="role enemy">电脑</span><span class="team-dot"></span></div>
+            <div class="name-row"><strong id="enemyName">豆包</strong><span class="role enemy" id="enemyRole">电脑</span><span class="team-dot"></span></div>
             <div class="hp-track"><i id="hpBar1"></i></div>
             <div class="hp-number" id="hp1">2000</div>
           </div>
-          <span class="portrait"><img src="assets/ui/doubao-avatar.png" alt=""></span>
+          <span class="portrait"><img id="enemyPortrait" alt=""></span>
         </article>
       </section>
 
@@ -105,10 +105,10 @@
       </div>
       <div class="wallet" aria-label="本地存档余额">
         <span class="wallet-chip" id="walletCoinsChip" aria-label="金币 0">
-          <img src="assets/ui/icon-gold.png?v=53" alt="" draggable="false"><b id="walletCoins">0</b>
+          <img data-battle-src="assets/ui/icon-gold.png?v=53" alt="" draggable="false"><b id="walletCoins">0</b>
         </span>
         <span class="wallet-chip" id="walletStonesChip" aria-label="玄武石 0">
-          <img src="assets/ui/icon-stones.png?v=53" alt="" draggable="false"><b id="walletStones">0</b>
+          <img data-battle-src="assets/ui/icon-stones.png?v=53" alt="" draggable="false"><b id="walletStones">0</b>
         </span>
       </div>
     </aside>
@@ -132,14 +132,14 @@
         <!-- 原版角度盘：位图与叠放顺序来自 Source Flash/src/game/view/arrow/
              ArrowBg.as / ArrowSub.as / ArrowView.as，全部由 game.swf 导出。 -->
         <div class="classic-dial" aria-hidden="true">
-          <img class="dial-back" src="assets/hud-classic/angle.back.png?v=53" alt="" draggable="false">
-          <img class="dial-sector" src="assets/hud-classic/circleAsset.png?v=53" alt="" draggable="false">
-          <img class="dial-half" src="assets/hud-classic/angle.halfround.png?v=53" alt="" draggable="false">
-          <img class="dial-clone" src="assets/hud-classic/arrowCloneAsset.png?v=53" alt="" draggable="false">
-          <img class="dial-hand" src="assets/hud-classic/handAsset.png?v=53" alt="" draggable="false">
-          <img class="dial-coincide" src="assets/hud-classic/chonghexianAsset.png?v=53" alt="" draggable="false">
-          <img class="dial-center" src="assets/hud-classic/arrowCenterAsset.png?v=53" alt="" draggable="false">
-          <img class="dial-dail" src="assets/hud-classic/angle.dail.png?v=53" alt="" draggable="false">
+          <img class="dial-back" data-battle-src="assets/hud-classic/angle.back.png?v=53" alt="" draggable="false">
+          <img class="dial-sector" data-battle-src="assets/hud-classic/circleAsset.png?v=53" alt="" draggable="false">
+          <img class="dial-half" data-battle-src="assets/hud-classic/angle.halfround.png?v=53" alt="" draggable="false">
+          <img class="dial-clone" data-battle-src="assets/hud-classic/arrowCloneAsset.png?v=53" alt="" draggable="false">
+          <img class="dial-hand" data-battle-src="assets/hud-classic/handAsset.png?v=53" alt="" draggable="false">
+          <img class="dial-coincide" data-battle-src="assets/hud-classic/chonghexianAsset.png?v=53" alt="" draggable="false">
+          <img class="dial-center" data-battle-src="assets/hud-classic/arrowCenterAsset.png?v=53" alt="" draggable="false">
+          <img class="dial-dail" data-battle-src="assets/hud-classic/angle.dail.png?v=53" alt="" draggable="false">
         </div>
         <button id="left" class="joy-button joy-left" type="button" data-hold="left" aria-label="按住向左移动">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>
@@ -190,42 +190,42 @@
       <section class="skill-rail" aria-label="战斗道具栏 1 到 8">
         <button id="skillExtra2" class="skill-button attack-skill" type="button" data-skill="extra2" data-kind="attack" aria-label="1 攻击+2：原版 10001，同轨迹连续3发" aria-keyshortcuts="1" hidden>
           <kbd class="skill-key" aria-hidden="true">1</kbd>
-          <img class="skill-icon" src="assets/skill-10001.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10001.png?v=53" alt="" draggable="false">
           <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra2Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillScatter" class="skill-button attack-skill" type="button" data-skill="scatter" data-kind="attack" aria-label="2 三向散射：原版 10003，0°、-5°、+5°各一发" aria-keyshortcuts="2" hidden>
           <kbd class="skill-key" aria-hidden="true">2</kbd>
-          <img class="skill-icon" src="assets/skill-10003.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10003.png?v=53" alt="" draggable="false">
           <span class="skill-copy">三向</span><b class="skill-badge" id="skillScatterCount" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillExtra1" class="skill-button attack-skill" type="button" data-skill="extra1" data-kind="attack" aria-label="3 攻击+1：原版 10002，同轨迹连续2发" aria-keyshortcuts="3" hidden>
           <kbd class="skill-key" aria-hidden="true">3</kbd>
-          <img class="skill-icon" src="assets/skill-10002.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10002.png?v=53" alt="" draggable="false">
           <span class="skill-copy">攻击</span><b class="skill-badge" id="skillExtra1Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost50" class="skill-button boost-skill" type="button" data-skill="boost50" data-kind="boost" aria-label="4 伤害增幅50%，原版 10004，可与其他增幅叠加" aria-keyshortcuts="4" hidden>
           <kbd class="skill-key" aria-hidden="true">4</kbd>
-          <img class="skill-icon" src="assets/skill-10004.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10004.png?v=53" alt="" draggable="false">
           <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost50Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost40" class="skill-button boost-skill" type="button" data-skill="boost40" data-kind="boost" aria-label="5 伤害增幅40%，原版 10005，可与其他增幅叠加" aria-keyshortcuts="5">
           <kbd class="skill-key" aria-hidden="true">5</kbd>
-          <img class="skill-icon" src="assets/skill-10005.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10005.png?v=53" alt="" draggable="false">
           <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost40Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost30" class="skill-button boost-skill" type="button" data-skill="boost30" data-kind="boost" aria-label="6 伤害增幅30%，原版 10006，可与其他增幅叠加" aria-keyshortcuts="6">
           <kbd class="skill-key" aria-hidden="true">6</kbd>
-          <img class="skill-icon" src="assets/skill-10006.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10006.png?v=53" alt="" draggable="false">
           <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost30Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost20" class="skill-button boost-skill" type="button" data-skill="boost20" data-kind="boost" aria-label="7 伤害增幅20%，原版 10007，可与其他增幅叠加" aria-keyshortcuts="7">
           <kbd class="skill-key" aria-hidden="true">7</kbd>
-          <img class="skill-icon" src="assets/skill-10007.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10007.png?v=53" alt="" draggable="false">
           <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost20Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
         <button id="skillBoost10" class="skill-button boost-skill" type="button" data-skill="boost10" data-kind="boost" aria-label="8 伤害增幅10%，原版 10008，可与其他增幅叠加" aria-keyshortcuts="8">
           <kbd class="skill-key" aria-hidden="true">8</kbd>
-          <img class="skill-icon" src="assets/skill-10008.png?v=53" alt="" draggable="false">
+          <img class="skill-icon" data-battle-src="assets/skill-10008.png?v=53" alt="" draggable="false">
           <span class="skill-copy">增伤</span><b class="skill-badge" id="skillBoost10Count" hidden></b><b class="skill-cost" aria-hidden="true"></b>
         </button>
       </section>
@@ -240,7 +240,7 @@
              blastOutMovie3. 10016 is only the ITEM id, never the ball id. -->
         <button id="carryButton" class="carry-key" type="button" aria-label="飞行：传送弹（F）" aria-keyshortcuts="F" aria-pressed="false" title="飞行（原版 F 槽传送道具 10016，发射 Ball 3 纸飞机弹，每回合一次，快捷键 F）" hidden disabled>
           <kbd class="skill-key" aria-hidden="true">F</kbd>
-          <img class="carry-icon" src="assets/skill-10016.png?v=53" alt="" draggable="false">
+          <img class="carry-icon" data-battle-src="assets/skill-10016.png?v=53" alt="" draggable="false">
           <span class="carry-copy">飞行</span>
         </button>
         <button id="pow" class="pow-button" type="button" disabled aria-label="POW 大招未充能，当前 0%" aria-keyshortcuts="R">
@@ -268,8 +268,8 @@
     <div id="skillDraft" class="modal skill-draft" role="dialog" aria-modal="true" aria-label="技能牌" hidden>
       <article class="skill-draft-card">
         <div id="skillDraftTimer" class="skill-draft-timer" role="timer" aria-label="剩余 30 秒">
-          <img src="assets/ui/num-3.png" alt="" width="60" height="70" draggable="false">
-          <img src="assets/ui/num-0.png" alt="" width="60" height="70" draggable="false">
+          <img alt="" width="60" height="70" draggable="false">
+          <img alt="" width="60" height="70" draggable="false">
         </div>
         <div id="skillDraftChoices" class="skill-draft-choices"></div>
       </article>
@@ -325,7 +325,7 @@
     <div id="loading" class="loading battle-load" role="status" aria-live="polite">
       <div class="load-card">
         <div class="load-manga-panel">
-          <img class="load-manga" src="assets/ui/load-manga.png" alt="黑白漫画人物握拳鼓励，气泡写着继续加油吧！" draggable="false">
+          <img class="load-manga" src="assets/ui/load-manga.webp" alt="黑白漫画人物握拳鼓励，气泡写着继续加油吧！" draggable="false">
         </div>
         <section class="load-retro-panel" aria-label="游戏加载进度">
           <h1 class="load-retro-title">BOOM，BOOM</h1>
@@ -394,8 +394,8 @@
         const { dataApi } = await import('./js/data-api.js?v=53');
         await dataApi.init();
         window.__GUNNY_BACKEND__ = dataApi.isServer() ? 'node' : 'js';
-        if (!dataApi.isServer()) await import('./standalone-api.js?v=72');
-        const { boot } = await import('./js/main.js?v=72');
+        if (!dataApi.isServer()) await import('./standalone-api.js?v=77');
+        const { boot } = await import('./js/main.js?v=78');
         await boot();
       } catch (error) {
         document.getElementById('loading').classList.add('is-hidden');

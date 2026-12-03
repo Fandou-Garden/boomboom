@@ -123,7 +123,7 @@ export class InputController {
     event.preventDefault();
     const action = button.dataset.hold;
     try { button.setPointerCapture(event.pointerId); } catch { /* no-op */ }
-    this.activePointers.set(event.pointerId, { pointerType: 'hold', action });
+    this.activePointers.set(event.pointerId, { pointerType: 'hold', action, button });
     this._addSource(action, `p:${event.pointerId}`);
     button.classList.add('is-held');
     if (action === 'up' || action === 'down') this._queueAngleTap(action === 'up' ? 1 : -1);
@@ -137,7 +137,7 @@ export class InputController {
     try { this.fireButton.setPointerCapture(event.pointerId); } catch { /* no-op */ }
     this.firePointer = event.pointerId;
     this.activePointers.set(event.pointerId, {
-      pointerType: 'fire', action: 'fire', lastY: event.clientY,
+      pointerType: 'fire', action: 'fire', button: this.fireButton, lastY: event.clientY,
     });
     this.fireButton.classList.add('is-held');
     const accepted = this.onChargeStart() !== false;
@@ -196,8 +196,9 @@ export class InputController {
       return;
     }
     this._removeSource(info.action, `p:${pointerId}`);
-    const button = [...this.moveButtons, ...this.aimButtons].find((b) => b.dataset.hold === info.action);
-    button?.classList.remove('is-held');
+    if (![...this.activePointers.values()].some(({ button }) => button === info.button)) {
+      info.button.classList.remove('is-held');
+    }
   }
 
   _addSource(action, source) {
@@ -324,7 +325,6 @@ export class InputController {
   }
 
   _keyUp(event) {
-    if (this._isTypingTarget(event.target)) return;
     if (MOVE_KEYS.has(event.key)) {
       const action = MOVE_KEYS.get(event.key);
       this._removeSource(action, `k:${event.key}`);
@@ -341,13 +341,14 @@ export class InputController {
 
   cancelAll(reason = 'cancel') {
     const hadCharge = this.firePointer != null || this.spaceDown;
-    for (const pointerId of this.activePointers.keys()) {
-      const button = this.fireButton;
-      try { button.releasePointerCapture?.(pointerId); } catch { /* no-op */ }
-    }
+    const active = [...this.activePointers];
+    if (this.angleDrag) active.push([this.angleDrag.pointerId, { button: this.angleScrubSurface }]);
     this.activePointers.clear();
     this.angleDrag = null;
     this.firePointer = null;
+    for (const [pointerId, { button }] of active) {
+      try { button.releasePointerCapture?.(pointerId); } catch { /* no-op */ }
+    }
     this.spaceDown = false;
     this.sources.clear();
     this.pendingAngleTaps = 0;

@@ -1,5 +1,7 @@
 # 黑白家电（television）四态外观 · 资源与源码核对表
 
+> 形态 Ⅲ 的现行图标、背负、投掷和弹体是新版重绘，沿用本表的模板与 Ball ID。见 [美术更新](ART_POLISH.md)。
+
 > 分支 `tv`。只做「极·黑白家电」四种外观 + 原版战斗表现，不新增强化系统、不加武器等级、不动其他武器。
 > 依据源码 commit `057c71a`（与 `dist/js/engine/constants.js` 的 SOURCE_COMMIT 一致）。
 
@@ -128,7 +130,7 @@ XML 为 zlib 压缩，解压后读取。所有路径均为本地 `boom_img/inetp
 | 普攻飞行弹体 | `blastout32<n>.swf → bullet32<n>` | ⅠⅡⅢⅣ 各一 | `assets/balls/bullet-32{n}.png` | ✅ 存在 |
 | 大招飞行弹体 | `blastout33<n>.swf → bullet33<n>` | ⅠⅡⅢⅣ 各一 | `assets/balls/bullet-33{n}.png` | ✅ 存在 |
 | 出手火花 | `blastout<Ball> → dianqikaipao_6` | ⅠⅡⅢⅣ 普攻+大招各一 | `assets/balls/shoot-32{n}/`、`shoot-33{n}/` | ✅ 存在 |
-| 命中爆炸 | `bullet321/bullet331 → blastOutMovie321/331` | **四态共享**（普攻 321 / 大招 331） | `assets/balls/boom-321/`、`boom-331/` | ✅ 存在 |
+| 命中爆炸 | `bullet321/bullet331 → blastOutMovie321/331` | **四态共享**（普攻 321 / 大招 331） | `dist/assets/balls/atlases/`，原帧在 `art-source/ball-animation-frames/` | ✅ 存在 |
 | 坑洞/坑边 | `bomb/321.bomb`、`331.bomb` → crater | **四态共享**（普攻 321 / 大招 331） | `assets/crater-321.png`、`craterbrink-321.png`、`crater-331.png`、`craterbrink-331.png` | ✅ 存在 |
 
 ### 9.4 第一形态战斗验收（2026-11-30）

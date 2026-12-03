@@ -5,13 +5,13 @@
  * the player-facing force recommendation against a replica of the same map and
  * crater mask, keeping the multi-trajectory sweep out of the animation frame.
  */
-export async function startRecommendationWorker({ mapId, getCraters, isCurrent }) {
-  if (typeof Worker !== 'function' || window.__GUNNY_SEARCH__) return null;
-  const response = await fetch(`data/${mapId}.fore.map?v=53`);
-  if (!response.ok) throw new Error(`recommendation map: HTTP ${response.status}`);
-  const map = await response.arrayBuffer();
-  if (!isCurrent()) return null;
-  const worker = new Worker(new URL('./search-worker.js?v=72', import.meta.url), { type: 'module' });
+import { loadMapBytes } from './map-bytes.js?v=77';
+
+export async function startRecommendationWorker({ mapId, getCraters, isCurrent, signal }) {
+  if (typeof Worker !== 'function' || window.__GUNNY_SEARCH__ || signal?.aborted) return null;
+  const map = await loadMapBytes(mapId, signal);
+  if (!isCurrent() || signal?.aborted) return null;
+  const worker = new Worker(new URL('./search-worker.js?v=76', import.meta.url), { type: 'module' });
   const state = {
     ready: false, recSeq: 0, hashSeq: 0, applied: 0,
     pendingRec: new Map(), pendingHash: new Map(),
@@ -28,15 +28,19 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
     worker.postMessage({ type: 'craters', reset, list });
   };
 
-  const fail = (reason) => {
-    console.warn('recommendation worker disabled', reason);
+  const dispose = () => {
     state.ready = false;
+    worker.onmessage = worker.onerror = null;
     if (window.__GUNNY_SEARCH__?.worker === worker) delete window.__GUNNY_SEARCH__;
     for (const done of state.pendingRec.values()) done(null);
     state.pendingRec.clear();
     for (const done of state.pendingHash.values()) done(null);
     state.pendingHash.clear();
-    try { worker.terminate(); } catch { /* already stopped */ }
+    worker.terminate();
+  };
+  const fail = (reason) => {
+    console.warn('recommendation worker disabled', reason);
+    dispose();
   };
 
   worker.onmessage = (event) => {
@@ -70,10 +74,7 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
 
   window.__GUNNY_SEARCH__ = {
     worker,
-    dispose() {
-      worker.terminate();
-      delete window.__GUNNY_SEARCH__;
-    },
+    dispose,
     ready: () => state.ready,
     sync,
     recommend(request, done) {
@@ -93,6 +94,6 @@ export async function startRecommendationWorker({ mapId, getCraters, isCurrent }
     },
   };
 
-  worker.postMessage({ type: 'init', ai: false, mapId, map }, [map]);
+  worker.postMessage({ type: 'init', ai: false, mapId, map: map.buffer }, [map.buffer]);
   return window.__GUNNY_SEARCH__;
 }

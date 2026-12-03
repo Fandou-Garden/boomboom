@@ -77,5 +77,6 @@ export function actorJson(a) {
     defence: a.defence, grade: a.grade, lucky: a.lucky,
     damagePlus: a.damagePlus, shootMinus: a.shootMinus,
     worldBossAddDamage: a.worldBossAddDamage,
+    ...(a.hitRect && { hitRect: a.hitRect }),
   };
 }

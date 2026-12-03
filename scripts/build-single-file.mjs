@@ -158,16 +158,18 @@ function shimScript(assets) {
     }
     return nativeFetch(input, init);
   };
-  const desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-  Object.defineProperty(HTMLImageElement.prototype, 'src', {
-    configurable: true,
-    get() { return desc.get.call(this); },
-    set(value) {
-      const key = norm(String(value));
-      const hit = key && TABLE[key.split('?')[0]];
-      desc.set.call(this, hit || value);
-    },
-  });
+  for (const proto of [HTMLImageElement.prototype, HTMLMediaElement.prototype]) {
+    const desc = Object.getOwnPropertyDescriptor(proto, 'src');
+    Object.defineProperty(proto, 'src', {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(value) {
+        const key = norm(String(value));
+        const hit = key && TABLE[key.split('?')[0]];
+        desc.set.call(this, hit || value);
+      },
+    });
+  }
   window.__SINGLE_FILE_ASSETS__ = Object.keys(TABLE).length;
 })();
 </script>`;

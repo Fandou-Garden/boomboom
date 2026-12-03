@@ -578,28 +578,28 @@
       "symbol": "blastOutMovie321",
       "frames": 51,
       "fps": 24.0,
-      "dir": "assets/balls/boom-321"
+      "sourceFrames": "art-source/ball-animation-frames/boom-321"
     },
     "331": {
       "swf": "bomb/bullet/bullet331.swf",
       "symbol": "blastOutMovie331",
       "frames": 51,
       "fps": 24.0,
-      "dir": "assets/balls/boom-331"
+      "sourceFrames": "art-source/ball-animation-frames/boom-331"
     },
     "381": {
       "swf": "bomb/bullet/bullet381.swf",
       "symbol": "blastOutMovie381",
       "frames": 51,
       "fps": 24.0,
-      "dir": "assets/balls/boom-381"
+      "sourceFrames": "art-source/ball-animation-frames/boom-381"
     },
     "391": {
       "swf": "bomb/bullet/bullet391.swf",
       "symbol": "blastOutMovie391",
       "frames": 51,
       "fps": 24.0,
-      "dir": "assets/balls/boom-391"
+      "sourceFrames": "art-source/ball-animation-frames/boom-391"
     }
   },
   "craters": {

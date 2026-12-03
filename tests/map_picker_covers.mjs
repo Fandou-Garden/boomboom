@@ -146,7 +146,8 @@ try {
   const roomReq = [];
   room.on('request', (r) => roomReq.push(new URL(r.url()).pathname));
   await room.goto(`${base}/?test=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await room.waitForFunction(() => document.querySelectorAll('#ddtMapGrid .ddt-map').length === 12, { timeout: 30000 });
+  await room.waitForSelector('.room-map-select', { visible: true });
+  check('房间：打开选图前不请求封面', roomReq.every((url) => !/map-\d+-thumb\.jpg/.test(url)));
   await sleep(500);
   await room.tap('.room-map-select');
   await room.waitForSelector('#roomMapPicker:not([hidden])');

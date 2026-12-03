@@ -3,7 +3,7 @@
  * so the emitted JSON matches what the Go server/SSE and WASM bridge produce.
  */
 import { WEAPON_DEFS, WEAPON_ORDER } from './constants.js?v=69';
-import { actorJson, copyProjectile } from './json.js?v=65';
+import { actorJson, copyProjectile } from './json.js?v=73';
 
 export function buildSnapshot(m) {
   const weapon = m.playerWeapon();
@@ -31,6 +31,9 @@ export function buildSnapshot(m) {
       dungeonId: m.pve.dungeonId, stageId: m.pve.stageId, mission: m.pve.mission,
       mapId: m.pve.mapId, phaseIndex: m.pve.phaseIndex,
       bossName: m.actors[1]?.name || m.pve.bossName || '',
+      visual: m.pve.visual,
+      warningRange: m.phase === 'enemy_aim' && m.aiPlan?.pveAction?.kind === 'pulse'
+        ? { x: m.aiPlan.pveAction.centerX ?? m.actors[1].x, radius: m.aiPlan.pveAction.range } : null,
       stageCleared: !!m.pve.stageCleared,
     } : null,
     shots: !m.throwRemaining && m.shots.length ? m.shots.map(copyProjectile) : null,

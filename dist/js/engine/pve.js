@@ -1,8 +1,8 @@
 /**
- * 啵咕王城普通难度：浏览器与 Node 共用的副本规则表。
+ * 浏览器与 Node 共用的副本规则表。
  *
  * SOURCE（只读核对）：
- * - origin_boomboom/Game.Server/GameServerScript/AI/Game/GuluKingdomNormalGame.cs:12
+ * - ../Gunny/Game.Server/GameServerScript/AI/Game/GuluKingdomNormalGame.cs:12
  *   SetupMissions("1172,1173,1176")。首期按需求跳过 1172 杂兵关。
  * - CNM1173.cs:67,77-90：map 1073 / NPC 1103 / (770,301) / 血 17000，死亡即胜。
  * - CNM1176.cs:87,96,140-199：map 1076 / NPC 1105 血 30000 → 1106 血 20000。
@@ -11,6 +11,8 @@
  * 这里只描述规则与素材出处，不依赖 DOM / Node；两端通过同一张表校验副本 ID、
  * 选择地图/NPC、驱动预警与阶段切换。缺失素材不伪造，只在 missingAssets 登记。
  */
+import { BASE_HIT_DAMAGE, clamp } from './constants.js?v=69';
+import { searchAngleRange, solveShotInRange } from './ai.js?v=73';
 
 export const PVE_DUNGEON_ID = 'gulu-kingdom';
 
@@ -23,9 +25,74 @@ export const PVE_DUNGEONS = Object.freeze({
     stages: Object.freeze(['barlow', 'king']),
     skippedMissions: Object.freeze(['1172']),
   }),
+  'amber-nest': Object.freeze({
+    id: 'amber-nest', label: '琥珀蚁巢', subtitle: '简单 · 蚁群与蚁后',
+    source: 'AntCaveSimpleGame.cs / DCSM2001.cs / DCSM2002.cs',
+    stages: Object.freeze(['amber-tunnels', 'amber-chamber']),
+  }),
+  'clockwork-keep': Object.freeze({
+    id: 'clockwork-keep', label: '齿轮王城', subtitle: '简单 · 守卫与城主',
+    source: 'GuluKingdomSimpleGame.cs / CSM1072.cs / CSM1073.cs',
+    stages: Object.freeze(['keep-courtyard', 'keep-tower']),
+  }),
 });
 
+const nestShot = Object.freeze({ kind: 'shot', telegraph: '准备喷射酸液', windupMs: 720, angle: 47 });
+const keepShot = Object.freeze({ kind: 'shot', telegraph: '正在校准火炮', windupMs: 760, angle: 49 });
+const enemyHitRects = Object.freeze({
+  scout: Object.freeze({ x: -30, y: -36, w: 60, h: 40 }),
+  'ant-guard': Object.freeze({ x: -35, y: -42, w: 70, h: 50 }),
+  queen: Object.freeze({ x: -45, y: -62, w: 90, h: 70 }),
+  lookout: Object.freeze({ x: -25, y: -37, w: 60, h: 40 }),
+  'keep-guard': Object.freeze({ x: -30, y: -44, w: 70, h: 50 }),
+  warden: Object.freeze({ x: -40, y: -73, w: 80, h: 80 }),
+});
+
+function wave(npcId, bossName, hp, visual, x) {
+  return Object.freeze({ npcId, bossName, hp, visual, spawn: Object.freeze({ x, direction: -1 }) });
+}
+
 export const PVE_STAGES = Object.freeze({
+  'amber-tunnels': Object.freeze({
+    id: 'amber-tunnels', dungeonId: 'amber-nest', mapId: '1901', mapName: '树脂地道', simple: true,
+    phases: Object.freeze([
+      wave('amber-scout', '琥珀斥候', 580, 'scout', 1086),
+      wave('amber-guard', '铜壳卫蚁', 620, 'ant-guard', 1246),
+    ]),
+    patterns: Object.freeze([nestShot]),
+    next: 'amber-chamber',
+  }),
+  'amber-chamber': Object.freeze({
+    id: 'amber-chamber', dungeonId: 'amber-nest', mapId: '1902', mapName: '晶柱蚁室', simple: true,
+    bossId: 'amber-queen', bossName: '晶壳蚁后', hp: 1280, visual: 'queen',
+    spawn: Object.freeze({ x: 1330, direction: -1 }),
+    patterns: Object.freeze([
+      nestShot,
+      Object.freeze({ kind: 'pulse', telegraph: '蚁后扬起尾刺，黄色区域即将震荡', windupMs: 1250, range: 300, damage: 240 }),
+      Object.freeze({ ...nestShot, angle: 54 }),
+    ]),
+    next: null,
+  }),
+  'keep-courtyard': Object.freeze({
+    id: 'keep-courtyard', dungeonId: 'clockwork-keep', mapId: '1911', mapName: '外庭机桥', simple: true,
+    phases: Object.freeze([
+      wave('keep-lookout', '机桥哨卫', 600, 'lookout', 1170),
+      wave('keep-guard', '铸甲卫士', 660, 'keep-guard', 1320),
+    ]),
+    patterns: Object.freeze([keepShot]),
+    next: 'keep-tower',
+  }),
+  'keep-tower': Object.freeze({
+    id: 'keep-tower', dungeonId: 'clockwork-keep', mapId: '1912', mapName: '钟塔平台', simple: true,
+    bossId: 'keep-warden', bossName: '铜钟城主', hp: 1450, visual: 'warden',
+    spawn: Object.freeze({ x: 1410, direction: -1 }),
+    patterns: Object.freeze([
+      keepShot,
+      Object.freeze({ kind: 'heal', telegraph: '城主关闭炮口，准备修复护甲', windupMs: 1050, heal: 210 }),
+      Object.freeze({ ...keepShot, angle: 56 }),
+    ]),
+    next: null,
+  }),
   barlow: Object.freeze({
     id: 'barlow',
     dungeonId: PVE_DUNGEON_ID,
@@ -43,16 +110,12 @@ export const PVE_STAGES = Object.freeze({
     spawn: Object.freeze({ x: 770, y: 301, direction: -1 }),
     hitRect: Object.freeze({ x: 34, y: -35, w: 11, h: 18 }),
     killRange: Object.freeze({ min: 480, max: 1000 }),
-    warningX: 480,
-    warningW: 520,
-    // NormalCaptainAi.OnStartAttacking: 0=全体, 1=单点, 2=召唤（首期省略召唤物）。
+    // NormalCaptainAi 对范围和单点分开结算。
     patterns: Object.freeze([
-      Object.freeze({ kind: 'all', telegraph: '超级无敌大地震……', windupMs: 1000, force: 1180, angle: 52 }),
-      Object.freeze({ kind: 'single', telegraph: '砸你家玻璃。', windupMs: 1700, force: 1420, angle: 48 }),
-      Object.freeze({ kind: 'summon', telegraph: '啵咕们！！给我些帮助！', windupMs: 3500, force: 1000, angle: 45 }),
+      Object.freeze({ kind: 'all', telegraph: '巴罗夫准备震击黄色区域', windupMs: 4000 }),
+      Object.freeze({ kind: 'shot', telegraph: '巴罗夫准备投掷', windupMs: 1700, force: 1420, angle: 48 }),
     ]),
-    killTelegraph: '超级肉弹！！',
-    killWindupMs: 3000,
+    killWindupMs: 5000,
     next: 'king',
   }),
   king: Object.freeze({
@@ -65,8 +128,7 @@ export const PVE_STAGES = Object.freeze({
     sourcePath: 'image/game/living/Living004.swf + image/game/living/Living005.swf',
     killRange: Object.freeze({ min: 390, max: 1110 }),
     sourceSize: Object.freeze({ w: 1784, h: 992 }),
-    warningX: 390,
-    warningW: 720,
+    killWindupMs: 4000,
     phases: Object.freeze([
       Object.freeze({
         id: '1105', npcId: '1105', bossName: '啵咕国王', model: 'game.living.Living004',
@@ -75,25 +137,21 @@ export const PVE_STAGES = Object.freeze({
         hitRect: Object.freeze({ x: -21, y: -79, w: 72, h: 51 }),
         // NormalKingFirst: 0=全体, 1=单点, 2=治疗 7000。
         patterns: Object.freeze([
-          Object.freeze({ kind: 'all', telegraph: '要地震喽！！', windupMs: 1000, force: 1200, angle: 50 }),
-          Object.freeze({ kind: 'single', telegraph: '送你一个球~你可要接好啦', windupMs: 1500, force: 1450, angle: 46 }),
-          Object.freeze({ kind: 'heal', telegraph: '扭啊扭~扭啊扭~~', windupMs: 1000, heal: 7000, force: 1100, angle: 44 }),
+          Object.freeze({ kind: 'all', telegraph: '国王准备震击黄色区域', windupMs: 3000 }),
+          Object.freeze({ kind: 'shot', telegraph: '国王准备投掷', windupMs: 1500, force: 1450, angle: 46 }),
+          Object.freeze({ kind: 'heal', telegraph: '国王正在准备恢复生命', windupMs: 1000, heal: 7000 }),
         ]),
-        killTelegraph: '君临天下！！', killWindupMs: 3000,
       }),
       Object.freeze({
         id: '1106', npcId: '1106', bossName: '被控制的啵咕国王', model: 'game.living.Living005',
         sourcePath: 'image/game/living/Living005.swf', script: 'GameServerScript.AI.NPC.NormalKingSecond',
         hp: 20000, spawn: Object.freeze({ x: 890, y: 590, direction: -1 }),
         hitRect: Object.freeze({ x: -21, y: -79, w: 72, h: 51 }),
-        // NormalKingSecond: 0=全体, 1=霜弹点射, 2=防护墙（首期只做预警）, 3=范围暴击。
+        // NormalKingSecond 的点射改为使用已有的冰冻弹结算。
         patterns: Object.freeze([
-          Object.freeze({ kind: 'all', telegraph: '要地震喽！！', windupMs: 1000, force: 1210, angle: 50 }),
-          Object.freeze({ kind: 'frost', telegraph: '来尝尝这个吧', windupMs: 2000, force: 1500, angle: 44 }),
-          Object.freeze({ kind: 'wall', telegraph: '绝望吧，看我的水晶防护墙！', windupMs: 1000, force: 1050, angle: 42 }),
-          Object.freeze({ kind: 'critical', telegraph: '看你们能还经得起几下！！', windupMs: 1500, force: 1600, angle: 54 }),
+          Object.freeze({ kind: 'all', telegraph: '国王准备震击黄色区域', windupMs: 3000 }),
+          Object.freeze({ kind: 'shot', ballSkill: 'frost', telegraph: '国王准备发射冰冻弹', windupMs: 2000, force: 1500, angle: 44 }),
         ]),
-        killTelegraph: '君临天下！！', killWindupMs: 3000,
       }),
     ]),
     next: null,
@@ -115,12 +173,11 @@ export function validatePveStart(payload) {
 }
 
 export function firstPveStage(dungeonId) {
-  const dungeon = PVE_DUNGEONS[dungeonId];
-  return dungeon ? PVE_STAGES[dungeon.stages[0]] : null;
+  return Object.hasOwn(PVE_DUNGEONS, dungeonId) ? getPveStage(PVE_DUNGEONS[dungeonId].stages[0]) : null;
 }
 
 export function getPveStage(stageId) {
-  return PVE_STAGES[String(stageId || '')] || null;
+  return Object.hasOwn(PVE_STAGES, stageId) ? PVE_STAGES[stageId] : null;
 }
 
 export function nextPveStage(stageId) {
@@ -130,7 +187,9 @@ export function nextPveStage(stageId) {
 
 export function pveMapLabel(mapId) {
   for (const stage of Object.values(PVE_STAGES)) {
-    if (stage.mapId === String(mapId)) return { id: stage.mapId, name: stage.mapName, trait: '啵咕王城 · 副本' };
+    if (stage.mapId === String(mapId)) {
+      return { id: stage.mapId, name: stage.mapName, trait: `${PVE_DUNGEONS[stage.dungeonId].label} · 副本` };
+    }
   }
   return null;
 }
@@ -152,11 +211,58 @@ export function pveEngineSetup(dungeonId, stageId, seed = null) {
     bossId: stage.bossId || stage.phases?.[0]?.npcId || null,
     bossName: stage.bossName || stage.phases?.[0]?.bossName || '',
     hp: stage.hp || stage.phases?.[0]?.hp || 0,
+    simple: !!stage.simple,
+    visual: stage.visual || stage.phases?.[0]?.visual || null,
+    spawn: stage.spawn || null,
     sourceSize: stage.sourceSize ? { ...stage.sourceSize } : null,
     phases: stage.phases ? stage.phases.map((phase) => ({ ...phase })) : null,
     next: stage.next || null,
     seed,
   };
+}
+
+export function placePveEnemy(m, spawn = null) {
+  const enemy = m.actors[1];
+  const { width, height } = m.terrain;
+  const { x: sx, y: sy } = m.pve.sourceScale;
+  const targetX = clamp(Math.round(spawn ? spawn.x * sx : width * 0.78), 1, width - 2);
+  const hintY = Math.max(0, Math.round((spawn?.y || 0) * sy) - 200);
+  const ground = m.terrain.findGroundY(targetX, hintY, height - 1);
+  [enemy.x, enemy.y] = ground.ok ? [targetX, ground.y] : m.spawnColumnLocked(1);
+  enemy.facing = spawn?.direction || -1;
+  enemy.direction = enemy.facing;
+  enemy.vy = 0;
+  enemy.falling = false;
+  enemy.grounded = true;
+  enemy.hitRect = enemyHitRects[m.pve.visual];
+  enemy.slope = m.terrain.slopeAt(enemy.x, enemy.y, 22);
+  m.refreshSupportLocked(enemy);
+  m.syncFacingLocked();
+}
+
+function simplePvePlan(m, job, stage) {
+  const { pve, actors: [player, enemy] } = m;
+  const attackIndex = pve.attackIndex++;
+  let pattern = stage.patterns[attackIndex % stage.patterns.length];
+  if ((pattern.kind === 'pulse' && Math.abs(player.x - enemy.x) > pattern.range)
+    || (pattern.kind === 'heal' && (pve.repaired || enemy.hp === enemy.maxHp))) {
+    pattern = stage.patterns[0];
+  }
+  const warningX = pattern.range ? enemy.x - pattern.range : null;
+  m.emit('pve_attack', {
+    dungeonId: pve.dungeonId, stageId: pve.stageId, npcId: enemy.id,
+    kind: pattern.kind, telegraph: pattern.telegraph, windupMs: pattern.windupMs,
+    warningX, warningW: pattern.range ? pattern.range * 2 : 0,
+  });
+  const weapon = m.enemyWeapon();
+  const [min, max] = searchAngleRange(weapon);
+  const angle = clamp(pattern.angle || weapon.startAngle, min, max);
+  const shot = pattern.kind === 'shot' ? solveShotInRange(
+    job.shooter, job.target, job.wind, m.terrain, angle,
+    Math.max(min, angle - 3), Math.min(max, angle + 3), job.maxSeconds, job.forceMax,
+  ) : { angle, force: 1200, direction: enemy.facing };
+  if (pattern.kind === 'shot' && attackIndex % 3 === 0) shot.force *= 0.88;
+  return { ...shot, pveAction: pattern };
 }
 
 /**
@@ -187,47 +293,46 @@ export const PVE_MISSING_ASSETS = Object.freeze([
 ]);
 
 /**
- * 把原版 BOSS 的“预警 → 延迟出手”映射到现有引擎的 aiSolver：
- * 只决定角度/力度并发出预警事件，弹道与伤害仍由 fireLocked/resolveHitDamage 权威结算。
- * 首期省略召唤物与冰冻状态，防护墙只保留预警文案，不伪造实体。
+ * 预警与动作采用同一份计划，范围和坐标换算到当前引擎地图。
  */
 export function createPveAiSolver(engine) {
-  return (_job, done) => {
+  return (job, done) => {
     const m = engine?.match;
     if (!m?.pve) { done(null); return; }
     const stage = getPveStage(m.pve.stageId);
     if (!stage) { done(null); return; }
+    if (stage.simple) { done(simplePvePlan(m, job, stage)); return; }
     const phase = m.pve.phases?.[m.pve.phaseIndex] || null;
     const patterns = phase?.patterns || stage.patterns || [];
     if (!patterns.length) { done(null); return; }
-    const playerX = Number(_job?.target?.x ?? 0);
-    const inKillRange = playerX > stage.killRange.min && playerX < stage.killRange.max;
-    const index = m.pve.attackIndex % patterns.length;
-    m.pve.attackIndex += 1;
-    const pattern = inKillRange
+    const { pve, actors: [, enemy] } = m;
+    const playerX = job.target.x;
+    const scale = pve.sourceScale.x;
+    const minX = stage.killRange.min * scale;
+    const maxX = stage.killRange.max * scale;
+    const inKillRange = playerX > minX && playerX < maxX;
+    let action = inKillRange
       ? {
-        kind: 'kill', telegraph: phase?.killTelegraph || stage.killTelegraph,
-        windupMs: phase?.killWindupMs || stage.killWindupMs,
-        force: 1680, angle: 52,
+        kind: 'pulse', telegraph: '首领将重击黄色区域', windupMs: stage.killWindupMs,
+        centerX: (minX + maxX) / 2, range: (maxX - minX) / 2, damage: BASE_HIT_DAMAGE,
       }
-      : patterns[index];
-    if (pattern.heal) {
-      const enemy = m.actors[1];
-      enemy.hp = Math.min(enemy.maxHp, enemy.hp + pattern.heal);
+      : patterns[pve.attackIndex++ % patterns.length];
+    if (action.kind === 'heal' && enemy.hp >= enemy.maxHp) action = patterns[0];
+    if (action.kind === 'all') {
+      action = { ...action, kind: 'pulse', range: 1000 * scale, damage: BASE_HIT_DAMAGE / 2 };
     }
+    const center = action.centerX ?? enemy.x;
     m.emit('pve_attack', {
-      dungeonId: m.pve.dungeonId, stageId: m.pve.stageId,
-      npcId: phase?.npcId || stage.npcIds?.[0], kind: pattern.kind,
-      telegraph: pattern.telegraph, windupMs: pattern.windupMs || 1000,
-      warningX: stage.warningX, warningW: stage.warningW,
+      dungeonId: pve.dungeonId, stageId: pve.stageId,
+      npcId: enemy.id, kind: action.kind, telegraph: action.telegraph, windupMs: action.windupMs,
+      warningX: action.range ? center - action.range : null, warningW: action.range ? action.range * 2 : 0,
     });
     done({
-      angle: pattern.angle ?? 50,
-      force: pattern.force ?? 1400,
-      direction: -1,
+      angle: action.angle ?? 50,
+      force: action.force ?? 1400,
+      direction: enemy.facing,
       expected: null,
-      solvedAngle: pattern.angle ?? 50,
-      solvedForce: pattern.force ?? 1400,
+      pveAction: action,
     });
   };
 }

@@ -5,7 +5,7 @@
  * it runs against the same source ballistics, so a fixed seed reproduces it.
  */
 import { clamp } from './constants.js?v=69';
-import { muzzlePoint, simulateShot } from './physics.js?v=69';
+import { muzzlePoint, simulateShot } from './physics.js?v=73';
 
 function scoreCandidate(shooter, target, terrain, wind, angle, force, direction, maxSeconds, forceMax) {
   const { x: mx, y: my } = muzzlePoint(shooter, angle, direction);

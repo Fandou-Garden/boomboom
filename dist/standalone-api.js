@@ -2,13 +2,14 @@
  * Static-host adapter (pure JS): when /api is not a real JSON backend, this
  * module installs LocalEventSource + a /api/command shim backed by the pure-JS
  * engine in js/engine/. It replaces offline-api.js, which ran the same rules
- * compiled to WASM. The Go HTTP server remains the source of truth for
- * local/online play; this path only runs on static hosting.
+ * compiled to WASM. The Node server runs the authority in server mode.
+ * This adapter supplies the same engine on static hosting.
  */
-import { GunnyEngine } from './js/engine/index.js?v=72';
+import { GunnyEngine } from './js/engine/index.js?v=76';
+import { loadMapBytes } from './js/map-bytes.js?v=77';
 import {
   PVE_STAGES, firstPveStage, getPveStage, pveEngineSetup, createPveAiSolver,
-} from './js/engine/pve.js?v=72';
+} from './js/engine/pve.js?v=76';
 
 const API_COMMAND = '/api/command';
 const NORMAL_MAP_IDS = ['1156', '1001', '1002', '1003', '1008', '1014', '1035', '1038', '1157', '1190', '1192', '1049'];
@@ -25,6 +26,18 @@ const engine = new GunnyEngine();
 // recommendation still work exactly as before.
 let search = null;
 let searchCratersSent = 0;
+
+function stopSearchWorker() {
+  const state = search;
+  search = null;
+  if (!state) return;
+  if (window.__GUNNY_SEARCH__?.worker === state) delete window.__GUNNY_SEARCH__;
+  state.worker.terminate();
+  for (const pending of [state.pendingAI, state.pendingRec, state.pendingHash]) {
+    for (const done of pending.values()) done(null);
+    pending.clear();
+  }
+}
 
 function postSearchCraters(force = false) {
   if (!search || !search.ready) return;
@@ -43,11 +56,11 @@ function postSearchCraters(force = false) {
   search.worker.postMessage({ type: 'craters', reset, list });
 }
 
-function startSearchWorker(mapId, map) {
+function startSearchWorker(mapId, map, useWorkerAi = true) {
   if (typeof Worker !== 'function') return;
   let worker;
   try {
-    worker = new Worker(new URL('./js/search-worker.js?v=72', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./js/search-worker.js?v=76', import.meta.url), { type: 'module' });
   } catch (error) {
     console.warn('search worker unavailable, keeping in-thread search', error);
     return;
@@ -60,26 +73,28 @@ function startSearchWorker(mapId, map) {
   searchCratersSent = 0;
 
   const fail = (reason) => {
+    if (search !== state) return;
     console.warn('search worker disabled, keeping in-thread search', reason);
-    if (search === state) search = null;
-    if (window.__GUNNY_SEARCH__?.worker === state) delete window.__GUNNY_SEARCH__;
-    engine.setAISolver(null);
-    try { worker.terminate(); } catch { /* already gone */ }
+    if (useWorkerAi) engine.setAISolver(null);
+    stopSearchWorker();
   };
 
   worker.onmessage = (event) => {
+    if (search !== state) return;
     const msg = event.data || {};
     if (msg.type === 'ready') {
       state.ready = true;
       // The AI search itself runs in the worker; the triangular aim error is
       // still applied on the main thread so the match RNG stays untouched.
-      engine.setAISolver((job, done) => {
-        if (!state.ready) { done(null); return; }
-        postSearchCraters();
-        const id = (state.aiSeq += 1);
-        state.pendingAI.set(id, done);
-        worker.postMessage({ type: 'ai', id, job });
-      });
+      if (useWorkerAi) {
+        engine.setAISolver((job, done) => {
+          if (!state.ready) { done(null); return; }
+          postSearchCraters();
+          const id = (state.aiSeq += 1);
+          state.pendingAI.set(id, done);
+          worker.postMessage({ type: 'ai', id, job });
+        });
+      }
       postSearchCraters(true);
       return;
     }
@@ -115,7 +130,7 @@ function startSearchWorker(mapId, map) {
   worker.onerror = (event) => fail(event?.message || 'worker error');
 
   const copy = map.slice();
-  worker.postMessage({ type: 'init', mapId, map: copy.buffer }, [copy.buffer]);
+  worker.postMessage({ type: 'init', mapId, map: copy.buffer, ai: useWorkerAi }, [copy.buffer]);
   window.__GUNNY_SEARCH__ = {
     worker: state,
     ready: () => state.ready,
@@ -172,30 +187,6 @@ function flush(source) {
   postSearchCraters();
 }
 
-async function loadBytes(url) {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const raw = await response.arrayBuffer();
-  // The cache-busting query (?v=33) rides on the same URL, so test the path.
-  if (!/\.gz(\?|$)/.test(url)) return new Uint8Array(raw);
-  // Static hosts usually transfer without content-encoding, so the map is
-  // shipped pre-gzipped (232KB -> ~10KB) and inflated in the browser.
-  if (typeof DecompressionStream !== 'function') {
-    throw new Error('DecompressionStream unavailable for pre-gzipped map');
-  }
-  const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-async function loadMapBytes(mapId) {
-  try {
-    return await loadBytes(`data/${mapId}.fore.map.gz?v=33`);
-  } catch (error) {
-    console.warn('pre-gzipped map unavailable, falling back to raw bitmask', error);
-    return loadBytes(`data/${mapId}.fore.map?v=33`);
-  }
-}
-
 async function boot(source) {
   if (bootPromise) return bootPromise;
   bootPromise = (async () => {
@@ -207,14 +198,13 @@ async function boot(source) {
     window.__GUNNY_MAP_ID__ = mapId;
     const dungeonId = params.get('dungeon');
     const stageId = params.get('stage');
-    // 客户端开局只能从首关进入；巴罗夫过关后的转场由服务端/前端给出 stage，
-    // 这里重新初始化本地引擎时也必须加载对应关卡，不能退回普通机器人。
+    // 房间从首关开始，换关时由引擎事件给出下一关和对应地图。
     const first = dungeonId ? firstPveStage(dungeonId) : null;
     const requested = stageId ? getPveStage(stageId) : first;
     const stage = requested?.dungeonId === dungeonId && requested?.mapId === mapId
       ? requested : null;
     const pveSetup = stage ? pveEngineSetup(dungeonId, stage.id) : null;
-    const map = await loadMapBytes(mapId);
+    const map = await loadMapBytes(mapId, source.loadController.signal);
     if (source !== activeSource) return;
     const debug = params.get('test') === '1' || params.get('cheat') === '1';
     const error = engine.init(map, null, null, null, debug, pveSetup);
@@ -222,8 +212,10 @@ async function boot(source) {
     // Test-only handle so perf/parity scripts can time engine internals.
     if (debug) window.__GUNNY_ENGINE__ = engine;
     // 副本 BOSS 沿用引擎弹道，只替换决策：动作预警/阶段由共享规则给出。
-    if (pveSetup) engine.setAISolver(createPveAiSolver(engine));
-    else startSearchWorker(mapId, map);
+    if (pveSetup) {
+      engine.setAISolver(createPveAiSolver(engine));
+      if (pveSetup.simple) startSearchWorker(mapId, map, false);
+    } else startSearchWorker(mapId, map);
     lastSeq = 0;
     // Give the first full state a moment to settle before the UI reads it.
     await sleep(0);
@@ -239,6 +231,7 @@ class LocalEventSource extends EventTarget {
     this._closed = false;
     this._started = false;
     this._timer = null;
+    this.loadController = new AbortController();
     activeSource = this;
     this._boot = boot(this).then(() => {
       if (this._closed) return;
@@ -248,6 +241,7 @@ class LocalEventSource extends EventTarget {
       flush(this);
       this._startTimer();
     }).catch((error) => {
+      if (this._closed) return;
       console.error('offline game boot failed', error);
       this.readyState = 2;
       this.dispatchEvent(new Event('error'));
@@ -273,15 +267,14 @@ class LocalEventSource extends EventTarget {
   close() {
     this._closed = true;
     this.readyState = 2;
+    this.loadController.abort();
     if (this._timer) window.clearInterval(this._timer);
     if (activeSource !== this) return;
     activeSource = null;
     bootPromise = null;
     engine.setAISolver(null);
     engine.match = null;
-    search?.worker.terminate();
-    search = null;
-    delete window.__GUNNY_SEARCH__;
+    stopSearchWorker();
   }
 }
 

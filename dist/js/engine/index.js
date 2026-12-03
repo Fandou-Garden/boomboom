@@ -13,8 +13,8 @@
  * accepted for signature compatibility but no longer required.
  */
 import { loadTerrainFromBytes } from './terrain.js?v=61';
-import { Match } from './match.js?v=71';
-import { pveEngineSetup } from './pve.js?v=72';
+import { Match } from './match.js?v=76';
+import { placePveEnemy, pveEngineSetup } from './pve.js?v=76';
 
 let seedCounter = 0;
 
@@ -117,34 +117,22 @@ export function applyPveSetup(m, setup) {
   if (!pve) return `invalid pve setup: ${setup.dungeonId}/${setup.stageId}`;
   const first = pve.phases?.[0] || null;
   const source = pve.sourceSize || { w: m.terrain.width, h: m.terrain.height };
-  const sx = m.terrain.width / source.w;
-  const sy = m.terrain.height / source.h;
-  const spawn = first?.spawn || { x: Math.round(m.terrain.width * 0.78), y: 0, direction: -1 };
-  const targetX = Math.max(1, Math.min(m.terrain.width - 2, Math.round(spawn.x * sx)));
-  const hintY = Math.max(0, Math.round((spawn.y || 0) * sy) - 200);
-  const ground = m.terrain.findGroundY(targetX, hintY, m.terrain.height - 1);
   const enemy = m.actors[1];
   enemy.name = pve.bossName || first?.bossName || '首领';
   enemy.id = first?.npcId || pve.bossId || 'boss';
-  enemy.subtitle = pve.phases ? '第一阶段' : '首领';
-  enemy.x = targetX;
-  enemy.y = ground.ok ? ground.y : Math.max(1, Math.round((spawn.y || 0) * sy));
-  enemy.facing = spawn.direction || -1;
-  enemy.direction = enemy.facing;
+  enemy.subtitle = pve.phases ? (pve.simple ? '第 1 批' : '第一阶段') : '首领';
   enemy.hp = pve.hp;
   enemy.maxHp = pve.hp;
   enemy.alive = true;
-  enemy.grounded = !!ground.ok;
-  enemy.slope = m.terrain.slopeAt(enemy.x, enemy.y, 22);
   m.pve = {
     ...pve,
     phaseIndex: 0,
     attackIndex: 0,
     stageCleared: false,
-    transitioned: false,
-    sourceScale: { x: sx, y: sy },
+    sourceScale: { x: m.terrain.width / source.w, y: m.terrain.height / source.h },
   };
-  m.refreshSupportLocked?.(enemy);
-  m.syncFacingLocked?.();
+  m.refreshSkillUsesLocked();
+  m.canCarry = true;
+  placePveEnemy(m, first?.spawn || pve.spawn);
   return '';
 }

@@ -71,7 +71,11 @@ export class BattleSession {
   /** /api/state：房间空闲时也返回合法快照。 */
   currentState(): any {
     const snap = this.host.snapshot();
-    if (snap && this.state === 'idle') snap.phase = 'idle';
+    if (snap) {
+      if (this.state === 'idle') snap.phase = 'idle';
+      snap.battleId = this.battleId;
+      snap.mapId = this.host.currentSetup?.mapId ?? null;
+    }
     return snap;
   }
 
@@ -87,14 +91,22 @@ export class BattleSession {
 
   /** 房间点击「开始战斗」。payload 只允许携带副本 ID。 */
   start(payload: any = {}): any {
-    if (this.state === 'active' && this.battleId) {
-      return { ok: true, battleId: this.battleId, resumed: true };
-    }
     const setup = this.store.startBattle(payload);
+    if (this.state === 'active' && this.battleId === setup.battleId) {
+      return {
+        ok: true, battleId: setup.battleId, resumed: true,
+        dungeonId: setup.dungeonId, stageId: setup.stageId,
+      };
+    }
     // 普通对战的 setup.pveSetup 为 null；副本的关卡由服务端从副本 ID 派生。
     const pveSetup = setup.pveSetup
       || (setup.dungeonId && setup.stageId ? pveEngineSetup(setup.dungeonId, setup.stageId, setup.seed) : null);
-    this.host.initBattle(setup.mapId, { ...setup, pveSetup });
+    try {
+      this.host.initBattle(setup.mapId, { ...setup, pveSetup });
+    } catch (error) {
+      this.leave();
+      throw error;
+    }
     this.state = 'active';
     this.battleId = setup.battleId;
     this.settled = false;
@@ -186,9 +198,17 @@ export class BattleSession {
 
     const events = this.host.eventsSince(this.lastEventSeq);
     if (events.length) this.lastEventSeq = events[events.length - 1].seq;
-    // 先取走旧关事件，再把权威引擎切到国王关；stage 事件仍会随 events 广播，
-    // 客户端据此卸载旧场景并加载 1076，不会提前触发最终结算。
-    this.maybeAdvancePveStage();
+    // 先取旧关事件，再按副本规则推进权威引擎，客户端从同一个事件切场景。
+    try {
+      this.maybeAdvancePveStage();
+    } catch (error) {
+      console.error('PvE stage initialization failed', error);
+      const seq = this.lastEventSeq;
+      this.leave();
+      events.push({ seq, type: 'pve_stage_error', data: {} });
+      const transition = events.findIndex((event: any) => event.type === 'pve_stage');
+      if (transition >= 0) events.splice(transition, 1);
+    }
     const snap = this.currentState();
     if (!snap || this.subs.size === 0) return;
 
@@ -216,10 +236,7 @@ export class BattleSession {
     }
   }
 
-  /**
-   * 1173 巴罗夫死亡只推进关卡：沿用同一条 battle 记录，不生成奖励盘。
-   * 权威引擎切到 1076/NPC1105 后，前端用已经收集的 pve_stage 事件重载场景。
-   */
+  /** 沿用同一条战斗记录，最后一关取胜后才结算。 */
   private maybeAdvancePveStage(): void {
     const pve = this.host.match?.pve;
     if (!pve?.stageCleared || pve.transitionAcknowledged || !this.battleId) return;

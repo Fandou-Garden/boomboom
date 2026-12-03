@@ -87,7 +87,7 @@ async function solveHit(state, mapId, fromIndex = 0) {
   const weaponId = fromIndex === 1 ? state.enemyWeapon : state.weapon;
   return solveShotForWeapon(
     { x: a.x, y: a.y, slope: a.slope ?? 0, alive: true },
-    { x: b.x, y: b.y, alive: true },
+    { x: b.x, y: b.y, alive: true, hitRect: b.hitRect },
     state.wind ?? 0, terrain, WEAPON_DEFS[weaponId] || WEAPON_DEFS['sbrick-1'], 14, 2000,
   );
 }
@@ -202,6 +202,10 @@ async function main() {
     assert.equal(first.actors[1].id, '1103');
     assert.equal(first.actors[1].hp, 17000);
     const battleId = (await api.get('/healthz')).body.battleId;
+    assert.equal(first.mapId, '1073');
+    assert.equal(first.battleId, battleId);
+    assert.equal(first.canCarry, true);
+    assert.equal(first.skillUses.extra2 > 0, true);
 
     const db = dbHandle(dataDir);
     try {
@@ -213,6 +217,8 @@ async function main() {
       assert.equal(king.actors[1].id, '1105');
       assert.equal(king.actors[1].hp, 30000);
       assert.equal(king.winner, null, '中间关不得判胜');
+      assert.equal(king.mapId, '1076');
+      assert.equal(king.battleId, battleId);
       assert.equal(countBoards(db, battleId), 0, '巴罗夫死亡不得创建奖励盘');
       const stageRow = db.prepare('SELECT dungeon_id, stage_id, status FROM battles WHERE id = ?').get(battleId);
       assert.equal(stageRow.stage_id, 'king');
@@ -260,6 +266,42 @@ async function main() {
     assert.equal(retryState.pve.stageId, 'barlow', '重试回到首关');
     await api.post('/api/server/room/leave', {});
 
+    for (const [dungeonId, firstMap, bossMap] of [
+      ['amber-nest', '1901', '1902'], ['clockwork-keep', '1911', '1912'],
+    ]) {
+      const started = await api.post('/api/server/room/start', { dungeonId });
+      assert.equal(started.status, 200, dungeonId);
+      const { battleId } = started.body;
+      const opening = (await api.get('/api/state')).body;
+      assert.equal(opening.pve.mapId, firstMap);
+      assert.ok(opening.pve.visual && opening.actors[1].hitRect);
+      const wrongDungeon = await api.post('/api/server/room/start', { dungeonId: 'gulu-kingdom' });
+      assert.equal(wrongDungeon.status, 409);
+      assert.equal((await api.post('/api/server/room/start', { dungeonId })).body.battleId, battleId);
+
+      await killBoss(api, firstMap, `${dungeonId}: wave 1`);
+      const wave = await waitState(api, (x) => x.pve?.phaseIndex === 1, 20000, `${dungeonId}: wave 2`);
+      assert.equal(wave.pve.mapId, firstMap);
+      assert.notEqual(wave.actors[1].id, opening.actors[1].id);
+      assert.equal(wave.winner, null);
+      await killBoss(api, firstMap, `${dungeonId}: wave 2`);
+      const boss = await waitState(api, (x) => x.pve?.mapId === bossMap, 20000, `${dungeonId}: boss`);
+      assert.equal(boss.winner, null);
+      assert.equal((await api.get('/healthz')).body.battleId, battleId);
+      const dungeonDb = dbHandle(dataDir);
+      try {
+        assert.equal(countBoards(dungeonDb, battleId), 0);
+        await killBoss(api, bossMap, `${dungeonId}: final`);
+        const winner = await waitState(api, (x) => x.winner === 0, 20000, `${dungeonId}: finish`);
+        assert.equal(winner.pve.mapId, bossMap);
+        assert.equal(countBoards(dungeonDb, battleId), 1);
+      } finally { dungeonDb.close(); }
+      const rewards = await api.get(`/api/server/battles/${battleId}/rewards`);
+      assert.equal(rewards.body.board.cards.length, 9);
+      await api.post('/api/server/room/leave', {});
+      console.log(`[pve-api] ${dungeonId}: 双批杂兵 → 首领 → 九宫格结算`);
+    }
+
     // 回房后普通地图保留，普通对战没有 PVE 元数据。
     const roomAfter = (await api.get('/api/server/room')).body.room;
     assert.equal(roomAfter.mapId, '1001', '回房后保留普通对战地图');
@@ -272,8 +314,8 @@ async function main() {
     const stageEvents = eventsSub.events.filter((e) => e.type === 'game' && e.data?.type === 'pve_stage');
     const phaseEvents = eventsSub.events.filter((e) => e.type === 'game' && e.data?.type === 'pve_phase');
     const attackEvents = eventsSub.events.filter((e) => e.type === 'game' && e.data?.type === 'pve_attack');
-    assert.ok(stageEvents.length >= 1, `应至少一次 pve_stage，实际 ${stageEvents.length}`);
-    assert.ok(phaseEvents.length >= 1, `应有 pve_phase，实际 ${phaseEvents.length}`);
+    assert.equal(stageEvents.length, 3);
+    assert.equal(phaseEvents.length, 3);
     assert.ok(attackEvents.length >= 1, `应有 pve_attack，实际 ${attackEvents.length}`);
     console.log(`[pve-api] 通过：端口 ${port}，临时库 ${dataDir}`);
     console.log(`[pve-api] 事件：pve_stage=${stageEvents.length} pve_phase=${phaseEvents.length} pve_attack=${attackEvents.length}`);
