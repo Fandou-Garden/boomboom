@@ -40,6 +40,10 @@ export const PVE_DUNGEONS = Object.freeze({
 const nestShot = Object.freeze({ kind: 'shot', telegraph: '准备喷射酸液', windupMs: 720, angle: 47 });
 const keepShot = Object.freeze({ kind: 'shot', telegraph: '正在校准火炮', windupMs: 760, angle: 49 });
 const enemyHitRects = Object.freeze({
+  // 啵咕王城原创首领：与 pve-art.js 的轮廓尺寸对齐，锚点相对脚底。
+  captain: Object.freeze({ x: -32, y: -64, w: 64, h: 64 }),
+  king: Object.freeze({ x: -38, y: -78, w: 76, h: 78 }),
+  'king-possessed': Object.freeze({ x: -38, y: -78, w: 76, h: 78 }),
   scout: Object.freeze({ x: -30, y: -36, w: 60, h: 40 }),
   'ant-guard': Object.freeze({ x: -35, y: -42, w: 70, h: 50 }),
   queen: Object.freeze({ x: -45, y: -62, w: 90, h: 70 }),
@@ -106,14 +110,26 @@ export const PVE_STAGES = Object.freeze({
     sourcePath: 'image/game/living/Living003.swf',
     script: 'GameServerScript.AI.NPC.NormalCaptainAi',
     hp: 17000,
+    // 单人有效生命：原版 17000 在固定 D=340 下需 50 次普通命中，
+    // 与 15–25 次有效出手的节奏不符；按单人密度缩放，保留原值于 sourceHp。
+    sourceHp: 17000,
+    visual: 'captain',
     sourceSize: Object.freeze({ w: 1500, h: 811 }),
     spawn: Object.freeze({ x: 770, y: 301, direction: -1 }),
-    hitRect: Object.freeze({ x: 34, y: -35, w: 11, h: 18 }),
+    hitRect: Object.freeze({ x: -32, y: -64, w: 64, h: 64 }),
+    // 玩家可到达的两种站位：远侧安全、近侧高风险。坐标按地图源尺寸记录，
+    // 引擎按 sourceScale 换算，普通对战仍用 SPAWN_X。
+    playerSpawns: Object.freeze([
+      Object.freeze({ id: 'far', label: '远侧', x: 160, direction: 1 }),
+      Object.freeze({ id: 'near', label: '近侧', x: 520, direction: 1 }),
+    ]),
     killRange: Object.freeze({ min: 480, max: 1000 }),
     // NormalCaptainAi 对范围和单点分开结算。
     patterns: Object.freeze([
       Object.freeze({ kind: 'all', telegraph: '巴罗夫准备震击黄色区域', windupMs: 4000 }),
       Object.freeze({ kind: 'shot', telegraph: '巴罗夫准备投掷', windupMs: 1700, force: 1420, angle: 48 }),
+      Object.freeze({ kind: 'summon', telegraph: '巴罗夫吹响号角，召唤援军', windupMs: 2200,
+        npcId: '1109', allyName: '啵咕援兵', hp: 420, maxAllies: 2, damage: 160 }),
     ]),
     killWindupMs: 5000,
     next: 'king',
@@ -129,28 +145,37 @@ export const PVE_STAGES = Object.freeze({
     killRange: Object.freeze({ min: 390, max: 1110 }),
     sourceSize: Object.freeze({ w: 1784, h: 992 }),
     killWindupMs: 4000,
+    playerSpawns: Object.freeze([
+      Object.freeze({ id: 'far', label: '远侧', x: 160, direction: 1 }),
+      Object.freeze({ id: 'near', label: '近侧', x: 520, direction: 1 }),
+    ]),
     phases: Object.freeze([
       Object.freeze({
         id: '1105', npcId: '1105', bossName: '啵咕国王', model: 'game.living.Living004',
         sourcePath: 'image/game/living/Living004.swf', script: 'GameServerScript.AI.NPC.NormalKingFirst',
-        hp: 30000, spawn: Object.freeze({ x: 890, y: 590, direction: -1 }),
-        hitRect: Object.freeze({ x: -21, y: -79, w: 72, h: 51 }),
+        hp: 30000, sourceHp: 30000, visual: 'king',
+        spawn: Object.freeze({ x: 890, y: 590, direction: -1 }),
+        hitRect: Object.freeze({ x: -38, y: -78, w: 76, h: 78 }),
         // NormalKingFirst: 0=全体, 1=单点, 2=治疗 7000。
         patterns: Object.freeze([
           Object.freeze({ kind: 'all', telegraph: '国王准备震击黄色区域', windupMs: 3000 }),
           Object.freeze({ kind: 'shot', telegraph: '国王准备投掷', windupMs: 1500, force: 1450, angle: 46 }),
-          Object.freeze({ kind: 'heal', telegraph: '国王正在准备恢复生命', windupMs: 1000, heal: 7000 }),
+          // 原版 7000 对固定 D=340 的单人节奏不可突破；按单人密度缩放并限次。
+          Object.freeze({ kind: 'heal', telegraph: '国王正在准备恢复生命', windupMs: 1000, heal: 1200, sourceHeal: 7000, maxUses: 2 }),
         ]),
       }),
       Object.freeze({
         id: '1106', npcId: '1106', bossName: '被控制的啵咕国王', model: 'game.living.Living005',
         sourcePath: 'image/game/living/Living005.swf', script: 'GameServerScript.AI.NPC.NormalKingSecond',
-        hp: 20000, spawn: Object.freeze({ x: 890, y: 590, direction: -1 }),
-        hitRect: Object.freeze({ x: -21, y: -79, w: 72, h: 51 }),
+        hp: 20000, sourceHp: 20000, visual: 'king-possessed',
+        spawn: Object.freeze({ x: 890, y: 590, direction: -1 }),
+        hitRect: Object.freeze({ x: -38, y: -78, w: 76, h: 78 }),
         // NormalKingSecond 的点射改为使用已有的冰冻弹结算。
         patterns: Object.freeze([
           Object.freeze({ kind: 'all', telegraph: '国王准备震击黄色区域', windupMs: 3000 }),
           Object.freeze({ kind: 'shot', ballSkill: 'frost', telegraph: '国王准备发射冰冻弹', windupMs: 2000, force: 1500, angle: 44 }),
+          Object.freeze({ kind: 'wall', telegraph: '国王展开护墙', windupMs: 1800,
+            wallHp: 300, life: 3, damage: 120 }),
         ]),
       }),
     ]),
@@ -202,6 +227,7 @@ export function isPveMap(mapId) {
 export function pveEngineSetup(dungeonId, stageId, seed = null) {
   const stage = getPveStage(stageId);
   if (!stage || stage.dungeonId !== dungeonId) return null;
+  const first = stage.phases?.[0] || null;
   return {
     kind: 'pve',
     dungeonId,
@@ -212,8 +238,11 @@ export function pveEngineSetup(dungeonId, stageId, seed = null) {
     bossName: stage.bossName || stage.phases?.[0]?.bossName || '',
     hp: stage.hp || stage.phases?.[0]?.hp || 0,
     simple: !!stage.simple,
-    visual: stage.visual || stage.phases?.[0]?.visual || null,
-    spawn: stage.spawn || null,
+    visual: stage.visual || first?.visual || null,
+    hitRect: stage.hitRect || first?.hitRect || null,
+    killRange: stage.killRange ? { ...stage.killRange } : null,
+    spawn: stage.spawn || first?.spawn || null,
+    playerSpawns: stage.playerSpawns ? stage.playerSpawns.map((s) => ({ ...s })) : null,
     sourceSize: stage.sourceSize ? { ...stage.sourceSize } : null,
     phases: stage.phases ? stage.phases.map((phase) => ({ ...phase })) : null,
     next: stage.next || null,
@@ -234,9 +263,31 @@ export function placePveEnemy(m, spawn = null) {
   enemy.vy = 0;
   enemy.falling = false;
   enemy.grounded = true;
-  enemy.hitRect = enemyHitRects[m.pve.visual];
+  // 命中框来自同一份阶段定义；simple 副本仍按 visual 查表。
+  enemy.hitRect = m.pve.hitRect || enemyHitRects[m.pve.visual] || null;
   enemy.slope = m.terrain.slopeAt(enemy.x, enemy.y, 22);
   m.refreshSupportLocked(enemy);
+  m.syncFacingLocked();
+}
+
+/** 把玩家放到关卡定义的战术站位；未定义时沿用普通对战出生点。 */
+export function placePvePlayer(m, spawn = null) {
+  if (!spawn) return;
+  const { width, height } = m.terrain;
+  const { x: sx } = m.pve.sourceScale;
+  const player = m.actors[0];
+  const targetX = clamp(Math.round(spawn.x * sx), 1, width - 2);
+  const ground = m.terrain.findGroundY(targetX, 0, height - 1);
+  if (!ground.ok) return;  // 落点失效时保留普通对战出生点
+  player.x = targetX;
+  player.y = ground.y;
+  player.vy = 0;
+  player.falling = false;
+  player.grounded = true;
+  player.facing = spawn.direction || 1;
+  player.direction = player.facing;
+  player.slope = m.terrain.slopeAt(player.x, player.y, 22);
+  m.refreshSupportLocked(player);
   m.syncFacingLocked();
 }
 
@@ -317,7 +368,17 @@ export function createPveAiSolver(engine) {
         centerX: (minX + maxX) / 2, range: (maxX - minX) / 2, damage: BASE_HIT_DAMAGE,
       }
       : patterns[pve.attackIndex++ % patterns.length];
-    if (action.kind === 'heal' && enemy.hp >= enemy.maxHp) action = patterns[0];
+    // 治疗限次且满血不触发；次数在整场共享，避免治疗循环抹掉玩家进度。
+    pve.healsUsed = pve.healsUsed || 0;
+    if (action.kind === 'heal' && (enemy.hp >= enemy.maxHp || pve.healsUsed >= (action.maxUses || 2))) {
+      action = patterns[0];
+    }
+    if (action.kind === 'summon' && (pve.allies?.length || 0) >= (action.maxAllies || 2)) {
+      action = patterns[0];
+    }
+    if (action.kind === 'wall' && (pve.walls?.length || 0) > 0) {
+      action = patterns[0];
+    }
     if (action.kind === 'all') {
       action = { ...action, kind: 'pulse', range: 1000 * scale, damage: BASE_HIT_DAMAGE / 2 };
     }
@@ -340,5 +401,5 @@ export function createPveAiSolver(engine) {
 export default {
   PVE_DUNGEON_ID, PVE_DUNGEONS, PVE_STAGES, PVE_MISSING_ASSETS,
   validatePveStart, firstPveStage, getPveStage, nextPveStage,
-  pveMapLabel, isPveMap, pveEngineSetup, createPveAiSolver,
+  pveMapLabel, isPveMap, pveEngineSetup, placePvePlayer, placePveEnemy, createPveAiSolver,
 };

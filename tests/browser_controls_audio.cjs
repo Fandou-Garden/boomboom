@@ -156,7 +156,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const fired = await snapshot(page);
       assert.equal(fired.phase, 'flight');
       assert.equal(fired.stats.playerShots, 3, 'extra2 must launch three shells');
-      assert.equal(fired.selectedSkill, null, 'skill is spent only after the volley starts');
+      assert.equal(fired.selectedSkill, 'extra2', 'lit skill persists across the volley');
       assert.equal(fired.poses[0].weaponVisible, true, 'firing must keep the weapon raised');
       assert.ok([34, 35].includes(fired.poses[0].frame), `firing must use throw release frames, got ${fired.poses[0].frame}`);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
@@ -224,9 +224,8 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().powSelected === true);
       assert.equal((await audioEvents(page, 'pow')).length, 2, 'each successful POW selection must play once');
 
-      // Skills are CARDS since the stamina rework: the scatter card played above
-      // can no longer be toggled off (a second press would play another card).
-      // Restart for a clean POW volley — with an attack card stacked, the client
+      // Lit skills persist across turns now. Restart for a clean POW volley —
+      // with an attack skill still lit, the client
       // recommendation solves a scatter-shaped volley while the engine's POW
       // branch fires a straight three-shell salvo, so its force could miss.
       await page.evaluate(() => window.__GUNNY_TEST__.restart());
@@ -566,7 +565,7 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       await page.close();
     }
 
-    // H3. Heal is an immediate item action: key H heals, reuses 039, never fires.
+    // H3. The deputy weapon arms on H. A short throw heals the player on impact.
     {
       const { page, logs } = await open(browser);
       await page.evaluate(() => {
@@ -577,25 +576,33 @@ async function releaseSpaceAtForce(page, target, timeout = 5000) {
       const before = await snapshot(page);
       const beforeHp = before.actors[0].hp;
       await page.keyboard.press('h');
-      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().phase === 'heal', { timeout: 2500 });
+      await page.waitForFunction(() => window.__GUNNY_TEST__.snapshot().ballSkill === 'cure', { timeout: 2500 });
+      const armed = await snapshot(page);
+      assert.equal(armed.actors[0].hp, beforeHp, 'arming alone does not heal');
+      assert.equal(armed.stamina, before.stamina - 110);
+      assert.equal(armed.healsRemaining, 0);
+      await page.keyboard.press('Space', { delay: 100 });
       await page.waitForFunction(
-        (hp) => window.__GUNNY_TEST__.snapshot().actors[0].hp > hp,
+        (hp) => window.__GUNNY_TEST__.snapshot().actors[0].hp === hp + 500,
         { timeout: 2500 },
         beforeHp,
       );
       const s = await snapshot(page);
-      assert.equal(s.stats.playerHeals, 1, 'key H must heal immediately');
-      assert.ok(s.actors[0].hp > beforeHp);
-      assert.equal(s.stats.playerShots, before.stats.playerShots, 'heal must not fire');
+      assert.equal(s.stats.playerHeals, 1);
+      assert.equal(s.lastImpact.ballSkill, 'cure');
+      assert.equal(s.lastImpact.removed, 0);
+      assert.equal(s.stats.playerShots, before.stats.playerShots + 1);
       await page.evaluate(() => window.__GUNNY_TEST__.audioReady());
       await sleep(320);
-      const heal = await audioEvents(page, 'heal');
-      assert.equal(heal.length, 1);
-      assert.equal(heal[0].sample, '039');
-      assert.ok(heal[0].peak > 0);
-      assert.equal((await audioEvents(page, 'fire')).length, 0);
+      const arm = await audioEvents(page, 'skill-use');
+      const fire = await audioEvents(page, 'fire');
+      assert.equal(arm.length, 1);
+      assert.equal(arm[0].sample, '039');
+      assert.ok(arm[0].peak > 0);
+      assert.equal(fire.length, 1);
+      assert.equal(fire[0].sample, '023');
       assert.equal(logs.length, 0, `H3 console: ${logs.join(' | ')}`);
-      out.heal = { heals: s.stats.playerHeals, sample: heal[0].sample, shots: s.stats.playerShots };
+      out.heal = { heals: s.stats.playerHeals, armSample: arm[0].sample, fireSample: fire[0].sample, shots: s.stats.playerShots };
       await page.close();
     }
 

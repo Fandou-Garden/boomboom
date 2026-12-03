@@ -132,8 +132,8 @@ try {
     const summary = await page.evaluate(() => window.__GUNNY_TEST__.snapshot());
     check('房间：按下技能2后高亮立即出现', log.some((s) => s.sel), JSON.stringify(log));
     check('房间：旧快照期间高亮全程不闪退', countFlicker(log) === 0, `闪退 ${countFlicker(log)} 次 / ${JSON.stringify(log)}`);
-    check('房间：回显后次数与体力与服务端一致',
-      summary.skillUses.scatter === 2 && Number(before.stamina) - Number(summary.stamina) === 110,
+    check('房间：回显后拥有标志与体力与服务端一致',
+      summary.skillUses.scatter === 1 && Number(before.stamina) - Number(summary.stamina) === 110,
       `uses=${summary.skillUses.scatter} stamina ${before.stamina}→${summary.stamina}`);
     check('房间：selectedSkill 为 scatter', summary.selectedSkill === 'scatter', String(summary.selectedSkill));
     await page.screenshot({ path: path.join(OUT, `skill-scatter-hold-${LABEL}-server.png`) });
@@ -163,7 +163,7 @@ try {
     const summary = await page.evaluate(() => window.__GUNNY_TEST__.snapshot());
     check('离线：按下技能2后高亮出现', log.some((s) => s.sel), JSON.stringify(log));
     check('离线：高亮持续不消失', countFlicker(log) === 0, JSON.stringify(log));
-    check('离线：次数扣为 2', summary.skillUses.scatter === 2, `uses=${summary.skillUses.scatter}`);
+    check('离线：技能保持拥有（不扣次数）', summary.skillUses.scatter === 1, `uses=${summary.skillUses.scatter}`);
     check('离线：selectedSkill 为 scatter', summary.selectedSkill === 'scatter', String(summary.selectedSkill));
     await page.screenshot({ path: path.join(OUT, `skill-scatter-hold-${LABEL}-offline.png`) });
     check('离线：无页面错误', errors.length === 0, errors.join(' | ') || 'none');

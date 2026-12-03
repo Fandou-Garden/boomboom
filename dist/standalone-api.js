@@ -5,7 +5,7 @@
  * compiled to WASM. The Node server runs the authority in server mode.
  * This adapter supplies the same engine on static hosting.
  */
-import { GunnyEngine } from './js/engine/index.js?v=76';
+import { GunnyEngine } from './js/engine/index.js?v=80';
 import { loadMapBytes } from './js/map-bytes.js?v=77';
 import {
   PVE_STAGES, firstPveStage, getPveStage, pveEngineSetup, createPveAiSolver,

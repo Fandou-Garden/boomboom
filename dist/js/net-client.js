@@ -80,12 +80,14 @@ export class RemoteMatch {
     this._commandChain = Promise.resolve();
     this._chargeSerial = 0;
     this._releasePending = false;
+    this._healPending = false;
     // SOURCE: FlyCommand / UseFlySkill — carry (fly/teleport) ball state.
     this.carryArmed = false;
     this.canCarry = false;
     this.energy = 0;
     this.stamina = BATTLE.staminaMax;
-    this.healsRemaining = BATTLE.healsPerRound;
+    this.deputyWeapon = null;
+    this.healsRemaining = 0;
     this.countdown = BATTLE.countdownSeconds;
     this.showCountdown = false;
     this.stats = {};
@@ -376,6 +378,7 @@ export class RemoteMatch {
     // During the skill guard the local copy already reflects the card's cost,
     // so a stale snapshot must not refund it visually.
     if (!staleSkill) this.stamina = Number.isFinite(s.stamina) ? s.stamina : BATTLE.staminaMax;
+    this.deputyWeapon = s.deputyWeapon ?? null;
     this.healsRemaining = s.healsRemaining ?? 0;
     this.countdown = s.countdown ?? 0;
     this.showCountdown = !!s.showCountdown;
@@ -480,6 +483,7 @@ export class RemoteMatch {
         force: data.force,
         angle: data.angle,
         direction: data.direction,
+        ballSkill: data.ballSkill,
       });
       return;
     }
@@ -511,7 +515,7 @@ export class RemoteMatch {
       this.onEvent('gameover', { ...data, stats: { ...this.stats }, round: this.round });
       return;
     }
-    if (type === 'sound' && data.name === 'fire') this._spawnMuzzle(data);
+    if (type === 'sound' && data.name === 'fire' && data.ballSkill !== 'cure') this._spawnMuzzle(data);
     // PvE 的预警/阶段/转场是权威事件，必须送到 main.js 的 handleEvent：
     // 前两者驱动提示，pve_stage 让前端只换场景，不另开一条 battle。
     if (type === 'toast' || type === 'sound' || type === 'skill-select' || type === 'weapon-select' || type === 'pow-select'
@@ -535,6 +539,10 @@ export class RemoteMatch {
   }
 
   _spawnImpact(data) {
+    if (data.ballSkill === 'cure') {
+      if (data.type !== 'out') this.effects.heal.push({ x: data.x, y: data.y, life: 0.6, maxLife: 0.6 });
+      return;
+    }
     // SOURCE: BallList ID=3 BombPartical="3" Crater=""。飞行弹落点只播
     // blastOutMovie3 青白光柱 + 人物传送特效；原版不挖坑、不生成泥土粒子，
     // 也不显示 MISS/伤害浮字（这一发不造成伤害，只是把 owner 传到落点）。
@@ -826,37 +834,35 @@ export class RemoteMatch {
     return true;
   }
 
-  // A skill is a CARD: every call plays one card and spends one use plus its
-  // stamina cost. Calling the same slot again plays another card instead of
-  // cancelling (the old toggle behaviour).
+  // Owned skills stay owned for the match; pressing toggles them on/off and
+  // charges/refunds stamina once. The authoritative snapshot mirrors this.
   toggleSkill(id) {
     // 蓄力中也可出牌：只准备本次松手用的攻击，不立即发射。
-    if (this.phase !== 'player' || this._releasePending || !this.player?.alive) return false;
+    if (this.phase !== 'player' || this._releasePending || this.ballSkill === 'cure' || !this.player?.alive) return false;
     const uses = this.skillUses?.[id] ?? 0;
     if (uses <= 0) return false;
     const def = BATTLE.skillDefs[id];
     const cost = def?.staminaCost || 0;
-    if (Number.isFinite(this.stamina) && this.stamina < cost) {
-      // SOURCE: engine/match.js emits toast('体力不足：LABEL 需要 COST'). The
-      // server never sees this press, so mirror that feedback locally — a
-      // touch click must not silently do nothing when stamina is short.
-      this.onEvent('toast', { text: `体力不足：${def?.label || id} 需要 ${cost}`, alert: true });
-      return false;
-    }
-    // Optimistic local update; the authoritative snapshot echoes the same maths.
-    this.skillUses[id] = uses - 1;
-    if (Number.isFinite(this.stamina)) this.stamina = Math.max(0, this.stamina - cost);
-    this.skillPlayed = { ...(this.skillPlayed || {}) };
-    this.skillPlayed[id] = (this.skillPlayed[id] || 0) + 1;
-    // Guard this press until the authoritative snapshot echoes it. Bounded so
-    // a dropped command can never freeze the HUD permanently.
-    this._pendingSkill = { id, played: this.skillPlayed[id], round: this.round, until: performance.now() + 1500 };
-    if (def?.kind === 'boost') {
-      this.selectedBuffs = [...this.selectedBuffs, id];
+    const boost = def?.kind === 'boost';
+    const lit = boost ? this.selectedBuffs.includes(id) : this.selectedSkill === id;
+    if (lit) {
+      if (Number.isFinite(this.stamina)) this.stamina = Math.min(BATTLE.staminaMax, this.stamina + cost);
+      this.skillPlayed = { ...(this.skillPlayed || {}) };
+      this.skillPlayed[id] = 0;
+      if (boost) this.selectedBuffs = this.selectedBuffs.filter((s) => s !== id);
+      else { this.selectedSkill = ''; this.attackStacks = 0; }
     } else {
-      this.selectedSkill = id;
-      this.attackStacks = (this.attackStacks || 0) + 1;
+      if (Number.isFinite(this.stamina) && this.stamina < cost) {
+        this.onEvent('toast', { text: `体力不足：${def?.label || id} 需要 ${cost}`, alert: true });
+        return false;
+      }
+      if (Number.isFinite(this.stamina)) this.stamina = Math.max(0, this.stamina - cost);
+      this.skillPlayed = { ...(this.skillPlayed || {}) };
+      this.skillPlayed[id] = 1;
+      if (boost) this.selectedBuffs = [...this.selectedBuffs, id];
+      else { this.selectedSkill = id; this.attackStacks = 1; }
     }
+    this._pendingSkill = { id, played: this.skillPlayed[id], round: this.round, until: performance.now() + 1500 };
     this._post({ type: 'skill', skill: id });
     return true;
   }
@@ -918,7 +924,8 @@ export class RemoteMatch {
   }
 
   useDraftSkill(id) {
-    if (this.phase !== 'player' || this._releasePending || !this.player?.alive || !(this.draftInventory[id] > 0)) return false;
+    if (this.phase !== 'player' || this._releasePending || !this.player?.alive || this.ballSkill === 'cure'
+        || !(this.draftInventory[id] > 0)) return false;
     void this._post({ type: 'use_draft_skill', skill: id });
     return true;
   }
@@ -932,13 +939,16 @@ export class RemoteMatch {
   }
 
   canHeal() {
-    return this.phase === 'player' && !this.charging && !!this.player?.alive
-      && this.healsRemaining > 0 && this.player.hp < this.player.maxHp;
+    return !!this.deputyWeapon && this.phase === 'player'
+      && !this._releasePending && !this._healPending && !!this.player?.alive && !this.player.falling
+      && this.healsRemaining > 0 && this.stamina >= this.deputyWeapon.staminaCost
+      && !this.ballSkill && !this.carryArmed && !this.powSelected && !this.guided;
   }
 
   healPlayer() {
     if (!this.canHeal()) return false;
-    this._post({ type: 'heal' });
+    this._healPending = true;
+    void this._post({ type: 'heal' }).finally(() => { this._healPending = false; });
     return true;
   }
 
@@ -1083,7 +1093,7 @@ export class RemoteMatch {
   }
 
   recommendation() {
-    if (this.phase !== 'player' || !this.player?.alive || !this.enemy?.alive || this.carryArmed) {
+    if (this.phase !== 'player' || !this.player?.alive || !this.enemy?.alive || this.carryArmed || this.ballSkill === 'cure') {
       return { reachable: false, force: null, reason: 'not-player' };
     }
     const key = this.recommendationKey();
@@ -1098,7 +1108,7 @@ export class RemoteMatch {
 
   /** One worker request at a time. The next frame only requests the current aim. */
   requestRecommendation() {
-    if (this._releasePending || this.carryArmed || this.phase !== 'player'
+    if (this._releasePending || this._healPending || this.carryArmed || this.ballSkill === 'cure' || this.phase !== 'player'
         || !this.player?.alive || !this.enemy?.alive || this.player.falling || this.enemy.falling) return null;
     const key = this.recommendationKey();
     if (this.recommendationCache?.key === key) return this.recommendationCache.value;

@@ -10,7 +10,7 @@ import type { Db } from './db.js';
 import { all, one, run, transaction } from './db.js';
 import { config, publicRules } from './config.js';
 import {
-  BASE_ATTACK, DEFAULT_MAP_ID, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMap, weaponLabel,
+  BASE_ATTACK, DEFAULT_MAP_ID, GUARDIAN_ANGEL, MAPS, WEAPON_DEFS, WEAPON_ORDER, isKnownMap, weaponLabel,
   validatePveStart, firstPveStage, getPveStage, nextPveStage, pveEngineSetup,
 } from './engine-loader.js';
 import { clampInt, newId, nowMs, randInt, seededRng } from './util.js';
@@ -241,6 +241,7 @@ export class GameStore {
       mapName: map.name,
       status: rr.status,
       activeBattleId: rr.active_battle_id ?? null,
+      deputyWeapon: GUARDIAN_ANGEL,
       maps: MAPS.map((m) => ({ ...m, thumb: `assets/map-${m.id}-thumb.jpg` })),
       weapons: this.weaponRows().map((w: any) => {
         const def = WEAPON_DEFS[this.ballisticsId(w)] || {};

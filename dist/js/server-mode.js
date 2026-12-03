@@ -20,7 +20,7 @@
 import { dataApi } from './data-api.js?v=53';
 import { BUILD_VERSION } from './config.js?v=76';
 import { MAPS, getMap, DEFAULT_MAP_ID } from './maps.js?v=53';
-import { WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS, PLAYER_NAME } from './engine/constants.js?v=69';
+import { GUARDIAN_ANGEL, WEAPON_ORDER, WEAPON_DEFS, COUNTDOWN_SECONDS, PLAYER_NAME } from './engine/constants.js?v=80';
 import { loadSave } from './save.js?v=53';
 import { enableBonusDraw, openCardBag } from './bonus-cards.js?v=65';
 import {
@@ -126,6 +126,7 @@ function readLocalRoom() {
     mapId,
     mapName: map?.name || '',
     playerName: PLAYER_NAME,
+    deputyWeapon: GUARDIAN_ANGEL,
     wallet: { coins: Number(save?.coins || 0), items: [{ quantity: Number(save?.stones || 0) }] },
     maps: MAPS.map((m) => ({ ...m })),
     weapons: WEAPON_ORDER.map((id) => ({
@@ -230,14 +231,13 @@ function buildLayer() {
       </div>
 
       <!-- 右侧道具栏：RoomRightPropViewBGAsset 244×414（room.xml x=762 y=15）
-           贴身道具 3 格 / 战斗道具箱 2×4 格 / 观战标题 -->
+           副武器 / 战斗道具箱 2×4 格 / 观战标题 -->
       <div class="room-props">
         <img class="room-props-bg" src="assets/room/right-props.png?v=37" alt="">
-        <div class="room-props-title t1">贴身道具</div>
-        <div class="room-cells-3" id="ddtMaterials">
-          <span class="room-cell-prop"><i class="room-cell-kbd">Z</i></span>
-          <span class="room-cell-prop"><i class="room-cell-kbd">X</i></span>
-          <span class="room-cell-prop"><i class="room-cell-kbd">C</i></span>
+        <div class="room-props-title t1">副武器</div>
+        <div class="room-deputy" id="ddtDeputyWeapon" hidden>
+          <span class="room-deputy-mark" aria-hidden="true">✚</span>
+          <span><strong></strong><small></small></span>
         </div>
         <div class="room-props-title t2">战斗道具箱</div>
         <div class="room-cells-8" id="ddtWeaponList"></div>
@@ -460,6 +460,15 @@ function renderRoom(room) {
     <div class="ddt-equipped-name">${esc(room.equipped.label)} <span>+${room.equipped.level}</span></div>
     <div class="ddt-attr">基础伤害 ${fmt(room.equipped.attackPrecise ?? room.equipped.attack)} · 强化等级 +${room.equipped.level}</div>`;
 
+  const deputySlot = $('ddtDeputyWeapon');
+  const deputy = room.deputyWeapon;
+  deputySlot.hidden = !deputy;
+  if (deputy) {
+    deputySlot.querySelector('strong').textContent = deputy.label;
+    deputySlot.querySelector('small').textContent = `H · 治疗弹 ${fmt(deputy.healAmount)}`;
+    deputySlot.title = `${deputy.label}已装备。消耗 ${deputy.staminaCost} 体力装填治疗弹，每张战斗地图可用 ${deputy.usesPerMap} 次。`;
+  }
+
   // 战斗道具箱格子 = 武器格（本轮唯一可用的第二个功能）：
   // 图标优先原版房间持武图，点击直接切换装备（WeaponInfo / RoomPlayerItem 语义）。
   let previousFamily = '';
@@ -473,7 +482,7 @@ function renderRoom(room) {
       <button class="ddt-weapon ${w.equipped ? 'is-active' : ''}" type="button"
               data-action="weapon" data-weapon="${esc(w.id)}"
               title="${esc(w.label)} +${w.level}" aria-pressed="${w.equipped}" aria-label="装备 ${esc(w.label)}">
-        ${icon ? `<img src="${icon}?v=${icon === WEAPON_DEFS['stelevision-3'].icon ? 38 : 37}" alt="">` : ''}
+        ${icon ? `<img src="${icon}?v=${icon === WEAPON_DEFS['stelevision-3'].icon ? 39 : 37}" alt="">` : ''}
         <span>${esc(FORM_LABEL[w.weaponId] || w.label)}</span></button>`;
     }).join('')}</div>`;
 

@@ -24,6 +24,7 @@ export function buildSnapshot(m) {
     charging: m.charging,
     chargeElapsed: m.chargeElapsed,
     weapon: m.playerWeaponId,
+    deputyWeapon: m.deputyWeapon,
     enemyWeapon: m.enemyWeaponId,
     weapons: WEAPON_ORDER.map((id) => ({ ...WEAPON_DEFS[id] })),
     actors: m.actors.map(actorJson),
@@ -32,8 +33,15 @@ export function buildSnapshot(m) {
       mapId: m.pve.mapId, phaseIndex: m.pve.phaseIndex,
       bossName: m.actors[1]?.name || m.pve.bossName || '',
       visual: m.pve.visual,
-      warningRange: m.phase === 'enemy_aim' && m.aiPlan?.pveAction?.kind === 'pulse'
-        ? { x: m.aiPlan.pveAction.centerX ?? m.actors[1].x, radius: m.aiPlan.pveAction.range } : null,
+      // 固定危险区在玩家回合常驻可见，便于选择近/远站位；出手预警在敌方瞄准叠加。
+      allies: m.pve.allies ? m.pve.allies.map((a) => ({ ...a, hitRect: a.hitRect ? { ...a.hitRect } : null })) : null,
+      walls: m.pve.walls ? m.pve.walls.map((w) => ({ ...w, hitRect: w.hitRect ? { ...w.hitRect } : null })) : null,
+      warningRange: (() => {
+        const aim = m.phase === 'enemy_aim' && m.aiPlan?.pveAction?.kind === 'pulse'
+          ? { x: m.aiPlan.pveAction.centerX ?? m.actors[1].x, radius: m.aiPlan.pveAction.range } : null;
+        if (aim) return aim;
+        return m.pve.warningRange || null;
+      })(),
       stageCleared: !!m.pve.stageCleared,
     } : null,
     shots: !m.throwRemaining && m.shots.length ? m.shots.map(copyProjectile) : null,

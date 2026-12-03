@@ -187,6 +187,8 @@ test('巴罗夫在源码危险区域内预警，蓄势完成才结算范围伤�
 test('啵咕国王先独立治疗，变身后发射冰冻弹', () => {
   const match = startStage(nextPveStage('barlow'));
   const [player, enemy] = match.actors;
+  match.command({ type: 'heal' });
+  assert.equal(match.healsRemaining, 0, '本图已用守护天使');
   player.x = 400;
   player.y = match.terrain.findGroundY(player.x, 0, match.terrain.height - 1).y;
   match.turn = 1;
@@ -196,14 +198,35 @@ test('啵咕国王先独立治疗，变身后发射冰冻弹', () => {
   tickUntil(match, () => match.phase === 'enemy_aim');
   assert.equal(enemy.hp, enemy.maxHp - 9000);
   tickUntil(match, () => match.phase === 'resolve');
-  assert.equal(enemy.hp, enemy.maxHp - 2000);
+  assert.equal(enemy.hp, enemy.maxHp - 9000 + 1200, 'scaled heal 1200 (source 7000)');
+  assert.equal(match.pve.healsUsed, 1, 'heal consumes one enemy action');
   assert.equal(match.stats.enemyShots, 0);
 
   match.defeatLocked(enemy);
   assert.equal(match.advancePveLocked(), false);
+  assert.equal(match.healsRemaining, 0, '同图首领变身保持当前次数');
   match.pve.attackIndex = 1;
   match.endEnemyMoveLocked();
   tickUntil(match, () => match.phase === 'flight');
   assert.equal(enemy.id, '1106');
   assert.equal(match.shots[0].ballSkill, 'frost');
+});
+
+test('守护天使次数跨关重新初始化', () => {
+  const first = startStage(firstPveStage('gulu-kingdom'));
+  first.command({ type: 'heal' });
+  assert.equal(first.healsRemaining, 0);
+  const next = startStage(nextPveStage('barlow'));
+  assert.equal(next.healsRemaining, 1, '新关卡重新给一次');
+});
+
+test('啵咕王城整场免坑：实弹命中不改地形位图', () => {
+  for (const stage of [firstPveStage('gulu-kingdom'), nextPveStage('barlow')]) {
+    const match = startStage(stage);
+    const before = match.terrain.solidCount();
+    firePlayerShot(match);
+    for (let i = 0; i < 900 && match.phase !== 'player'; i += 1) match.update(0.04);
+    assert.equal(match.terrain.solidCount(), before, `${stage.id}: 地形不应被挖坑`);
+    assert.equal(match.terrain.craters.length, 0, `${stage.id}: 不应产生坑洞`);
+  }
 });

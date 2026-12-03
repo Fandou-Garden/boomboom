@@ -125,8 +125,8 @@ async function runStatic() {
       const other = combo.skin === '22' ? '33' : '22';
       assert.ok(!rows.some((r) => r.url.includes(`character-${other}-sheet.png`)),
         `${combo.skin}: 不应加载另一角色图集`);
-      const refreshed = rows.some((r) => r.url.includes('/balls/bullet-323.png?v=38'));
-      assert.equal(refreshed, combo.weapon === 'stelevision-3', '只在装备形态Ⅲ时加载新武器贴图');
+      const loadsApplianceIII = rows.some((r) => r.url.includes('/balls/bullet-323.png?v=39'));
+      assert.equal(loadsApplianceIII, combo.weapon === 'stelevision-3', '只在装备形态Ⅲ时加载对应武器贴图');
       report(`皮肤 ${combo.skin} + 武器 ${combo.weapon}`, rows);
       // 回房，准备下一组
       await page.evaluate(() => window.__GUNNY_HOOKS__?.releaseBattle?.());

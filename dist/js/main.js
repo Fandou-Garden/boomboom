@@ -1,6 +1,6 @@
 import { RenderQuality } from './render-quality.js?v=1';
 import { CONTROLS, PHYSICS, COMBAT, WORLD, SOURCE_COMMIT, SOURCE_REPO, AI, BATTLE, TERRAIN, VIEW, BUILD_VERSION } from './config.js?v=76';
-import { RemoteMatch } from './net-client.js?v=77';
+import { RemoteMatch } from './net-client.js?v=80';
 import { Camera, projectPoint } from './camera.js?v=72';
 import { InputController } from './input.js?v=76';
 import { solvePerfect } from './ai.js?v=76';
@@ -161,7 +161,7 @@ const uiCache = {
   elevation: null, note: '', disabled: null, charging: null, round: null, turn: null,
   fireLabel: '', countdown: null, countdownSecond: null, draftSecond: null, lastPower: undefined, recommendKey: '',
   selectedSkill: undefined, skillUses: '', powSelected: null, powPct: null,
-  stamina: null, energy: null, healDisabled: null, healCount: null, manualPan: null,
+  stamina: null, energy: null, healLabel: null, healCount: null, manualPan: null,
   weapon: null, weaponLocked: null, aimStatus: '', aimBad: null,
 };
 
@@ -681,7 +681,7 @@ class SoundEngine {
     window.setTimeout(read, 0);
   }
 
-  play(name, weapon = null, retried = false, pow = false, carry = false) {
+  play(name, weapon = null, retried = false, pow = false, carry = false, cure = false) {
     if (!this.enabled) return;
     // Removed: the invented browser "hit" chime. The original has no hit
     // SoundID; explosion audio is the hit feedback.
@@ -691,7 +691,7 @@ class SoundEngine {
       // SOURCE: ShootBombAction.executeImp() 用 BallManager.findBall(currentBomb)，
       // useFlyImp() 把 currentBomb 设为 Bomb.FLY_BOMB=3 → BallList ID=3 ShootSound="023"。
       // 飞行弹出手不能用当前武器的开火音，也不是模板 10016 的 114。
-      id = carry ? '023' : (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
+      id = carry || cure ? '023' : (pow ? this.specialFireSamples : this.fireSamples)[weapon] || id;
     } else if (name === 'explosion') {
       // SOURCE: SimpleBomb.bomb() 播 this._info.Template.BombSound →
       // BallList ID=3 BombSound="096"。传送本身无独立音效（BombAction.TRANSLATE
@@ -709,7 +709,7 @@ class SoundEngine {
       const started = performance.now();
       void this._loadSample(id).then(() => {
         if (game === match && epoch === this.sampleEpoch && performance.now() - started < 350) {
-          this.play(name, weapon, true, pow, carry);
+          this.play(name, weapon, true, pow, carry, cure);
         }
       });
       return;
@@ -1254,29 +1254,25 @@ function updateSkillButtons(phase) {
     const id = button.dataset.skill;
     if (!id) continue;
     const unlocked = !!game.pve || STARTING_SKILLS.includes(id) || game.draftInventory[id] > 0;
-    const uses = Math.max(0, game.skillUses?.[id] ?? 0);
+    const owned = (game.skillUses?.[id] ?? 0) > 0;
     const staged = game.selectedSkill === id || buffs.includes(id);
-    // Highlight every card that has already been played at least once this
-    // turn, on top of the ones staged for the next shot.
-    const played = Math.max(0, game.skillPlayed?.[id] ?? 0);
-    const highlighted = staged || played > 0;
-    // 蓄力中仍可出牌（只准备本次松手用的攻击），所以这里不再按 charging 禁用。
-    const disabled = phase !== 'player' || !game.player?.alive || uses <= 0;
-    // Keep every selected attack/boost visible, including multi-select boosts.
+    const highlighted = staged;
+    // 点亮后持续拥有：技能槽不因回合或出手而禁用；未点亮时仍可点击。
+    const disabled = phase !== 'player' || !game.player?.alive || !owned || game.ballSkill === 'cure';
     const cost = BATTLE.skillDefs[id]?.staminaCost || 0;
     const unaffordable = Number.isFinite(game.stamina) && game.stamina < cost;
-    const key = `${unlocked}/${uses}/${highlighted}/${played}/${disabled}/${unaffordable}`;
+    const key = `${unlocked}/${owned}/${highlighted}/${disabled}/${unaffordable}`;
     if (skillButtonState.get(button) === key) continue;
     skillButtonState.set(button, key);
     button.hidden = !unlocked;
     button.disabled = disabled;
     button.classList.toggle('is-selected', highlighted);
-    button.classList.toggle('is-played', played > 0);
+    button.classList.remove('is-played');
     button.setAttribute('aria-pressed', String(highlighted));
     const badge = button.querySelector('.skill-badge');
-    badge.hidden = !played;
-    badge.textContent = played ? `已用${played}` : '';
-    const label = uses > 0 ? `剩 ${uses} 张` : '本回合已出完';
+    badge.hidden = true;
+    badge.textContent = '';
+    const label = highlighted ? '已点亮 · 再点取消' : '已拥有 · 点击点亮';
     // SOURCE: PropCell.info -> ToolPropInfo(showThew, valueType=Energy) ->
     // ToolPropTip.update() shows ItemTemplateInfo.Property4 on hover. The web
     // build has no hover on touch, so pin the real cost (the number the engine
@@ -1405,10 +1401,10 @@ function updateDraftUI() {
   const key = `${canUse}|${items.map(([id, count]) => `${id}:${count}`).join('|')}`;
   if (uiCache.draftItems === key) return;
   uiCache.draftItems = key;
-  els.draftInventoryItems.innerHTML = items.map(([id, count]) => {
+  els.draftInventoryItems.innerHTML = items.map(([id]) => {
     const def = DRAFT_SKILLS[id];
     return `<button type="button" data-draft-skill="${id}" title="${def.description}" ${canUse ? '' : 'disabled'}>
-      ${def.label} ×${count} · ${def.staminaCost} 体力</button>`;
+      ${def.label} · 已拥有 · ${def.staminaCost} 体力</button>`;
   }).join('');
 }
 
@@ -1481,7 +1477,6 @@ function syncUI() {
     els.fire.disabled = phase !== 'player';
     els.turn.classList.toggle('enemy-turn', phase.startsWith('enemy') || (phase === 'flight' && game.shot?.owner === 1));
     els.fire.setAttribute('aria-label', phase === 'player' ? '按住蓄力，松手发射' : '等待轮到你行动');
-    els.heal.classList.toggle('is-healing', phase === 'heal');
   }
 
   const buttonFace = game.charging ? `${pct}%` : '发射';
@@ -1571,7 +1566,8 @@ function syncUI() {
   let aimMessage = '等待对手';
   let aimBad = false;
   if (phase === 'player') {
-    if (game.carryArmed) aimMessage = '传送弹 · 以落点为准';
+    if (game.ballSkill === 'cure') aimMessage = '治疗弹 · 轻蓄力打向自己脚边';
+    else if (game.carryArmed) aimMessage = '传送弹 · 以落点为准';
     else if (p.walkDirection || p.falling || e.falling) aimMessage = '移动中 · 停稳后计算';
     else if (angleHeld) aimMessage = '调角中 · 停稳后计算';
     else if (digShots) aimMessage = `打穿预估 · 第 ${digShots} 发`;
@@ -1605,18 +1601,28 @@ function syncUI() {
   const healCount = Math.max(0, game.healsRemaining);
   if (uiCache.healCount !== healCount) {
     uiCache.healCount = healCount;
-    els.heal.hidden = healCount === 0;
     setText(els.healCount, String(healCount));
   }
+  const deputy = game.deputyWeapon;
+  const deputyArmed = game.ballSkill === 'cure';
   const healDisabled = !game.canHeal();
-  if (uiCache.healDisabled !== healDisabled) {
-    uiCache.healDisabled = healDisabled;
+  let healLabel = '';
+  if (deputy) {
+    let hint = `消耗 ${deputy.staminaCost} 体力装填，落点附近最多恢复 ${deputy.healAmount} 生命`;
+    if (deputyArmed) hint = '已装填，轻蓄力打向自己脚边';
+    else if (!healCount) hint = '本张地图的治疗次数已用完';
+    else if (game.stamina < deputy.staminaCost) hint = `需要 ${deputy.staminaCost} 体力`;
+    else if (healDisabled) hint = '等到自己的回合，且未选择其他特殊弹体时使用';
+    healLabel = `${deputy.label}（H） · ${hint}`;
+  }
+  if (uiCache.healLabel !== healLabel) {
+    uiCache.healLabel = healLabel;
+    els.heal.hidden = !deputy;
     els.heal.disabled = healDisabled;
-    const label = healDisabled
-      ? (game.player.hp >= game.player.maxHp ? '满血，无法治疗' : '当前无法治疗')
-      : `自我治疗 ${BATTLE.healAmount} 点，消耗本回合`;
-    els.heal.setAttribute('aria-label', label);
-    els.heal.title = label;
+    els.heal.classList.toggle('is-armed', deputyArmed);
+    els.heal.setAttribute('aria-pressed', String(deputyArmed));
+    els.heal.setAttribute('aria-label', healLabel);
+    els.heal.title = healLabel;
   }
   updateSkillButtons(phase);
 
@@ -1804,7 +1810,7 @@ function handleEvent(type, data = {}) {
   if (type === 'toast') {
     showToast(data.text || '', { duration: 4200, alert: !!data.alert });
   } else if (type === 'sound') {
-    sound.play(data.name, data.weapon, false, !!data.pow, !!data.carry);
+    sound.play(data.name, data.weapon, false, !!data.pow, !!data.carry, data.ballSkill === 'cure');
   } else if (type === 'charge-lost') {
     // 权威端已结束这次蓄力（例如力度回落到 0 跳回合）：清掉按键与动画状态。
     input?.cancelAll('charge-lost');
@@ -1857,7 +1863,9 @@ function handleEvent(type, data = {}) {
     }
   } else if (type === 'heal') {
     const turn = data.consumesTurn === false ? '' : '，本回合行动已消耗';
-    showToast(`自我治疗 +${data.amount} · ${data.hp} / ${data.maxHp}${turn}`, { duration: 2600 });
+    const name = data.deputyWeaponId && game?.deputyWeapon?.id === data.deputyWeaponId
+      ? game.deputyWeapon.label : '自我治疗';
+    showToast(`${name} +${data.amount} · ${data.hp} / ${data.maxHp}${turn}`, { duration: 2600 });
     if (navigator.vibrate) navigator.vibrate(24);
   } else if (type === 'fire') {
     if (data.owner === 0) {
@@ -1869,7 +1877,8 @@ function handleEvent(type, data = {}) {
         els.joystick.classList.add('has-last-angle');
         els.joystick.classList.toggle('is-coincident', lastDialRotation === uiCache.dialRotation);
       }
-      const weaponLabel = game?.weapons?.find((w) => w.id === data.weapon)?.label || '';
+      const weaponLabel = data.ballSkill === 'cure' ? game?.deputyWeapon?.label
+        : game?.weapons?.find((w) => w.id === data.weapon)?.label;
       const followup = data.followup
         ? ` · 同轨迹追加 ${Math.min((data.shell || 0) + 1, data.shells || 1)}/${data.shells || 1}`
         : '';
@@ -1893,7 +1902,9 @@ function handleEvent(type, data = {}) {
     showToast(data.selected ? 'POW 已选中 · 下一发增强，仍用蓝色主键发射' : '已取消 POW', { duration: 2200 });
     // Sound plays in usePowShortcut() at click time (original UI-click timing).
   } else if (type === 'impact') {
-    if (data.status) {
+    if (data.ballSkill === 'cure') {
+      if (!data.healed) showToast(data.type === 'out' ? '治疗弹飞出了战场' : '治疗弹 · 无生命回复', { duration: 1800 });
+    } else if (data.status) {
       showToast(data.status === 'frozen' ? (data.owner === 0 ? '冰弹命中 · 对手冻结两回合' : '你被冰弹冻结两回合')
         : '命中 · 冰冻已解除', { duration: 2200 });
     } else if (data.damage > 0) {
@@ -1954,6 +1965,7 @@ function openHelp() {
       <dt>战斗道具</dt><dd>前五个回合，双方各行动一次后可选一张技能牌。开局可用 5～8 号增伤技能，分别增加 40%、30%、20%、10% 伤害。选牌可解锁 1 号攻击 +2、2 号三向散射、3 号攻击 +1 和 4 号增伤 50%。已解锁的编号技能每回合各有 ${SKILL_USES_PER_ROUND} 次，增伤可以叠加。飞机卡选中后点击飞行或按 F，下一发会变成传送弹。其余道具卡在选中时生效，暂时用不了的会留在战斗界面供之后点按。</dd>
       <dt>武器</dt><dd>开局只在<b>司马砸缸</b>与<b>极·黑白家电</b>之间切换；第一发炮弹出手后锁定，重开后可再选。两把武器的角度、武器外观、飞行炮弹、必杀炮弹、爆炸与音效均按原版 XML/SWF 对应资源接入。</dd>
       <dt>POW</dt><dd>POW 对应 R 键，也只负责选择（再按一次取消），不会自动开炮。能量满 ${BATTLE.energyMax}% 才亮；不足时按 R 会提示能量不足并保留当前技能。选中后蓝色主键发射，伤害、爆炸半径与弹坑更大。</dd>
+      ${game?.deputyWeapon ? `<dt>守护天使</dt><dd>在自己的回合点心形按钮或按 H，消耗 ${game.deputyWeapon.staminaCost} 体力装填治疗弹。轻蓄力打向自己脚边，落点附近最多恢复 ${game.deputyWeapon.healAmount} 生命。每张战斗地图可用 ${game.deputyWeapon.usesPerMap} 次。</dd>` : ''}
       <dt>标记</dt><dd>你出手后，地图上以世界坐标标出上一发的站位“起”和实际落点“落”；镜头移动不会让标记漂移。电脑的落点不会覆盖你的记录。</dd>
       <dt>倒计时</dt><dd>默认开启 60 秒出手倒计时，右上时钟按钮可关闭；最后 10 秒播放原版倒计时采样，到时只提示，不替你自动出手。</dd>
       <dt>全屏</dt><dd>${displayHelp}</dd>
@@ -2533,10 +2545,6 @@ function canStageAttack() {
     && els.weaponPicker.hidden;
 }
 
-function canUsePlayerUi() {
-  return canStageAttack() && !game.charging;
-}
-
 function buildWeaponPicker() {
   if (!game?.weapons?.length) return;
   // 武器全名是「极·黑白家电（普通形态）」这种 12 个字的组合，113px 的卡片一行
@@ -2551,7 +2559,7 @@ function buildWeaponPicker() {
     const { name, form } = splitLabel(weapon.label);
     return `
     <button class="weapon-option" type="button" role="radio" data-weapon="${weapon.id}" aria-checked="false" aria-label="${weapon.label}">
-      <img src="assets/${weapon.weaponSprite}.png?v=${weapon.id === 'stelevision-3' ? 38 : 37}" alt="">
+      <img src="assets/${weapon.weaponSprite}.png?v=${weapon.id === 'stelevision-3' ? 39 : 37}" alt="">
       <strong class="weapon-name">${name}</strong>
       ${form ? `<small class="weapon-form">${form}</small>` : ''}
       <em>${weapon.angleMin}°–${weapon.angleMax}°</em>
@@ -2612,14 +2620,7 @@ function useSkillSlot(index) {
   unlockSound();
   const id = SKILL_SLOTS[index];
   // 按住发射时也可出牌：不取消蓄力、不改角度与力度，松手时一并结算。
-  if (!id || !canStageAttack()) return false;
-  if (id === 'heal') {
-    if (!game.canHeal()) return false;
-    input?.cancelAll('heal');
-    const success = game.healPlayer();
-    if (success) lastFrame = performance.now();
-    return success;
-  }
+  if (!id || !canStageAttack() || game.ballSkill === 'cure') return false;
   const success = game.toggleSkill(id);
   if (success) {
     lastFrame = performance.now();
@@ -2637,11 +2638,7 @@ function useSkillSlot(index) {
 
 function useHeal() {
   unlockSound();
-  if (!game || !canUsePlayerUi() || !game.canHeal()) return false;
-  input?.cancelAll('heal');
-  const success = game.healPlayer();
-  if (success) lastFrame = performance.now();
-  return success;
+  return canStageAttack() && game.healPlayer();
 }
 
 function usePowShortcut() {
@@ -3198,7 +3195,7 @@ function battleSnapshot({ solveRecommendation = false } = {}) {
     })),
     lastPower: game.lastPower,
     lastPowerPct: game.lastPower != null ? Math.round(game.lastPower / PHYSICS.forceMax * 100) : null,
-    healsRemaining: game.healsRemaining, canHeal: game.canHeal(),
+    deputyWeapon: game.deputyWeapon, healsRemaining: game.healsRemaining, canHeal: game.canHeal(),
     shots: (game.shots || []).map((shot) => ({
       x: shot.x, y: shot.y, renderX: shot.renderX, renderY: shot.renderY,
       vx: shot.vx, vy: shot.vy, owner: shot.owner, direction: shot.direction,
@@ -3450,7 +3447,7 @@ function exposeTestApi() {
       if (!game) return;
       game.setHp(index, hp);
       uiCache.hp[index] = null;
-      uiCache.healDisabled = null;
+      uiCache.healLabel = null;
     },
     setAngle(value) {
       if (!game || game.phase !== 'player' || game.charging) return false;
@@ -3764,7 +3761,7 @@ async function enterBattle(mapId, {
     history.replaceState(null, '', url.toString());
 
     const [{ createBattleMedia }, { Renderer }, { loadImage, Terrain }] = await Promise.all([
-      import('./battle-assets.js?v=78'), import('./renderer.js?v=78'), import('./terrain.js?v=77'),
+      import('./battle-assets.js?v=79'), import('./renderer.js?v=80'), import('./terrain.js?v=77'),
     ]);
     signal.throwIfAborted();
     battleMedia ??= createBattleMedia(loadoutWeapon, activeSkinId);
@@ -3946,7 +3943,7 @@ export async function boot() {
     // 解码完时露出只有文字的绿底房间。initServerMode 现在会等房间首屏素材
     // 全部解码成功后才 showLayer 并 resolve，所以 100% 与隐藏加载页都推到
     // 它之后，加载页淡出时房间已一次性完整可见。
-    const { initServerMode } = await import('./server-mode.js?v=78');
+    const { initServerMode } = await import('./server-mode.js?v=80');
     await initServerMode();
     sound.exitBattleLoading();
     setLoadProgress(100);

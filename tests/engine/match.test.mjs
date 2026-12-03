@@ -205,44 +205,39 @@ test('sequential attack launches the next shell on finishFlight', () => {
   assert.equal(next.y, first.y);
 });
 
-test('damage buffs stack and spend', () => {
+test('damage buffs stack and persist across turns', () => {
   const m = matchWithUnlockedSlots('boost50');
   m.phase = 'player';
-  // Selecting a card spends it immediately; firing only consumes the staging.
   m.command({ type: 'skill', skill: 'boost50' });
   m.command({ type: 'skill', skill: 'boost20' });
   assert.deepEqual(m.selectedBuffs, ['boost50', 'boost20']);
-  assert.equal(m.skillUses.boost50, SKILL_USES_PER_ROUND - 1);
-  assert.equal(m.skillUses.boost20, SKILL_USES_PER_ROUND - 1);
-  assert.equal(m.skillPlayed.boost50, 1);
+  assert.equal(m.skillUses.boost50, SKILL_USES_PER_ROUND, 'owned, not consumed');
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
   for (const shot of m.shots) assert.ok(Math.abs(shot.boostPercent - 0.7) < 1e-9);
-  assert.equal(m.selectedBuffs.length, 0);
+  assert.deepEqual(m.selectedBuffs, ['boost50', 'boost20'], 'still lit after firing');
+  beginTurnLocked(m, 0, false);
+  assert.deepEqual(m.selectedBuffs, ['boost50', 'boost20'], 'still lit next turn');
 });
 
-test('pressing a skill twice plays two cards instead of cancelling', () => {
+test('pressing a lit skill again cancels it and refunds stamina', () => {
   const m = matchWithUnlockedSlots('boost50');
   m.phase = 'player';
   const stamina0 = m.stamina;
   m.command({ type: 'skill', skill: 'boost50' });
+  assert.deepEqual(m.selectedBuffs, ['boost50']);
+  assert.equal(m.stamina, stamina0 - SKILL_DEFS.boost50.staminaCost);
   m.command({ type: 'skill', skill: 'boost50' });
-  assert.deepEqual(m.selectedBuffs, ['boost50', 'boost50']);
-  assert.equal(m.skillUses.boost50, SKILL_USES_PER_ROUND - 2);
-  assert.equal(m.skillPlayed.boost50, 2);
-  assert.equal(m.stamina, stamina0 - 2 * SKILL_DEFS.boost50.staminaCost);
-  fireLocked(m, 0, 45, FORCE_MAX);
-  for (const shot of m.shots) assert.ok(Math.abs(shot.boostPercent - 1.0) < 1e-9);
-  assert.equal(m.selectedBuffs.length, 0);
+  assert.deepEqual(m.selectedBuffs, []);
+  assert.equal(m.stamina, stamina0, 'refunded on cancel');
 });
 
-test('two +1 cards add two attacks to the base attack', () => {
+test('one +1 skill stays lit across volleys', () => {
   const m = matchWithUnlockedSlots('extra1');
   m.phase = 'player';
   m.command({ type: 'skill', skill: 'extra1' });
-  m.command({ type: 'skill', skill: 'extra1' });
-  assert.equal(m.attackStacks, 2);
   assert.ok(fireLocked(m, 0, 45, FORCE_MAX), 'fire rejected');
-  assert.equal(m.shots.length + m.queuedShots.length, 3);
+  assert.equal(m.shots.length + m.queuedShots.length, 2);
+  assert.equal(m.selectedSkill, 'extra1', 'still lit');
 });
 
 test('skills are refused without enough stamina', () => {
@@ -605,7 +600,7 @@ test('force preview stops predicting shots through terrain protected by NoHole',
   assert.ok(terrain.isSolid(283, 480), 'preview must leave the live terrain alone');
 });
 
-test('a drafted airplane can be armed during charge and is consumed once', () => {
+test('a drafted airplane can be armed during charge and reused next turn', () => {
   const m = newMatch();
   m.beginDraftLocked();
   m.command({ type: 'choose_skill', draft: 1, index: 0, skill: 'carry' });
@@ -615,9 +610,10 @@ test('a drafted airplane can be armed during charge and is consumed once', () =>
   assert.ok(m.charging && m.carryArmed);
   m.command({ type: 'charge_release', serial: 1 });
   assert.equal(m.shot.carry, true);
-  assert.ok(!m.canCarry, 'consumed');
+  assert.equal(m.draftInventory.carry, 1, 'owned, not consumed');
+  assert.ok(!m.canCarry, 'once per turn');
   beginTurnLocked(m, 0, false);
-  assert.ok(!m.canCarry && !m.carryArmed);
+  assert.ok(m.canCarry && !m.carryArmed, 'available again next turn');
 });
 
 test('each of the first five completed rounds grants one draft skill', () => {
@@ -703,7 +699,6 @@ test('only slots 5–8 are available until the corresponding skill card is picke
   const m = newMatch();
   assert.deepEqual(Object.entries(m.snapshot().skillUses).filter(([, uses]) => uses > 0).map(([id]) => id),
     ['boost40', 'boost30', 'boost20', 'boost10']);
-  assert.equal(m.healsRemaining, 0);
   m.command({ type: 'skill', skill: 'scatter' });
   assert.equal(m.attackStacks, 0);
   assert.equal(m.stamina, 2000);
@@ -723,6 +718,106 @@ test('only slots 5–8 are available until the corresponding skill card is picke
   assert.equal(m.skillUses.scatter, 0);
 });
 
+test('守护天使在装填时扣次数和体力，一发治疗弹落在自己附近才回血', () => {
+  const m = newMatch();
+  const [player, enemy] = m.actors;
+  player.hp = 1300;
+  assert.equal(m.snapshot().deputyWeapon.templateId, 17001);
+  m.stamina = 109;
+  m.command({ type: 'heal' });
+  assert.equal(m.healsRemaining, 1);
+  assert.equal(m.ballSkill, null);
+
+  m.stamina = 2000;
+  m.command({ type: 'charge_start' });
+  m.command({ type: 'heal' });
+  m.command({ type: 'heal' });
+  assert.equal(m.charging, true);
+  assert.equal(m.healsRemaining, 0);
+  assert.equal(m.stamina, 1890);
+  assert.equal(player.hp, 1300);
+  assert.equal(m.phase, 'player');
+  m.energy = 100;
+  m.command({ type: 'pow' });
+  assert.equal(m.powSelected, false);
+  m.command({ type: 'skill', skill: 'boost40' });
+  assert.deepEqual(m.selectedBuffs, []);
+  m.update(0.04);
+  m.update(0.04);
+  m.update(0.04);
+  m.command({ type: 'charge_release', value: 0.12 });
+  assert.equal(m.shot.ballSkill, 'cure');
+  assert.equal(m.shot.blastRadius, 60);
+  assert.equal(m.shot.craterArt, '');
+  assert.equal(m.volleyTotal, 1);
+  runFlight(m);
+  assert.equal(player.hp, 1800);
+  assert.equal(enemy.hp, enemy.maxHp);
+  assert.equal(m.lastImpact.healed, 500);
+  assert.equal(m.lastImpact.damage, 0);
+  assert.equal(m.stats.playerHeals, 1);
+  assert.equal(m.terrain.craters.length, 0);
+  beginTurnLocked(m, 0, false);
+  assert.equal(m.healsRemaining, 0);
+  assert.equal(m.ballSkill, null);
+  m.command({ type: 'restart' });
+  assert.equal(m.healsRemaining, 1);
+});
+
+test('守护天使入口互斥：非回合/无次数/飞机/POW/重复按键，出界结算为零', () => {
+  const m = newMatch();
+  const player = m.actors[0];
+  player.hp = 1300;
+  m.phase = 'enemy';
+  m.command({ type: 'heal' });
+  assert.equal(m.healsRemaining, 1, '非玩家回合不可装填');
+  m.phase = 'player';
+
+  m.canCarry = true;
+  m.command({ type: 'carry', armed: true });
+  assert.equal(m.carryArmed, true);
+  m.command({ type: 'heal' });
+  assert.equal(m.healsRemaining, 1, '飞机已选时不可装填');
+  m.command({ type: 'carry', armed: false });
+  m.energy = 100;
+  m.command({ type: 'pow' });
+  m.command({ type: 'heal' });
+  assert.equal(m.healsRemaining, 1, 'POW 已选时不可装填');
+  m.command({ type: 'pow' });
+
+  m.healsRemaining = 0;
+  m.command({ type: 'heal' });
+  assert.equal(m.ballSkill, null, '无次数不可装填');
+  m.healsRemaining = 1;
+  m.command({ type: 'heal' });
+  assert.equal(m.ballSkill, 'cure');
+  m.command({ type: 'carry', armed: true });
+  assert.equal(m.carryArmed, false, '装填后飞机不可再选');
+  m.command({ type: 'heal' });
+  assert.equal(m.stamina, 1890, '重复按键不重复扣体力');
+
+  resolveImpactLocked(m, createProjectile({
+    owner: 0, ballSkill: 'cure', blastRadius: 60, impact: 'out', x: -30, y: 300,
+  }));
+  assert.equal(player.hp, 1300, '出界不回血');
+  assert.equal(m.lastImpact.healed, 0);
+  assert.equal(m.lastImpact.damage, 0);
+  assert.equal(m.terrain.craters.length, 0);
+});
+
+test('治疗弹回满即止，远离玩家落点时不加血', () => {
+  for (const [force, expected] of [[48, 2000], [1120, 1850]]) {
+    const m = newMatch();
+    m.actors[0].hp = 1850;
+    m.command({ type: 'heal' });
+    assert.ok(fireLocked(m, 0, m.angle, force));
+    runFlight(m);
+    assert.equal(m.actors[0].hp, expected);
+    assert.equal(m.lastImpact.healed, expected - 1850);
+    assert.equal(m.terrain.craters.length, 0);
+  }
+});
+
 test('picking a usable draft prop activates it, while a full-health heal is saved', () => {
   const m = newMatch();
   const player = m.actors[0];
@@ -736,19 +831,18 @@ test('picking a usable draft prop activates it, while a full-health heal is save
   player.hp = 700;
   m.command({ type: 'use_draft_skill', skill: 'heal500' });
   assert.equal(player.hp, 1200);
-  assert.equal(m.draftInventory.heal500, 0);
-  pick('heal500');
-  assert.equal(player.hp, 1700, 'a useful heal is applied at the beginning of the new turn');
-  assert.equal(m.stamina, 1850);
+  assert.equal(m.draftInventory.heal500, 1, 'owned after use');
+  m.command({ type: 'use_draft_skill', skill: 'heal500' });
+  assert.equal(player.hp, 1700, 'owned skill stays usable');
   pick('frost');
   assert.equal(m.snapshot().ballSkill, 'frost');
-  assert.equal(m.draftInventory.frost, 0);
+  assert.equal(m.draftInventory.frost, 1, 'owned after use');
   fireLocked(m, 0, 45, 1000);
   assert.equal(m.shot.ballSkill, 'frost');
   assert.equal(m.shot.blastRadius, ballFor(DRAFT_SKILLS.frost.ballId).radii);
 });
 
-test('draft tools consume inventory and apply original recovery, stealth, energy and protection', () => {
+test('draft tools stay owned and apply original recovery, stealth, energy and protection', () => {
   const m = newMatch();
   const player = m.actors[0];
   player.hp = 700;
@@ -757,8 +851,11 @@ test('draft tools consume inventory and apply original recovery, stealth, energy
   use('heal500');
   use('heal500');
   use('teamHeal');
-  assert.equal(player.hp, 1500);
-  assert.equal(m.stamina, 1680);
+  assert.equal(player.hp, 2000, 'all three heals apply, capped at max HP');
+  assert.equal(m.stamina, 1530);
+  for (const id of ['heal500', 'teamHeal', 'hide', 'teamHide', 'rage', 'boost5', 'noHole']) {
+    assert.equal(m.draftInventory[id], 1, `${id} still owned`);
+  }
   assert.equal(m.phase, 'player');
   use('hide');
   assert.equal(player.hiddenTurns, 3);

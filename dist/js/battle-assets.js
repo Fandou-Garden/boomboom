@@ -43,10 +43,10 @@ async function loadBattleImages(weaponId, skinId, imageFor) {
   const special = BALL_ASSETS.balls[def.specialBallId];
   if (!normal || !special) throw new Error(`武器 ${id} 缺少 BALL_ASSETS 条目`);
   const skin = skinAssets(skinId);
-  // Bust the immutable cache only for the retouched weapon. The icon URL
-  // stays identical to the room's so the battle can reuse the room request.
-  const retouched = id === 'stelevision-3';
-  const artFor = (src) => imageFor(retouched ? `${src}?v=38` : src);
+  // Refresh the restored form III art in the immutable cache. Use the same
+  // icon URL as the room so the battle can reuse the request.
+  const isApplianceIII = id === 'stelevision-3';
+  const artFor = (src) => imageFor(isApplianceIII ? `${src}?v=39` : src);
 
   // 玩家皮肤图缺失时回退默认角色，保证开战不被皮肤资源阻塞。
   const defaultSkin = skinAssets('default');
@@ -60,7 +60,7 @@ async function loadBattleImages(weaponId, skinId, imageFor) {
     player,
     enemySheet,
     shell: imageFor('assets/shell-bomb.png'),
-    weaponIcon: imageFor(`${def.icon}?v=${retouched ? 38 : 37}`),
+    weaponIcon: imageFor(`${def.icon}?v=${isApplianceIII ? 39 : 37}`),
     projectile: artFor(def.projectileArt),
     specialProjectile: artFor(def.specialProjectileArt),
     carry: imageFor('assets/projectile-carry.png'),

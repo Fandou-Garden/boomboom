@@ -10,11 +10,11 @@
  */
 import {
   BASE_HIT_DAMAGE, BLAST_RADIUS, COUNTDOWN_SECONDS, DRAFT_INTERVAL, DRAFT_SKILLS, ENERGY_MAX, ENERGY_PER_HIT,
-  ENERGY_PER_VOLLEY, ENERGY_PER_HEAL, FORCE_MAX, HEAL_AMOUNT,
-  HEAL_DELAY, HEALS_PER_ROUND, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
+  ENERGY_PER_VOLLEY, FORCE_MAX, GUARDIAN_ANGEL,
+  HEAL_DELAY, MAX_FLIGHT_SECONDS, PHYSICS_DT, RESOLVE_DELAY,
   SKILL_DEFS, STAMINA_MAX,
   THROW_ANIM_SECONDS, THROW_RELEASE_SECONDS, ballFor, clamp,
-} from './constants.js?v=69';
+} from './constants.js?v=80';
 import { blastHit, blocksCrater, launch, muzzlePoint, stepProjectile } from './physics.js?v=76';
 import { resolveHitDamage, sumBoostPercent } from './damage.js?v=69';
 import { makeImpact } from './json.js?v=65';
@@ -28,7 +28,9 @@ import { makeImpact } from './json.js?v=65';
  * Ball radius/crater come from the same BALL_DEFS row (Common, or Special for POW).
  */
 export function planVolley({ angle, force, weapon, selectedSkill = '', skillPlayed = {}, pow = false, carry = false, ballSkill = null }) {
-  const ball = ballFor(carry ? 3 : DRAFT_SKILLS[ballSkill]?.ballId ?? (pow ? weapon.specialBallId : weapon.ballId));
+  const cure = ballSkill === 'cure';
+  const ball = ballFor(cure ? GUARDIAN_ANGEL.ballId
+    : carry ? 3 : DRAFT_SKILLS[ballSkill]?.ballId ?? (pow ? weapon.specialBallId : weapon.ballId));
   let offsets = [0];
   let scales = [1];
   let firedSkill = '';
@@ -36,7 +38,7 @@ export function planVolley({ angle, force, weapon, selectedSkill = '', skillPlay
   if (pow && ball.amount > 1) {
     // SOURCE: BallList Amount=3 POW balls fire the same vector sequentially.
     waves = ball.amount;
-  } else if (!carry && selectedSkill) {
+  } else if (!carry && !cure && selectedSkill) {
     // Gunny AddAttackSpell changes ShootCount; AddBallSpell changes BallCount.
     const { extra1 = 0, extra2 = 0, scatter = 0 } = skillPlayed;
     waves += extra1 + 2 * extra2;
@@ -72,7 +74,7 @@ export function fireLocked(m, index, angle, force, holdSeconds = 0) {
   const weapon = m.weaponForActor(index);
   const carry = index === 0 && m.carryArmed && m.canCarry;
   const ballSkill = index === 0 ? m.ballSkill : m.aiPlan?.pveAction?.ballSkill ?? null;
-  const guided = index === 0 && m.guided && !carry && ballSkill !== 'frost';
+  const guided = index === 0 && m.guided && !carry && ballSkill !== 'frost' && ballSkill !== 'cure';
   const pow = index === 0 && !carry && !ballSkill && m.powSelected && m.energy >= ENERGY_MAX;
   // SOURCE: bombconfig.xml Common/Special -> BallList.xml. A normal shot uses
   // the weapon's Common ball; POW fires its Special ball. Shell count, blast
@@ -142,17 +144,13 @@ export function fireLocked(m, index, angle, force, holdSeconds = 0) {
       // One fly per turn: consume the armed shot and availability.
       m.carryArmed = false;
       m.canCarry = false;
-      if (!m.pve) m.draftInventory.carry = Math.max(0, (m.draftInventory.carry || 0) - 1);
+      // 抽到后整局拥有：飞行道具每次可用，只受回合一次限制，不扣库存。
     } else if (pow) {
       m.energy = 0;
       m.powSelected = false;
-    } else {
+    } else if (ballSkill !== 'cure') {
       m.energy = Math.min(ENERGY_MAX, m.energy + ENERGY_PER_VOLLEY);
-      // Skill cards were already paid for (uses + stamina) when the player
-      // pressed the slot; firing only clears the staging area.
-      m.selectedSkill = '';
-      m.selectedBuffs = [];
-      m.attackStacks = 0;
+      // 点亮后持续拥有：出手不清空技能，玩家可再次点击取消。
     }
   } else {
     m.stats.enemyShots += activeShots.length;
@@ -167,6 +165,7 @@ export function fireLocked(m, index, angle, force, holdSeconds = 0) {
   if (firedSkill) fireEvent.skill = firedSkill;
   fireEvent.weapon = weapon.id;
   if (carry) fireEvent.carry = true;
+  if (ballSkill === 'cure') fireEvent.ballSkill = ballSkill;
   m.emit('fire', fireEvent);
   return true;
 }
@@ -186,7 +185,7 @@ export function updateFlightLocked(m, dt) {
     m.throwRemaining = 0;
     const p = m.shots[0];
     m.emit('sound', { name: 'fire', actor: p.owner, angle: m.actors[p.owner].aimAngle,
-      weapon: p.weapon, pow: p.pow, carry: p.carry });
+      weapon: p.weapon, pow: p.pow, carry: p.carry, ballSkill: p.ballSkill });
   }
   m.flightAccumulator += dt;
   let steps = 0;
@@ -283,6 +282,24 @@ export function resolveImpactLocked(m, p) {
   const impact = makeImpact({
     x: ix, y: iy, type: impactType, owner: p.owner, shell: p.slot, shells: p.shells,
   });
+  if (p.ballSkill === 'cure') {
+    // SimpleBomb.CURE and Map.FindHitByHitPiont use the living's bounds.
+    // BoomBoom has a single friendly player, so the heal targets the shooter.
+    const player = m.actors[0];
+    const hp = player.hp;
+    if (p.owner === 0 && player.alive && (impactType === 'ground' || impactType === 'actor')) {
+      const hit = blastHit(player, ix, iy, p.blastRadius);
+      impact.distance = hit.distance;
+      if (hit.inRange) recoverHealthLocked(m, m.deputyWeapon.healAmount, true, m.deputyWeapon.id);
+    }
+    impact.ballSkill = 'cure';
+    impact.healed = player.hp - hp;
+    m.lastPlayerSummary = impact.healed > 0 ? `治疗弹 · 回复 ${impact.healed} 生命` : '治疗弹 · 无生命回复';
+    m.lastImpact = impact;
+    m.emit('impact', impact);
+    if (impactType === 'out') m.emit('sound', { name: 'out' });
+    return;
+  }
   if (impactType === 'ground' || impactType === 'actor') {
     // SOURCE: BallList.xml — the crater and blast radius belong to the shell
     // (BallList Radii/Crater), not to a global POW override.
@@ -297,8 +314,11 @@ export function resolveImpactLocked(m, p) {
     // SimpleBomb.BombImp: NoHole belongs to a living actor inside the blast.
     const protectedGround = m.actors.some((actor) =>
       blocksCrater(actor, ix, iy, radius, actor === target && impactType === 'actor'));
-    if (p.ballSkill !== 'frost' && !protectedGround) impact.removed = m.terrain.carve(ix, iy, art, kind).removed;
-    if (protectedGround) impact.noHole = true;
+    // 啵咕王城整局免坑：dead 层是不可挖实体地形，双方命中只结算伤害不改位图。
+    // 简单副本仍保留各自的挖坑玩法。
+    const noCrater = m.pve?.dungeonId === 'gulu-kingdom' || protectedGround;
+    if (p.ballSkill !== 'frost' && !noCrater) impact.removed = m.terrain.carve(ix, iy, art, kind).removed;
+    if (noCrater) impact.noHole = true;
     impact.craterKind = kind;
     impact.craterArt = art;
     for (const a of m.actors) m.refreshSupportLocked(a);
@@ -324,6 +344,21 @@ export function resolveImpactLocked(m, p) {
     impact.damage = damage;
     impact.distance = hit.distance;
     m.volleyDamage += damage;
+    // 副本附属实体（随从/护墙）走同一份 blastHit 判定，但不占用 actors 槽位。
+    if (p.owner === 0 && m.pve && radius > 0) {
+      for (const extra of [...(m.pve.allies || []), ...(m.pve.walls || [])]) {
+        if (!extra.alive || !blastHit(extra, ix, iy, radius).inRange) continue;
+        extra.hp -= damage || BASE_HIT_DAMAGE;
+        extra.flash = 1;
+        m.emit('pve_extra_hit', { id: extra.id, hp: Math.max(0, extra.hp) });
+        if (extra.hp <= 0) {
+          extra.alive = false;
+          m.emit('pve_extra_destroyed', { id: extra.id, kind: m.pve.walls?.includes(extra) ? 'wall' : 'ally' });
+        }
+      }
+      if (m.pve.allies) m.pve.allies = m.pve.allies.filter((a) => a.alive);
+      if (m.pve.walls) m.pve.walls = m.pve.walls.filter((w) => w.alive);
+    }
     if (damage > 0 && target.alive) {
       target.hp -= damage;
       target.flash = 1;
@@ -479,12 +514,30 @@ export function beginTurnLocked(m, index, rollWind) {
   if (index === 0) {
     m.phase = 'player';
     m.timer = 0;
-    m.healsRemaining = HEALS_PER_ROUND;
+    // 副本随从/护墙的回合推进：随从压制玩家，护墙按剩余回合衰减。
+    if (m.pve?.allies?.length) {
+      for (const ally of m.pve.allies) {
+        if (!ally.alive || !m.actors[0].alive) continue;
+        if (Math.abs(m.actors[0].x - ally.x) < 340) {
+          const damage = Math.min(m.actors[0].hp, 160);
+          m.actors[0].hp -= damage;
+          m.actors[0].flash = 1;
+          m.stats.playerDamageTaken += damage;
+          m.emit('toast', { text: `${ally.name} 压制 · 受到 ${damage} 伤害`, alert: true });
+          if (m.actors[0].hp <= 0) m.defeatLocked(m.actors[0]);
+        }
+      }
+    }
+    if (m.pve?.walls?.length) {
+      m.pve.walls = m.pve.walls.filter((wall) => {
+        wall.life -= 1;
+        if (wall.life <= 0) m.emit('pve_wall_expired', { id: wall.id });
+        return wall.life > 0 && wall.alive;
+      });
+    }
     m.refreshSkillUsesLocked();
     m.skillPlayed = {};
-    m.attackStacks = 0;
-    m.selectedSkill = '';
-    m.selectedBuffs = [];
+    // 点亮后持续拥有：回合切换不清空技能选择。
     m.powSelected = false;
     m.carryArmed = false;
     m.canCarry = !!m.pve || (m.draftInventory.carry || 0) > 0;
@@ -514,12 +567,7 @@ export function beginTurnLocked(m, index, rollWind) {
   m.showCountdown = m.countdownEnabled !== false;
 }
 
-export function canHealLocked(m) {
-  const p = m.actors[0];
-  return m.phase === 'player' && !m.charging && p.alive && m.healsRemaining > 0 && p.hp < p.maxHp;
-}
-
-export function recoverHealthLocked(m, requested, consumesTurn) {
+export function recoverHealthLocked(m, requested, consumesTurn, deputyWeaponId = null) {
   const p = m.actors[0];
   const amount = Math.min(requested, p.maxHp - p.hp);
   if (amount <= 0) return false;
@@ -529,18 +577,24 @@ export function recoverHealthLocked(m, requested, consumesTurn) {
   m.stats.playerHealed += amount;
   const event = { amount, hp: p.hp, maxHp: p.maxHp, heals: m.healsRemaining };
   if (!consumesTurn) event.consumesTurn = false;
+  if (deputyWeaponId) event.deputyWeaponId = deputyWeaponId;
   m.emit('heal', event);
-  m.emit('sound', { name: 'heal' });
+  // The attack's BallList impact sample is separate from the item-use cue.
+  if (!deputyWeaponId) m.emit('sound', { name: 'heal' });
   return true;
 }
 
-export function healLocked(m) {
-  if (!canHealLocked(m)) return false;
+export function armDeputyLocked(m) {
+  const weapon = m.deputyWeapon;
+  const player = m.actors[0];
+  if (!weapon || m.phase !== 'player' || !player.alive || player.falling
+      || m.healsRemaining <= 0 || m.stamina < weapon.staminaCost
+      || m.ballSkill || m.carryArmed || m.powSelected || m.guided) return false;
+  // Player.UseSecondWeapon consumes a use and Property4 at selection time.
   m.healsRemaining -= 1;
-  m.energy = Math.min(ENERGY_MAX, m.energy + ENERGY_PER_HEAL);
-  m.charging = false;
-  m.moveDir = 0;
-  m.phase = 'heal';
-  m.timer = HEAL_DELAY;
-  return recoverHealthLocked(m, HEAL_AMOUNT, true);
+  m.stamina -= weapon.staminaCost;
+  m.ballSkill = 'cure';
+  m.emit('toast', { text: `${weapon.label}已装填 · 轻蓄力打向自己脚边` });
+  m.emit('sound', { name: 'skill-use' });
+  return true;
 }

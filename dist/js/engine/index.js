@@ -13,8 +13,8 @@
  * accepted for signature compatibility but no longer required.
  */
 import { loadTerrainFromBytes } from './terrain.js?v=61';
-import { Match } from './match.js?v=76';
-import { placePveEnemy, pveEngineSetup } from './pve.js?v=76';
+import { Match } from './match.js?v=80';
+import { placePveEnemy, placePvePlayer, pveEngineSetup } from './pve.js?v=76';
 
 let seedCounter = 0;
 
@@ -124,15 +124,23 @@ export function applyPveSetup(m, setup) {
   enemy.hp = pve.hp;
   enemy.maxHp = pve.hp;
   enemy.alive = true;
+  const scale = { x: m.terrain.width / source.w, y: m.terrain.height / source.h };
   m.pve = {
     ...pve,
     phaseIndex: 0,
     attackIndex: 0,
     stageCleared: false,
-    sourceScale: { x: m.terrain.width / source.w, y: m.terrain.height / source.h },
+    sourceScale: scale,
+    // 近侧高危区：玩家回合常驻可见，与首领预警共用一个区域描述。
+    warningRange: pve.killRange
+      ? { x: ((pve.killRange.min + pve.killRange.max) / 2) * scale.x,
+          radius: ((pve.killRange.max - pve.killRange.min) / 2) * scale.x }
+      : null,
   };
   m.refreshSkillUsesLocked();
   m.canCarry = true;
+  // 玩家战术站位：默认取关卡第一个（远侧），普通对战不受影响。
+  placePvePlayer(m, pve.playerSpawns?.[0] || null);
   placePveEnemy(m, first?.spawn || pve.spawn);
   return '';
 }

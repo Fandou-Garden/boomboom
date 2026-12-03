@@ -6,7 +6,43 @@ const CAST = {
   lookout: { shape: 'guard', size: 0.8, dark: '#39485f', light: '#9aaac6', eye: '#90f1e6' },
   'keep-guard': { shape: 'guard', size: 0.94, dark: '#37364c', light: '#a67e8c', eye: '#c5d9ff' },
   warden: { shape: 'guard', size: 1.14, dark: '#4c354a', light: '#e6a466', eye: '#ffe3ac' },
+  // 啵咕王城原创首领轮廓：与 pve.js 的 captain/king hitRect 对齐。
+  captain: { shape: 'captain', size: 1.0, dark: '#1b3d6b', light: '#3f8fd0', eye: '#ffd76a' },
+  king: { shape: 'king', size: 1.05, dark: '#24325f', light: '#5b8fe0', eye: '#ffe9a8' },
+  'king-possessed': { shape: 'king', size: 1.09, dark: '#1b2a52', light: '#7aa8e8', eye: '#bfe9ff' },
 };
+
+function drawCaptain(ctx, spec, metal) {
+  // 巴罗夫：宽肩甲、单角头盔、斜挎炮带。脚底为 (0,0)，身高约 64。
+  plate(ctx, [[-30, -6], [-24, -30], [24, -30], [30, -6], [22, -2], [-22, -2]], spec.dark);
+  plate(ctx, [[-27, -30], [-20, -52], [16, -52], [28, -30], [20, -16], [-20, -16]], metal);
+  oval(ctx, -4, -40, 14, 12, spec.dark);
+  oval(ctx, -7, -41, 7, 5, spec.eye);
+  // 左肩炮
+  plate(ctx, [[-30, -46], [-46, -50], [-52, -42], [-36, -34]], spec.light);
+  oval(ctx, -48, -44, 4, 4, spec.eye);
+  // 头顶单角
+  plate(ctx, [[-2, -52], [-8, -66], [4, -56]], spec.light);
+  ctx.strokeStyle = '#241e2b';
+}
+
+function drawKing(ctx, visual, spec, metal) {
+  // 国王：披风宽肩、王冠、胸口徽记；二阶段加冰冷色调的破碎冠。
+  plate(ctx, [[-36, -8], [-30, -40], [30, -40], [36, -8], [24, -2], [-24, -2]], spec.dark);
+  plate(ctx, [[-30, -40], [-22, -60], [22, -60], [30, -40], [22, -22], [-22, -22]], metal);
+  oval(ctx, 0, -46, 13, 12, spec.dark);
+  oval(ctx, -3, -47, 6, 4, spec.eye);
+  plate(ctx, [[-20, -60], [-20, -70], [-10, -62], [0, -72], [10, -62], [20, -70], [20, -60]], spec.light);
+  oval(ctx, 0, -32, 6, 6, spec.eye);
+  if (visual === 'king' && spec.size > 1.04) {
+    // 二阶段：冠上冷光裂纹
+    ctx.strokeStyle = '#bfe9ff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-8, -66); ctx.lineTo(-2, -58); ctx.lineTo(6, -64);
+    ctx.stroke();
+  }
+}
 
 function oval(ctx, x, y, rx, ry, color) {
   ctx.beginPath();
@@ -82,6 +118,8 @@ export function drawPveSprite(ctx, visual) {
   metal.addColorStop(0.46, spec.light);
   metal.addColorStop(1, spec.dark);
   if (spec.shape === 'ant') drawAnt(ctx, visual, spec, metal);
+  else if (spec.shape === 'captain') drawCaptain(ctx, spec, metal);
+  else if (spec.shape === 'king') drawKing(ctx, visual, spec, metal);
   else drawGuard(ctx, visual, spec, metal);
   ctx.restore();
 }

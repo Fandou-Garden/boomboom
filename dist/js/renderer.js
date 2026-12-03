@@ -202,6 +202,7 @@ export class Renderer {
 
     this._drawPveWarning(ctx, game, view);
     game.actors.forEach((actor) => this._drawActor(ctx, game, actor, reducedMotion));
+    this._drawPveExtras(ctx, game);
     this._drawShots(ctx, game);
     this._drawMuzzle(ctx, game);
     this._drawHeal(ctx, game);
@@ -453,25 +454,50 @@ export class Renderer {
     ctx.save();
     ctx.translate(actor.x, y);
     if (y >= ground) ctx.rotate((actor.tombSlope || 0) * Math.PI / 180);
-    ctx.fillStyle = '#7d8a8f';
+    ellipseShadow(ctx, 0, 2, 44, 0.22);
+    // SOURCE 原版 TombView：灰白圆顶石碑 + 内嵌碑面刻字 + 双层底座。
+    ctx.fillStyle = '#9aa4a0';
     ctx.strokeStyle = '#3c4a50';
     ctx.lineWidth = 2;
+    // 碑身：圆顶带肩，宽 36、高 44，立在底座上。
     ctx.beginPath();
-    ctx.moveTo(-18, 0);
-    ctx.lineTo(-18, -30);
-    ctx.arc(0, -30, 18, Math.PI, 0);
-    ctx.lineTo(18, 0);
+    ctx.moveTo(-18, -8);
+    ctx.lineTo(-18, -36);
+    ctx.arc(0, -36, 18, Math.PI, 0);
+    ctx.lineTo(18, -8);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = '#e9f2f4';
-    ctx.lineWidth = 3;
+    // 碑面内嵌浅色面与深色描边。
+    ctx.fillStyle = '#e8ece6';
+    ctx.strokeStyle = '#5c6662';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(0, -39);
-    ctx.lineTo(0, -18);
-    ctx.moveTo(-8, -32);
-    ctx.lineTo(8, -32);
+    ctx.moveTo(-13, -10);
+    ctx.lineTo(-13, -35);
+    ctx.arc(0, -35, 13, Math.PI, 0);
+    ctx.lineTo(13, -10);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
+    // 碑面刻字：顶端一道弧形纹 + 三行横线，对应截图里的铭文。
+    ctx.strokeStyle = '#7b847e';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-5, -40); ctx.quadraticCurveTo(0, -45, 5, -40);
+    ctx.moveTo(-9, -30); ctx.lineTo(9, -30);
+    ctx.moveTo(-9, -24); ctx.lineTo(9, -24);
+    ctx.moveTo(-7, -18); ctx.lineTo(7, -18);
+    ctx.stroke();
+    // 双层底座（台阶状），比碑身略宽。
+    ctx.fillStyle = '#b9c1bb';
+    ctx.strokeStyle = '#3c4a50';
+    ctx.lineWidth = 2;
+    ctx.fillRect(-22, -8, 44, 5);
+    ctx.strokeRect(-22, -8, 44, 5);
+    ctx.fillStyle = '#8d9793';
+    ctx.fillRect(-26, -3, 52, 5);
+    ctx.strokeRect(-26, -3, 52, 5);
     ctx.restore();
   }
 
@@ -601,6 +627,38 @@ export class Renderer {
     ctx.restore();
   }
 
+  _drawPveExtras(ctx, game) {
+    const pve = game.pve;
+    if (!pve) return;
+    for (const wall of pve.walls || []) {
+      const h = wall.hitRect?.h || 72;
+      const w = wall.hitRect?.w || 24;
+      ellipseShadow(ctx, wall.x, wall.y, w);
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#bfe9ff';
+      ctx.strokeStyle = '#3f74a8';
+      ctx.lineWidth = 3;
+      ctx.fillRect(wall.x - w / 2, wall.y - h, w, h);
+      ctx.strokeRect(wall.x - w / 2, wall.y - h, w, h);
+      ctx.restore();
+    }
+    for (const ally of pve.allies || []) {
+      ellipseShadow(ctx, ally.x, ally.y, 26);
+      ctx.save();
+      ctx.translate(ally.x, ally.y);
+      ctx.fillStyle = '#3f8fd0';
+      ctx.strokeStyle = '#1b3d6b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, -20, 16, 21, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd76a';
+      ctx.beginPath(); ctx.arc(-5, -24, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
   _drawPveWarning(ctx, game, view) {
     const range = game.pve?.warningRange;
     if (!range) return;
@@ -643,7 +701,7 @@ export class Renderer {
     }
     if (pose.visible) {
       const movie = this.images.weaponMovies[this._weaponMovieKey(game, actor)];
-      ctx.imageSmoothingEnabled = actor.weapon === 'stelevision-3' || WEAPON_DEFS[actor.weapon]?.family === 'sbrick';
+      ctx.imageSmoothingEnabled = WEAPON_DEFS[actor.weapon]?.family === 'sbrick';
       ctx.translate(pose.dx || 0, pose.dy || 0);
       ctx.drawImage(movie.frames[pose.movieFrame], pose.x, pose.y);
     }
@@ -666,7 +724,7 @@ export class Renderer {
     // Raw arm and shootMovie art faces right; only the shipped body is pre-mirrored.
     ctx.scale(direction, 1);
     ctx.scale(COMBAT.characterScale, COMBAT.characterScale);
-    ctx.imageSmoothingEnabled = actor.weapon === 'stelevision-3';
+    ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 0.98;
     ctx.drawImage(
       sheet,
@@ -808,7 +866,8 @@ export class Renderer {
     // 黑白家电家族（stelevision-*）不自旋；拖尾色调按家族区分。
     const isSbrick = String(shot.weapon || '').startsWith('sbrick');
     const pveVisual = shot.owner === 1 && game.pve?.visual;
-    const tint = pveVisual ? '255,206,120' : shot.ballSkill === 'frost' ? '123,232,255'
+    const cure = shot.ballSkill === 'cure';
+    const tint = cure ? '130,240,177' : pveVisual ? '255,206,120' : shot.ballSkill === 'frost' ? '123,232,255'
       : shot.ballSkill === 'nuke' ? '255,100,56' : isSbrick ? '255,143,86' : '143,218,255';
 
     ctx.save();
@@ -834,6 +893,20 @@ export class Renderer {
 
     if (pveVisual) {
       drawPveProjectile(ctx, pveVisual, x, y);
+      ctx.restore();
+      return;
+    }
+    if (cure) {
+      ctx.fillStyle = '#e1fff0';
+      ctx.strokeStyle = '#55bf8e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#397b5a';
+      ctx.fillRect(x - 5, y - 1.5, 10, 3);
+      ctx.fillRect(x - 1.5, y - 5, 3, 10);
       ctx.restore();
       return;
     }

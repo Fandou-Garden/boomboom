@@ -919,8 +919,10 @@ svg { display: block; }
   text-align: center;
   pointer-events: none;
 }
-.heal-button { color: #b8f7c6; }
-.heal-button.is-healing { border-color: rgba(132, 255, 158, 0.9); box-shadow: 0 0 14px rgba(92, 255, 137, 0.4); }
+.heal-button { color: #b8f7c6; background: rgba(80, 153, 103, 0.24); }
+.heal-button:not(.is-armed):disabled { color: #77978a; cursor: default; }
+.heal-button .icon-count { background: #397955; color: #efffee; }
+.heal-button.is-armed { background: #326d53; box-shadow: 0 0 14px rgba(92, 255, 137, 0.4); }
 
 /* Opening weapon picker. */
 .weapon-picker {
@@ -1746,8 +1748,25 @@ svg { display: block; }
   box-shadow: 0 0 0 1px #ffd475, 0 0 10px rgba(255, 184, 58, .65);
   animation: pickedCardGlow 350ms ease-out 420ms;
 }
+/* SOURCE LuckyCard: cardMc 翻牌后 lightFrame(35帧) + starMc(14帧) 的金色光效。
+   这里用 CSS 渐变复现「光带扫过 + 星点闪现」，不新增图片请求。 */
+.modal.is-result .result-card.is-picked .card-inner::after {
+  content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  border-radius: 6px; opacity: 0;
+  background:
+    radial-gradient(circle at 24% 26%, #fff9d6 0 2px, transparent 3px),
+    radial-gradient(circle at 72% 62%, #ffeaa0 0 2px, transparent 3px),
+    linear-gradient(115deg, transparent 30%, rgba(255, 245, 200, .85) 48%, transparent 66%);
+  background-size: 100% 100%, 100% 100%, 220% 100%;
+  animation: pickedCardSparkle 900ms ease-out 420ms;
+}
 @keyframes pickedCardGlow {
   50% { box-shadow: 0 0 0 2px #fff4bb, 0 0 16px #ffce72; }
+}
+@keyframes pickedCardSparkle {
+  0% { opacity: 0; background-position: 0 0, 0 0, -60% 0; }
+  35% { opacity: 1; background-position: 0 0, 0 0, 50% 0; }
+  100% { opacity: 0; background-position: 0 0, 0 0, 160% 0; }
 }
 .modal.is-result .result-card.is-preview .card-flip { display: none; }
 .modal.is-result .result-card.is-preview .card-back {
@@ -1757,7 +1776,8 @@ svg { display: block; }
   opacity: .84; filter: saturate(.65); transition: opacity 180ms 420ms;
 }
 @media (prefers-reduced-motion: reduce) {
-  .modal.is-result .result-card.is-picked .card-inner { animation: none; }
+  .modal.is-result .result-card.is-picked .card-inner,
+  .modal.is-result .result-card.is-picked .card-inner::after { animation: none; }
 }
 .modal.is-result .card-gold-label,
 .modal.is-result .card-icon,

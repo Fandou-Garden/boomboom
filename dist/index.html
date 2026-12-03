@@ -16,9 +16,9 @@
   <!-- 加载页主体资源与 JS 并行下载，避免首屏先出现一块没画完的黑色面板。 -->
   <link rel="preload" as="image" href="assets/ui/load-manga.webp">
   <link rel="preload" as="image" href="assets/ui/load-retro-bg.webp">
-  <link rel="stylesheet" href="styles.css?v=77">
+  <link rel="stylesheet" href="styles.css?v=80">
   <!-- 经典对战房间布局：仅作用于 .ddt-room.room-classic（服务端版房间覆盖层） -->
-  <link rel="stylesheet" href="styles-room.css?v=77">
+  <link rel="stylesheet" href="styles-room.css?v=80">
 </head>
 <body>
   <div id="app" class="app">
@@ -78,7 +78,7 @@
         <button id="weaponButton" class="icon-button" type="button" aria-label="更换主武器" title="更换主武器（开局）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 9 15M7 17l-3 3M8.5 9.5l6-6 3 3-6 6-3 3-3-3 3-3Z"/><path d="m14 4 6 6"/></svg>
         </button>
-        <button id="heal" class="icon-button heal-button" type="button" aria-label="自我治疗：恢复生命，消耗本回合" aria-keyshortcuts="H" title="治疗（H）" hidden>
+        <button id="heal" class="icon-button heal-button" type="button" aria-label="守护天使" aria-keyshortcuts="H" title="守护天使（H）" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.2-7-9.2A4 4 0 0 1 12 7a4 4 0 0 1 7 3.8C19 15.8 12 20 12 20Z"/><path d="M8.5 12h7M12 8.5v7"/></svg>
           <b id="healCount" class="icon-count">1</b>
         </button>
@@ -394,8 +394,8 @@
         const { dataApi } = await import('./js/data-api.js?v=53');
         await dataApi.init();
         window.__GUNNY_BACKEND__ = dataApi.isServer() ? 'node' : 'js';
-        if (!dataApi.isServer()) await import('./standalone-api.js?v=77');
-        const { boot } = await import('./js/main.js?v=78');
+        if (!dataApi.isServer()) await import('./standalone-api.js?v=80');
+        const { boot } = await import('./js/main.js?v=80');
         await boot();
       } catch (error) {
         document.getElementById('loading').classList.add('is-hidden');

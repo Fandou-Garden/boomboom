@@ -89,6 +89,16 @@ export const ENEMY_MAX_HP = 2000;
 
 export const HEAL_AMOUNT = 1000;
 export const HEALS_PER_ROUND = 0;
+// Gunny TemplateAlllist.xml 17001 and bombconfig.xml Common=64, at +0.
+export const GUARDIAN_ANGEL = Object.freeze({
+  id: 'guardian-angel',
+  label: '守护天使',
+  templateId: 17001,
+  ballId: 64,
+  healAmount: 500,
+  staminaCost: 110,
+  usesPerMap: 1,
+});
 export const ENERGY_MAX = 100.0;
 export const ENERGY_PER_VOLLEY = 12.0;
 export const ENERGY_PER_HIT = 20.0;
@@ -100,8 +110,9 @@ export const STAMINA_IDLE_REGEN = 0.0;
 // Kept for API compatibility only. Turns reset to STAMINA_MAX instead of
 // accumulating, so this value is no longer added anywhere.
 export const STAMINA_TURN_RESTORE = 0.0;
-// Every skill slot holds this many cards per turn; each press spends one.
-export const SKILL_USES_PER_ROUND = 3;
+// Once unlocked a skill slot is owned for the rest of the match: no per-turn
+// card limit. skillUses is kept as an unlocked flag (1 owned / 0 locked).
+export const SKILL_USES_PER_ROUND = 1;
 // POW no longer uses a global multiplier/radius/crater: SOURCE BallList.xml
 // gives every ball its own Power/Radii/Crater/Amount, and POW fires the
 // weapon's Special ball (see BALL_DEFS).
@@ -184,6 +195,7 @@ const PROP_BALL_DEFS = {
   1: { id: '1', radii: 60, crater: '', amount: 1, actionType: 0, bombPartical: '1', shootSound: '023', bombSound: '093' },
   3: { id: '3', radii: 60, crater: '', amount: 1, actionType: 0, bombPartical: '3', shootSound: '023', bombSound: '096' },
   4: { id: '4', radii: 120, crater: '4', amount: 1, actionType: 1, bombPartical: '4', shootSound: '069', bombSound: '088' },
+  64: { id: '64', radii: 60, crater: '', amount: 1, actionType: 0, bombPartical: '64', shootSound: '023', bombSound: '093' },
 };
 
 export const BALL_DEFS = {

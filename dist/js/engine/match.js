@@ -11,19 +11,19 @@ import {
   DAMAGE_PLUS, DEFENCE, ENEMY_AIM_SECONDS, ENEMY_MAX_HP, ENEMY_MOVE_SECONDS, ENEMY_NAME,
   DRAFT_ROUNDS, DRAFT_SECONDS, DRAFT_SKILLS, ENERGY_MAX,
   ENEMY_MOVE_SPEED, ENEMY_THINK_SECONDS, FIXED_WIND, FALL_GRAVITY, FALL_MAX_SPEED,
-  FORCE_MAX, GRADE, GROUND_BOTTOM, HEAL_AMOUNT, HEALS_PER_ROUND,
+  FORCE_MAX, GRADE, GROUND_BOTTOM, GUARDIAN_ANGEL, HEAL_AMOUNT,
   MIN_FIRE_FORCE, MOVE_SPEED, MOVE_STEP_X, MOVE_STEP_Y, PIXELS_PER_METRE, PLAYER_MAX_HP, PLAYER_NAME,
   RESOLVE_DELAY, SHOOT_MINUS, SKILL_DEFS, SKILL_ORDER, SPAWN_PROBE_Y, SPAWN_X,
   STAMINA_MAX, STAMINA_MOVE_COST, SKILL_USES_PER_ROUND, STARTING_SKILLS, WORLD_HEIGHT, WORLD_WIDTH, clamp, weaponFor, WEAPON_DEFS, LUCKY,
   chargeForce,
-} from './constants.js?v=69';
+} from './constants.js?v=80';
 import { nextWind, muzzlePoint } from './physics.js?v=76';
 import { GoRand } from './rng.js?v=53';
 import { chooseShotForWeapon, searchAngleRange, triangularNoise } from './ai.js?v=73';
 import {
-  beginTurnLocked, finishResolveLocked, fireLocked, healLocked, recoverHealthLocked, updateFlightLocked,
-} from './actions.js?v=76';
-import { buildSnapshot } from './snapshot.js?v=76';
+  armDeputyLocked, beginTurnLocked, finishResolveLocked, fireLocked, recoverHealthLocked, updateFlightLocked,
+} from './actions.js?v=80';
+import { buildSnapshot } from './snapshot.js?v=80';
 import { aiPlanJson } from './json.js?v=65';
 import { nextPveStage, placePveEnemy } from './pve.js?v=76';
 
@@ -59,6 +59,7 @@ export class Match {
     this.terrain = terrain;
     this.playerWeaponId = 'sbrick-1';
     this.enemyWeaponId = 'sbrick-1';
+    this.deputyWeapon = GUARDIAN_ANGEL;
     this.fixedWind = FIXED_WIND;
     this.lowPower = lowPower;
     this.allowDebug = debug;
@@ -122,7 +123,7 @@ export class Match {
     this.skillPlayed = {};
     // Attack cards stack: playing two "attack +1" cards fires two volleys.
     this.attackStacks = 0;
-    this.healsRemaining = HEALS_PER_ROUND;
+    this.healsRemaining = this.deputyWeapon.usesPerMap;
     this.shots = [];
     this.shot = null;
     this.queuedShots = [];
@@ -344,28 +345,43 @@ export class Match {
         return '';
       }
       case 'skill': {
-        // A skill is a CARD, not a toggle: every press plays one card. Pressing
-        // the same slot again does not cancel it — it plays another card of the
-        // same kind, spending one more use and another slice of stamina.
+        // Owned skills stay owned for the whole match. Pressing a slot toggles
+        // it on/off (no card consumption); stamina is charged once when lit.
         // 按住发射期间也可以出牌：只准备本次松手要用的攻击，不立即发射，
         // 蓄力时间、角度锁和力度保持不变。
-        if (this.phase !== 'player' || !this.actors[0].alive) return '';
+        if (this.phase !== 'player' || !this.actors[0].alive || this.ballSkill === 'cure') return '';
         if (!Object.hasOwn(SKILL_DEFS, c.skill) || !(this.skillUses[c.skill] > 0)) return '';
         const def = SKILL_DEFS[c.skill];
         const cost = def.staminaCost || 0;
-        if (this.stamina < cost) {
-          this.emit('toast', { text: `体力不足：${def.label} 需要 ${cost}`, alert: true });
-          return '';
-        }
-        this.skillUses[c.skill] -= 1;
-        this.stamina = Math.max(0, this.stamina - cost);
-        this.skillPlayed[c.skill] = (this.skillPlayed[c.skill] || 0) + 1;
         if (def.kind === 'boost') {
-          this.selectedBuffs.push(c.skill);
+          const at = this.selectedBuffs.indexOf(c.skill);
+          if (at >= 0) {
+            this.selectedBuffs.splice(at, 1);
+            this.stamina = Math.min(STAMINA_MAX, this.stamina + cost);
+          } else {
+            if (this.stamina < cost) {
+              this.emit('toast', { text: `体力不足：${def.label} 需要 ${cost}`, alert: true });
+              return '';
+            }
+            this.stamina = Math.max(0, this.stamina - cost);
+            this.selectedBuffs.push(c.skill);
+          }
+        } else if (this.selectedSkill === c.skill) {
+          this.selectedSkill = '';
+          this.attackStacks = 0;
+          this.stamina = Math.min(STAMINA_MAX, this.stamina + cost);
         } else {
+          if (this.stamina < cost) {
+            this.emit('toast', { text: `体力不足：${def.label} 需要 ${cost}`, alert: true });
+            return '';
+          }
+          this.stamina = Math.max(0, this.stamina - cost);
           this.selectedSkill = c.skill;
-          this.attackStacks += 1;
+          this.attackStacks = 1;
         }
+        this.skillPlayed[c.skill] = def.kind === 'boost'
+          ? (this.selectedBuffs.includes(c.skill) ? 1 : 0)
+          : (this.selectedSkill === c.skill ? 1 : 0);
         this.emit('skill-select', {
           skill: this.selectedSkill,
           buffs: this.selectedBuffs.length ? [...this.selectedBuffs] : null,
@@ -399,16 +415,9 @@ export class Match {
         this.emit('pow-select', { selected: this.powSelected, energy: this.energy });
         return '';
       }
-      case 'heal': {
-        if (this.allowDebug && c.hp > 0 && c.actor >= 0 && c.actor < this.actors.length) {
-          const a = this.actors[c.actor];
-          if (c.hp > a.maxHp) a.maxHp = c.hp + HEAL_AMOUNT;
-          a.hp = c.hp;
-          a.alive = true;
-        }
-        healLocked(this);
+      case 'heal':
+        armDeputyLocked(this);
         return '';
-      }
       case 'fire': {
         if (!this.allowDebug) return 'fire command is debug-only';
         let actor = c.actor | 0;
@@ -549,11 +558,12 @@ export class Match {
     }
     if ((skill.heal && actor.hp >= actor.maxHp) || (skill.energy && this.energy >= ENERGY_MAX)
       || (skill.ballId && (this.ballSkill || this.carryArmed || this.powSelected || (id === 'frost' && this.guided)))
+      || this.ballSkill === 'cure'
       || (id === 'guide' && (this.guided || this.carryArmed || this.ballSkill === 'frost'))) {
       if (!quiet) this.emit('toast', { text: `${skill.label}当前无法使用`, alert: true });
       return false;
     }
-    this.draftInventory[id] -= 1;
+    // 抽到后整局拥有：使用时不再扣库存，只扣体力。
     this.stamina -= skill.staminaCost;
     if (skill.heal) recoverHealthLocked(this, skill.heal, false);
     if (skill.hiddenTurns) {
@@ -654,10 +664,6 @@ export class Match {
         }
         break;
       }
-      case 'heal':
-        this.timer -= step;
-        if (this.timer <= 0) beginTurnLocked(this, 1, true);
-        break;
       default:
         break;
     }
@@ -847,6 +853,7 @@ export class Match {
       pve.phaseIndex += 1;
       pve.attackIndex = 0;
       pve.visual = wave.visual || null;
+      pve.hitRect = wave.hitRect || pve.hitRect || null;
       const enemy = this.actors[1];
       Object.assign(enemy, {
         alive: true, hp: wave.hp, maxHp: wave.hp, name: wave.bossName, id: wave.npcId,
@@ -988,12 +995,46 @@ export class Match {
     }
     const [player, enemy] = this.actors;
     if (action.kind === 'heal') {
+      if (this.pve) this.pve.healsUsed = (this.pve.healsUsed || 0) + 1;
       const amount = Math.min(enemy.maxHp - enemy.hp, action.heal);
       enemy.hp += amount;
       enemy.flash = 0.5;
       if (this.pve.simple) this.pve.repaired = true;
       this.emit('toast', { text: `${enemy.name} 恢复 ${amount} 生命` });
       this.emit('sound', { name: 'heal' });
+    } else if (action.kind === 'summon') {
+      // 原创随从：独立实体集合，占用敌方一次行动；有生命、地面支撑与有限攻击。
+      this.pve.allies = this.pve.allies || [];
+      if (this.pve.allies.length < (action.maxAllies || 2)) {
+        const id = `${action.npcId}-${this.pve.allies.length + 1}`;
+        const x = clamp(enemy.x + (this.pve.allies.length ? -110 : 110), 40, this.terrain.width - 40);
+        const g = this.terrain.findGroundY(Math.trunc(x), 0, this.terrain.height - 1);
+        const ally = {
+          id, name: action.allyName || '啵咕援兵', npcId: action.npcId,
+          x, y: g.ok ? g.y : enemy.y, hp: action.hp || 420, maxHp: action.hp || 420,
+          alive: true, hitRect: { x: -18, y: -34, w: 36, h: 34 }, facing: -1,
+        };
+        this.pve.allies.push(ally);
+        this.emit('pve_summon', { dungeonId: this.pve.dungeonId, stageId: this.pve.stageId, ally });
+        this.emit('toast', { text: `${enemy.name} 召唤了 ${ally.name}`, alert: true });
+      }
+    } else if (action.kind === 'wall') {
+      // 原创护墙：双侧屏障，有寿命与生命；每回合递减，归零自动清理。
+      this.pve.walls = this.pve.walls || [];
+      if (!this.pve.walls.length) {
+        const g = this.terrain.findGroundY(Math.trunc(enemy.x), 0, this.terrain.height - 1);
+        const y = g.ok ? g.y : enemy.y;
+        for (const [i, dx] of [-120, 120].entries()) {
+          this.pve.walls.push({
+            id: `wall-${this.round}-${i}`, x: enemy.x + dx, y,
+            hp: action.wallHp || 300, maxHp: action.wallHp || 300,
+            life: action.life || 3, alive: true,
+            hitRect: { x: -12, y: -72, w: 24, h: 72 },
+          });
+        }
+        this.emit('pve_wall', { dungeonId: this.pve.dungeonId, stageId: this.pve.stageId, walls: this.pve.walls });
+        this.emit('toast', { text: `${enemy.name} 展开护墙`, alert: true });
+      }
     } else if (action.kind === 'pulse' && player.alive
       && Math.abs(player.x - (action.centerX ?? enemy.x)) <= action.range) {
       player.hiddenTurns = 0;

@@ -44,6 +44,7 @@ export const pveModule: any = await import(PVE_SPEC);
 export const GunnyEngine: new () => EngineLike = engineModule.GunnyEngine;
 export const WEAPON_ORDER: string[] = constants.WEAPON_ORDER;
 export const WEAPON_DEFS: Record<string, any> = constants.WEAPON_DEFS;
+export const GUARDIAN_ANGEL = constants.GUARDIAN_ANGEL;
 export const BASE_ATTACK: number = Number(constants.ATTACK ?? 100);
 /**
  * SIMPLE_DAMAGE_V1 统一伤害常量，直接取自引擎常量，保证服务端展示、
